@@ -1,0 +1,232 @@
+// DeepSeek V4.1 Flash: the campaign log (doku section 42). See CampaignLog.h.
+#include "io/CampaignLog.h"
+
+#include "Version.h"
+#include "engine/RunLog.h"  // toString(RunOutcome)
+
+#include <cstdint>
+#include <ctime>
+#include <filesystem>
+#include <string>
+
+namespace pn {
+
+namespace {
+
+JsonValue stringArray(const std::vector<std::string> &values)
+{
+    JsonValue array = JsonValue::array();
+    for (const std::string &value : values)
+        array.push(JsonValue::string(value));
+    return array;
+}
+
+JsonValue coverageJson(const CoverageSummary &s)
+{
+    JsonValue coverage = JsonValue::object();
+    coverage.set("states_known", JsonValue::number(static_cast<double>(s.statesKnown)));
+    coverage.set("states_covered", JsonValue::number(static_cast<double>(s.statesCovered)));
+    coverage.set("edges_known", JsonValue::number(static_cast<double>(s.edgesKnown)));
+    coverage.set("edges_covered", JsonValue::number(static_cast<double>(s.edgesCovered)));
+    coverage.set("transitions_total", JsonValue::number(static_cast<double>(s.transitionsTotal)));
+    coverage.set("transitions_covered", JsonValue::number(static_cast<double>(s.transitionsCovered)));
+    coverage.set("places_total", JsonValue::number(static_cast<double>(s.placesTotal)));
+    coverage.set("places_covered", JsonValue::number(static_cast<double>(s.placesCovered)));
+    return coverage;
+}
+
+}  // namespace
+
+std::string campaignLogTime()
+{
+    const std::time_t now = std::time(nullptr);
+    std::tm tm{};
+#ifdef _WIN32
+    gmtime_s(&tm, &now);
+#else
+    gmtime_r(&now, &tm);
+#endif
+    char buffer[32];
+    if (std::strftime(buffer, sizeof buffer, "%Y-%m-%dT%H:%M:%SZ", &tm) == 0)
+        return "1970-01-01T00:00:00Z";
+    return buffer;
+}
+
+const char *CampaignLog::runVerdict(RunOutcome outcome)
+{
+    switch (outcome) {
+    case RunOutcome::Completed:    return "pass";
+    case RunOutcome::ErrorReached: return "finding";
+    case RunOutcome::SutCrashed:   return "crash";
+    case RunOutcome::Aborted:      return "aborted";
+    case RunOutcome::Deviation:
+    case RunOutcome::Deadlock:
+    case RunOutcome::Livelock:
+    case RunOutcome::Open:         return "fail";
+    }
+    return "fail";
+}
+
+bool CampaignLog::open(const std::string &path, const Net &net, const std::string &commandLine,
+                       const std::vector<std::string> &notes, std::string *error)
+{
+    close();
+    commandLine_ = commandLine;
+    notes_ = notes;
+    specName_ = net.name;
+    specVersion_ = net.specVersion;
+    sutVersion_ = net.sutVersion;
+
+    std::error_code ec;
+    bool exists = false;
+    bool hadContent = false;
+    const std::filesystem::file_status status = std::filesystem::status(path, ec);
+    if (!ec)
+        exists = std::filesystem::exists(status);
+    if (exists) {
+        const std::uintmax_t size = std::filesystem::file_size(path, ec);
+        if (ec) {
+            *error = "cannot read the size of " + path + ": " + ec.message();
+            return false;
+        }
+        hadContent = size > 0;
+    }
+
+    file_.open(path, std::ios::app);
+    if (!file_) {
+        *error = "cannot open " + path;
+        return false;
+    }
+
+    if (hadContent) {
+        std::ifstream in(path);
+        std::string line;
+        if (!std::getline(in, line)) {
+            *error = path + " is not readable";
+            close();
+            return false;
+        }
+        JsonValue header;
+        std::string parseError;
+        if (!JsonValue::parse(line, header, &parseError) || !header.isObject()) {
+            *error = path + " is not an eggembt campaign log (the first line is not a JSON header)";
+            close();
+            return false;
+        }
+        const JsonValue *format = header.find("format");
+        if (!format || !format->isString() || format->asString() != "eggembt-log") {
+            *error = path + " is not an eggembt campaign log (format is not \"eggembt-log\")";
+            close();
+            return false;
+        }
+        const JsonValue *version = header.find("version");
+        if (!version || !version->isNumber() || version->asNumber() != 1.0) {
+            *error = path + " has an unsupported campaign-log version";
+            close();
+            return false;
+        }
+        return true;
+    }
+
+    JsonValue header = JsonValue::object();
+    header.set("type", JsonValue::string("header"));
+    header.set("format", JsonValue::string("eggembt-log"));
+    header.set("version", JsonValue::number(1));
+    header.set("tool", JsonValue::string(EGGEMBT_VERSION));
+    header.set("time", JsonValue::string(campaignLogTime()));
+    header.set("spec", JsonValue::string(net.name));
+    header.set("spec_version", JsonValue::string(net.specVersion));
+    header.set("sut_version", JsonValue::string(net.sutVersion));
+    header.set("command", JsonValue::string(commandLine_));
+    header.set("notes", stringArray(notes_));
+    if (!append(header, error)) {
+        close();
+        return false;
+    }
+    return true;
+}
+
+bool CampaignLog::appendRun(const RunReport &run, std::string *error)
+{
+    JsonValue entry = JsonValue::object();
+    entry.set("type", JsonValue::string("run"));
+    entry.set("time", JsonValue::string(campaignLogTime()));
+    entry.set("spec", JsonValue::string(specName_));
+    entry.set("spec_version", JsonValue::string(specVersion_));
+    entry.set("sut_version", JsonValue::string(sutVersion_));
+    entry.set("run", JsonValue::number(static_cast<double>(run.id == kNoRun ? 0 : run.id + 1)));
+    entry.set("outcome", JsonValue::string(toString(run.outcome)));
+    entry.set("verdict", JsonValue::string(runVerdict(run.outcome)));
+    entry.set("detail", JsonValue::string(run.detail));
+    entry.set("events", JsonValue::number(static_cast<double>(run.events)));
+    entry.set("inputs", JsonValue::number(static_cast<double>(run.stimuli)));
+    entry.set("dumps", JsonValue::number(static_cast<double>(run.dumps)));
+    entry.set("new_states", JsonValue::number(static_cast<double>(run.newStates)));
+    entry.set("new_edges", JsonValue::number(static_cast<double>(run.newEdges)));
+    entry.set("duration_ms", JsonValue::number(static_cast<double>(run.durationMs)));
+    entry.set("budget_reached", JsonValue::boolean(run.budgetReached));
+    entry.set("coverage_done", JsonValue::boolean(run.coverageDone));
+    entry.set("stuck", JsonValue::boolean(run.stuck));
+    entry.set("errors_reached", stringArray(run.errorsReached));
+    entry.set("milestones_reached", stringArray(run.milestonesReached));
+    if (!run.goodTarget.empty())
+        entry.set("good_target", JsonValue::string(run.goodTarget));
+    entry.set("notes", stringArray(run.notes));
+    entry.set("command", JsonValue::string(commandLine_));
+    return append(entry, error);
+}
+
+bool CampaignLog::appendCampaign(const CampaignReport &campaign, std::string *error)
+{
+    std::size_t faults = 0;
+    std::size_t crashes = 0;
+    for (const RunReport &run : campaign.runs) {
+        if (run.outcome == RunOutcome::SutCrashed)
+            ++crashes;
+        else if (run.outcome == RunOutcome::Deviation || run.outcome == RunOutcome::Deadlock
+                 || run.outcome == RunOutcome::Livelock)
+            ++faults;
+    }
+
+    JsonValue entry = JsonValue::object();
+    entry.set("type", JsonValue::string("campaign"));
+    entry.set("time", JsonValue::string(campaignLogTime()));
+    entry.set("spec", JsonValue::string(specName_));
+    entry.set("spec_version", JsonValue::string(specVersion_));
+    entry.set("sut_version", JsonValue::string(sutVersion_));
+    entry.set("complete", JsonValue::boolean(campaign.complete));
+    entry.set("verdict", JsonValue::string(campaign.complete ? "complete" : "incomplete"));
+    entry.set("stop_reason", JsonValue::string(campaign.stopReason));
+    entry.set("runs", JsonValue::number(static_cast<double>(campaign.runs.size())));
+    entry.set("faults", JsonValue::number(static_cast<double>(faults)));
+    entry.set("crashes", JsonValue::number(static_cast<double>(crashes)));
+    entry.set("wall_ms", JsonValue::number(static_cast<double>(campaign.wallMs)));
+    entry.set("coverage", coverageJson(campaign.summary));
+    entry.set("warnings", stringArray(campaign.warnings));
+    entry.set("notes", stringArray(notes_));
+    entry.set("command", JsonValue::string(commandLine_));
+    return append(entry, error);
+}
+
+void CampaignLog::close()
+{
+    if (file_.is_open())
+        file_.close();
+}
+
+bool CampaignLog::append(const JsonValue &entry, std::string *error)
+{
+    if (!file_.is_open()) {
+        *error = "the campaign log is not open";
+        return false;
+    }
+    file_ << entry.dump() << "\n";
+    file_.flush();
+    if (!file_) {
+        *error = "cannot write the campaign log";
+        return false;
+    }
+    return true;
+}
+
+}  // namespace pn

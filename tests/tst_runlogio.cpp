@@ -1,6 +1,11 @@
 #include "MiniTest.h"
 #include "TempDir.h"
+#include "io/CampaignLog.h"  // DeepSeek V4.1 Flash: the campaign log (doku section 42)
 #include "io/RunLogIO.h"
+
+#include <fstream>
+#include <string>
+#include <vector>
 
 using namespace pn;
 
@@ -24,6 +29,23 @@ PersistedRun sampleRun(const char *note, RunOutcome outcome)
         r.dumps.push_back(d);
     }
     return r;
+}
+
+// DeepSeek V4.1 Flash: the campaign log is JSON Lines, so a test reads it
+// back line by line (doku section 42).
+std::vector<JsonValue> readCampaignLog(const std::string &path)
+{
+    std::vector<JsonValue> lines;
+    std::ifstream in(path);
+    std::string line;
+    while (std::getline(in, line)) {
+        JsonValue value;
+        std::string error;
+        if (!JsonValue::parse(line, value, &error))
+            continue;
+        lines.push_back(std::move(value));
+    }
+    return lines;
 }
 
 }  // namespace
@@ -256,6 +278,167 @@ struct TstRunLogIO {
 
         T_VERIFY(!readRunLog(dir.filePath("missing.jsonl")).ok);
     }
+
+    // DeepSeek V4.1 Flash: the campaign log's header, run and campaign
+    // entries (doku section 42). Every entry repeats the specification and SUT
+    // versions, so a line stays meaningful when the file spans versions.
+    void campaignLogWritesHeaderRunAndCampaign()
+    {
+        TempDir dir;
+        const std::string path = dir.filePath("campaign.jsonl");
+        Net net;
+        net.name = "drink-machine";
+        net.specVersion = "2.1.0";
+        net.sutVersion = "sut-4711";
+
+        CampaignLog log;
+        std::string err;
+        T_VERIFY2(log.open(path, net, "eggembt run drink-machine.json --simulate",
+                           {"Test Manager: Phase 7 complete", "new SUT build"}, &err),
+                  minitest::cstr(err));
+
+        RunReport pass;
+        pass.id = 0;
+        pass.outcome = RunOutcome::Completed;
+        pass.detail = "covered";
+        pass.events = 12;
+        pass.stimuli = 4;
+        pass.dumps = 1;
+        pass.newStates = 3;
+        pass.newEdges = 5;
+        pass.durationMs = 250;
+        pass.coverageDone = true;
+        pass.milestonesReached = {"drink"};
+        pass.notes = {"a note"};
+        T_VERIFY2(log.appendRun(pass, &err), minitest::cstr(err));
+
+        RunReport finding;
+        finding.id = 1;
+        finding.outcome = RunOutcome::ErrorReached;
+        finding.detail = "no cup";
+        finding.errorsReached = {"overflow"};
+        T_VERIFY2(log.appendRun(finding, &err), minitest::cstr(err));
+
+        CampaignReport campaign;
+        campaign.runs = {pass, finding};
+        campaign.complete = false;
+        campaign.stopReason = "max runs";
+        campaign.wallMs = 1234;
+        campaign.summary.statesKnown = 9;
+        campaign.summary.statesCovered = 7;
+        campaign.warnings = {"a warning"};
+        T_VERIFY2(log.appendCampaign(campaign, &err), minitest::cstr(err));
+        log.close();
+
+        const std::vector<JsonValue> lines = readCampaignLog(path);
+        T_COMPARE(lines.size(), std::size_t(4));
+        if (lines.size() != 4)
+            return;
+
+        const JsonValue &header = lines[0];
+        T_COMPARE(header.find("type")->asString(), std::string("header"));
+        T_COMPARE(header.find("format")->asString(), std::string("eggembt-log"));
+        T_COMPARE(header.find("version")->asNumber(), 1.0);
+        T_VERIFY(!header.find("tool")->asString().empty());
+        T_VERIFY(!header.find("time")->asString().empty());
+        T_COMPARE(header.find("spec")->asString(), std::string("drink-machine"));
+        T_COMPARE(header.find("spec_version")->asString(), std::string("2.1.0"));
+        T_COMPARE(header.find("sut_version")->asString(), std::string("sut-4711"));
+        T_COMPARE(header.find("command")->asString(),
+                  std::string("eggembt run drink-machine.json --simulate"));
+        T_COMPARE(header.find("notes")->items().size(), std::size_t(2));
+        T_COMPARE(header.find("notes")->items()[0].asString(),
+                  std::string("Test Manager: Phase 7 complete"));
+
+        const JsonValue &run = lines[1];
+        T_COMPARE(run.find("type")->asString(), std::string("run"));
+        T_COMPARE(run.find("run")->asNumber(), 1.0);
+        T_COMPARE(run.find("outcome")->asString(), std::string("completed"));
+        T_COMPARE(run.find("verdict")->asString(), std::string("pass"));
+        T_COMPARE(run.find("detail")->asString(), std::string("covered"));
+        T_COMPARE(run.find("events")->asNumber(), 12.0);
+        T_COMPARE(run.find("inputs")->asNumber(), 4.0);
+        T_COMPARE(run.find("new_states")->asNumber(), 3.0);
+        T_COMPARE(run.find("new_edges")->asNumber(), 5.0);
+        T_COMPARE(run.find("duration_ms")->asNumber(), 250.0);
+        T_VERIFY(run.find("coverage_done")->asBool());
+        T_COMPARE(run.find("milestones_reached")->items()[0].asString(), std::string("drink"));
+        T_COMPARE(run.find("notes")->items()[0].asString(), std::string("a note"));
+        T_COMPARE(run.find("spec_version")->asString(), std::string("2.1.0"));
+        T_COMPARE(run.find("sut_version")->asString(), std::string("sut-4711"));
+        T_COMPARE(run.find("command")->asString(),
+                  std::string("eggembt run drink-machine.json --simulate"));
+
+        const JsonValue &found = lines[2];
+        T_COMPARE(found.find("verdict")->asString(), std::string("finding"));
+        T_COMPARE(found.find("errors_reached")->items()[0].asString(), std::string("overflow"));
+
+        const JsonValue &summary = lines[3];
+        T_COMPARE(summary.find("type")->asString(), std::string("campaign"));
+        T_VERIFY(!summary.find("complete")->asBool());
+        T_COMPARE(summary.find("verdict")->asString(), std::string("incomplete"));
+        T_COMPARE(summary.find("stop_reason")->asString(), std::string("max runs"));
+        T_COMPARE(summary.find("runs")->asNumber(), 2.0);
+        T_COMPARE(summary.find("crashes")->asNumber(), 0.0);
+        T_COMPARE(summary.find("wall_ms")->asNumber(), 1234.0);
+        T_COMPARE(summary.find("coverage")->find("states_known")->asNumber(), 9.0);
+        T_COMPARE(summary.find("coverage")->find("states_covered")->asNumber(), 7.0);
+        T_COMPARE(summary.find("warnings")->items()[0].asString(), std::string("a warning"));
+        T_COMPARE(summary.find("notes")->items().size(), std::size_t(2));
+    }
+
+    void campaignLogVerdictWords()
+    {
+        T_COMPARE(std::string(CampaignLog::runVerdict(RunOutcome::Completed)), std::string("pass"));
+        T_COMPARE(std::string(CampaignLog::runVerdict(RunOutcome::ErrorReached)), std::string("finding"));
+        T_COMPARE(std::string(CampaignLog::runVerdict(RunOutcome::SutCrashed)), std::string("crash"));
+        T_COMPARE(std::string(CampaignLog::runVerdict(RunOutcome::Aborted)), std::string("aborted"));
+        T_COMPARE(std::string(CampaignLog::runVerdict(RunOutcome::Deviation)), std::string("fail"));
+        T_COMPARE(std::string(CampaignLog::runVerdict(RunOutcome::Deadlock)), std::string("fail"));
+        T_COMPARE(std::string(CampaignLog::runVerdict(RunOutcome::Livelock)), std::string("fail"));
+    }
+
+    // DeepSeek V4.1 Flash: the campaign log appends across sessions and keeps
+    // one header; a foreign file is refused instead of corrupted (doku
+    // section 42).
+    void campaignLogAppendsAndRefusesForeignFiles()
+    {
+        TempDir dir;
+        const std::string path = dir.filePath("campaign.jsonl");
+        Net net;
+        net.name = "n";
+        net.specVersion = "1";
+
+        CampaignLog first;
+        std::string err;
+        T_VERIFY2(first.open(path, net, "eggembt run a", {}, &err), minitest::cstr(err));
+        RunReport run;
+        run.id = 0;
+        run.outcome = RunOutcome::Completed;
+        T_VERIFY2(first.appendRun(run, &err), minitest::cstr(err));
+        first.close();
+
+        CampaignLog second;
+        T_VERIFY2(second.open(path, net, "eggembt run b", {}, &err), minitest::cstr(err));
+        run.id = 1;
+        T_VERIFY2(second.appendRun(run, &err), minitest::cstr(err));
+        second.close();
+
+        const std::vector<JsonValue> lines = readCampaignLog(path);
+        T_COMPARE(lines.size(), std::size_t(3));
+        if (lines.size() == 3) {
+            T_COMPARE(lines[0].find("type")->asString(), std::string("header"));
+            T_COMPARE(lines[1].find("command")->asString(), std::string("eggembt run a"));
+            T_COMPARE(lines[2].find("command")->asString(), std::string("eggembt run b"));
+        }
+
+        const std::string foreign = dir.filePath("foreign.jsonl");
+        dir.append("foreign.jsonl", "hello\n");
+        CampaignLog refused;
+        T_VERIFY(!refused.open(foreign, net, "eggembt run c", {}, &err));
+        T_VERIFY(minitest::contains(err, "not an eggembt campaign log"));
+        T_VERIFY(!refused.isOpen());
+    }
 };
 
 int main()
@@ -268,5 +451,8 @@ int main()
     T_RUN(TstRunLogIO, toleratesTruncatedLastLine);
     T_RUN(TstRunLogIO, damagedLineInTheMiddleIsAnError);
     T_RUN(TstRunLogIO, rejectsGarbageAndUnknownOutcome);
+    T_RUN(TstRunLogIO, campaignLogWritesHeaderRunAndCampaign);  // DeepSeek V4.1 Flash
+    T_RUN(TstRunLogIO, campaignLogVerdictWords);  // DeepSeek V4.1 Flash
+    T_RUN(TstRunLogIO, campaignLogAppendsAndRefusesForeignFiles);  // DeepSeek V4.1 Flash
     return T_SUMMARY();
 }

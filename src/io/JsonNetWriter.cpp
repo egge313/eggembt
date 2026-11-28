@@ -96,6 +96,12 @@ JsonValue transitionJson(const Net &net, const Transition &t)
         o.set("traced", JsonValue::boolean(false));
     if (t.unpredictable)
         o.set("unpredictable", JsonValue::boolean(true));
+    // DeepSeek V4.1 Flash: the prelude/interlude marker survives a
+    // write/reload (doku section 45).
+    if (t.pheromoneRole == PheromoneRole::Prelude)
+        o.set("prelude", JsonValue::boolean(true));
+    else if (t.pheromoneRole == PheromoneRole::Interlude)
+        o.set("interlude", JsonValue::boolean(true));
     if (t.error) {
         o.set("error", JsonValue::boolean(true));
         if (t.crashDump != DumpMode::None) {
@@ -183,6 +189,14 @@ std::string toJsonModel(const Net &net)
     root.set("version", JsonValue::number(1));
     if (!net.name.empty())
         root.set("name", JsonValue::string(net.name));
+    // DeepSeek V4.1 Flash: the model's revision metadata and campaign-log
+    // location survive a write/reload (doku section 42).
+    if (!net.specVersion.empty())
+        root.set("spec_version", JsonValue::string(net.specVersion));
+    if (!net.sutVersion.empty())
+        root.set("sut_version", JsonValue::string(net.sutVersion));
+    if (!net.logFile.empty())
+        root.set("log_file", JsonValue::string(net.logFile));
 
     JsonValue places = JsonValue::array();
     for (const Place &p : net.places) {

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <utility>
 
 namespace cli {
 
@@ -23,6 +24,135 @@ std::string formatMarking(const Net &net, const Marking &marking)
 bool isFailure(RunOutcome outcome)
 {
     return outcome == RunOutcome::Deviation || outcome == RunOutcome::Deadlock || outcome == RunOutcome::Livelock;
+}
+
+namespace {
+
+std::string versionSuffix(const std::string &specVersion, const std::string &sutVersion)
+{
+    std::string text;
+    if (!specVersion.empty())
+        text += "specification " + specVersion;
+    if (!sutVersion.empty())
+        text += (text.empty() ? "" : ", ") + std::string("SUT ") + sutVersion;
+    return text.empty() ? std::string() : " (" + text + ")";
+}
+
+std::string displayName(const std::string &name)
+{
+    return name.empty() ? std::string("(unnamed)") : name;
+}
+
+const char *changeKindName(NetChange::Kind kind)
+{
+    switch (kind) {
+    case NetChange::Kind::PlaceAdded:
+    case NetChange::Kind::PlaceRemoved:
+    case NetChange::Kind::PlaceChanged:        return "place";
+    case NetChange::Kind::TransitionAdded:
+    case NetChange::Kind::TransitionRemoved:
+    case NetChange::Kind::TransitionChanged:   return "transition";
+    case NetChange::Kind::MarkingAdded:
+    case NetChange::Kind::MarkingRemoved:
+    case NetChange::Kind::MarkingChanged:      return "marking";
+    case NetChange::Kind::StrategyChanged:     return "strategy";
+    case NetChange::Kind::MetadataChanged:     return "metadata";
+    }
+    return "change";
+}
+
+char changeMark(NetChange::Kind kind)
+{
+    switch (kind) {
+    case NetChange::Kind::PlaceRemoved:
+    case NetChange::Kind::TransitionRemoved:
+    case NetChange::Kind::MarkingRemoved:  return '-';
+    case NetChange::Kind::PlaceChanged:
+    case NetChange::Kind::TransitionChanged:
+    case NetChange::Kind::MarkingChanged:
+    case NetChange::Kind::StrategyChanged:
+    case NetChange::Kind::MetadataChanged: return '~';
+    case NetChange::Kind::PlaceAdded:
+    case NetChange::Kind::TransitionAdded:
+    case NetChange::Kind::MarkingAdded:    return '+';
+    }
+    return '~';
+}
+
+JsonValue diffSide(const std::string &name, const std::string &specVersion, const std::string &sutVersion,
+                   const std::string &fingerprint)
+{
+    JsonValue side = JsonValue::object();
+    side.set("name", JsonValue::string(name));
+    side.set("spec_version", JsonValue::string(specVersion));
+    side.set("sut_version", JsonValue::string(sutVersion));
+    side.set("fingerprint", JsonValue::string(fingerprint));
+    return side;
+}
+
+}  // namespace
+
+std::string modelVersionSuffix(const Net &net)
+{
+    return versionSuffix(net.specVersion, net.sutVersion);
+}
+
+void printNetDiff(const Console &con, const NetDiff &diff)
+{
+    con.out << con.bold("Specification comparison") << "\n";
+    con.out << "  old: " << displayName(diff.oldName)
+            << versionSuffix(diff.oldSpecVersion, diff.oldSutVersion) << "\n";
+    con.out << "  new: " << displayName(diff.newName)
+            << versionSuffix(diff.newSpecVersion, diff.newSutVersion) << "\n";
+    if (diff.graphCompatible()) {
+        con.out << "  reachability graph: unchanged (" << diff.oldFingerprint
+                << "); old pheromone is structurally compatible, subject to replay\n";
+    } else {
+        con.out << "  reachability graph: changed (" << diff.oldFingerprint << " -> " << diff.newFingerprint
+                << "); earlier pheromone is reused run by run\n";
+    }
+
+    if (diff.identical()) {
+        con.out << "\nThe specifications are identical.\n";
+        return;
+    }
+    con.out << "\n" << diff.changes.size() << " difference(s):\n";
+    for (const NetChange &change : diff.changes) {
+        con.out << "  " << changeMark(change.kind) << " " << changeKindName(change.kind) << " " << change.name;
+        if (!change.detail.empty())
+            con.out << ": " << change.detail;
+        con.out << "\n";
+    }
+}
+
+JsonValue netDiffJson(const NetDiff &diff)
+{
+    JsonValue o = JsonValue::object();
+    o.set("old", diffSide(diff.oldName, diff.oldSpecVersion, diff.oldSutVersion, diff.oldFingerprint));
+    o.set("new", diffSide(diff.newName, diff.newSpecVersion, diff.newSutVersion, diff.newFingerprint));
+    o.set("graph_compatible", JsonValue::boolean(diff.graphCompatible()));
+    o.set("identical", JsonValue::boolean(diff.identical()));
+
+    JsonValue changes = JsonValue::array();
+    for (const NetChange &change : diff.changes) {
+        JsonValue c = JsonValue::object();
+        c.set("kind", JsonValue::string(toString(change.kind)));
+        c.set("name", JsonValue::string(change.name));
+        c.set("detail", JsonValue::string(change.detail));
+        changes.push(c);
+    }
+    o.set("changes", std::move(changes));
+
+    JsonValue counts = JsonValue::object();
+    const NetChange::Kind kinds[] = {
+        NetChange::Kind::PlaceAdded,      NetChange::Kind::PlaceRemoved,      NetChange::Kind::PlaceChanged,
+        NetChange::Kind::TransitionAdded, NetChange::Kind::TransitionRemoved, NetChange::Kind::TransitionChanged,
+        NetChange::Kind::MarkingAdded,    NetChange::Kind::MarkingRemoved,    NetChange::Kind::MarkingChanged,
+        NetChange::Kind::StrategyChanged, NetChange::Kind::MetadataChanged};
+    for (NetChange::Kind kind : kinds)
+        counts.set(toString(kind), JsonValue::number(static_cast<double>(diff.count(kind))));
+    o.set("counts", std::move(counts));
+    return o;
 }
 
 static std::string kindName(TransitionKind k)
@@ -492,6 +622,12 @@ JsonValue campaignJson(const Net &net, const Session &session, const CampaignRep
 {
     JsonValue o = JsonValue::object();
     o.set("model", JsonValue::string(net.name));
+    // DeepSeek V4.1 Flash: the revision the campaign belongs to (doku section
+    // 42). Always emitted, empty when the model does not declare one, so the
+    // schema does not depend on the model.
+    o.set("spec_name", JsonValue::string(net.name));
+    o.set("spec_version", JsonValue::string(net.specVersion));
+    o.set("sut_version", JsonValue::string(net.sutVersion));
     o.set("complete", JsonValue::boolean(report.complete));
     o.set("stop_reason", JsonValue::string(report.stopReason));
     // DeepSeek V4.1 Flash: the effective testing strategy (doku section 27).
@@ -627,6 +763,11 @@ JsonValue campaignJson(const Net &net, const Session &session, const CampaignRep
     // DeepSeek V4.1 Flash: whether the rebuilt teaching aged between restored
     // runs, sparing matured targets and errors (doku section 34).
     o.set("evaporate_restored_pheromones", JsonValue::boolean(cfg.evaporateRestoredPheromones));
+    // DeepSeek V4.1 Flash: which pheromone channels a merge rebuilds (doku
+    // section 44). Always emitted, so the schema does not depend on the flags.
+    o.set("merge_channels", JsonValue::string(cfg.restoreAttract && cfg.restoreRepel
+                                                  ? "good-and-bad"
+                                                  : cfg.restoreAttract ? "good-only" : "bad-only"));
 
     // GLM-5.3-Flash: the crash predictions of the model and their reproduction
     // experiments (doku section 17), plus the two knobs so a campaign can be

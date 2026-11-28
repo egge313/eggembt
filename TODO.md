@@ -2,24 +2,54 @@
 
 Egge stores and communicates his thoughts via this file. 
 
-1. Addition to the plug-in: based on having several initial markings,
-if one of them is chosen, initialise the SUT accordingly. This is not
-possible for all SUTs.
+2026-11-26
 
-2. Check that on PNML import, the model is first converted to eggembt
-JSON format, to be augmented with eggembt labels, etc., for subsequent
-testing.
+1. Expand the JSON file to have fields for the specification name and
+version. A field for the SUT version, too. This information should
+show on the reports.
 
-3. A new chapter in the publication: Application [of the
-tool}. Redocument our explorations and findings (based on what is
-already there in journal.md). Are there any issues that haven't been covered yet?
+2. Establish a new file, such as "eggembt-log.json", where each run
+and each campaign store a log entry, which includes the command line
+and a verdict for the run. Add a command line option to add a text in
+the log, such as "Test Manager: Phase 7 complete. New version of the
+SUT. Reusing 20% of the pheromones." The location of the log file
+shall be settable in the JSON specification.
 
-4. I want the artificial intelligence to ponder possible extension and
-pitfalls in the tool. Store them in journal.md in a specific
-subsection.
+3. Feature: Make it possible for eggembt to accept a new, modified
+version of the specification, to be identified with a different 
+version identification. A comparison with a previous version is to be done, whereupon
+the detected changes are to be reported. If the differences are small
+enough, enable the use of pheromones from an earlier version. (Motive:
+It may be useful to employ previous pheromones to avoid crashes or
+even detect that no such crash exists any longer.)
 
-5. C.A.Petri should be always cited in a Petri net paper.
+4. Add a chapter on "Test strategy considerations" in the publication and user manual.
 
-6. We need a keyword list in the publication.
+5. All of the work done based on "TODO.md" is of course documented in
+"journal.md". For important AI feedback you can write your opinion in
+a new file called "TODO-suggestions-by-AI.md".
 
-7. An applicable paper by Antti Valmari should be cited, too.
+2026-11-26 (as an addition to the previous items)
+
+6. Command line options for merging the "bad" or "good" channel only.
+
+7. Feature: Sometimes there will be a sequence of events leading to
+the actual working of the system. The transitions can be labelled as
+"prelude", and are to have no effect on the pheromones. (This may have
+a brearing on the corridor in the fork benchmark.) A similar
+phenomenon inside the system can have an "interlude" label with the
+same effect.
+
+2026-11-27 (as an addition to the previous items)
+
+8. Regarding the feature described in item 3: Create a test, where an
+erroneous edit has been done to, say, the ATM example. (E.g. The order
+of password and card-in has been swapped. Preferably something less
+critical.) Even if the SUT accepted the change, examine what happens
+regarding the pheromone usage. Note that it is the responsibility of
+the specification writer and programmer to ensure that regardless of
+the order of events occurring, there is always some sort of
+semantics. Our tool can only do what it is designed to
+do. (I.e. technically there is no problem about any order of {
+card-in, password }, but the semantical level is above it.)
+

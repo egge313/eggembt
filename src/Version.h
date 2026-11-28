@@ -34,6 +34,12 @@
 // built from the journal's campaigns, the Petri and Valmari citations, and a
 // keyword list (journal §40). The journal also records the machine's view of
 // extensions and pitfalls (journal §39).
+//
+// v0.0.9 (28 November 2026): specification and SUT versions, the
+// management-facing campaign log, specification comparison and pheromone
+// reuse across versions, one-channel merges, and the prelude/interlude marker
+// (journal §§42--46). The publication gains the test-strategy chapter, and
+// the user manual gains the practical record and evolution sections.
 #pragma once
 
-#define EGGEMBT_VERSION "v0.0.8"
+#define EGGEMBT_VERSION "v0.0.9"

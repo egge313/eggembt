@@ -43,7 +43,7 @@ hasnt() { ! grep -q -- "$1" "$TMP/out" || fail "output unexpectedly has \"$1\"";
 
 begin version
 # DeepSeek V4.1 Flash: the version follows the git branch (doku section 20).
-run 0 "$EGGEMBT" version && has "^eggembt v0[.]0[.]8$"
+run 0 "$EGGEMBT" version && has "^eggembt v0[.]0[.]9$"
 
 # GLM-5.3-Flash: the credits, byte for byte as Egge asked for them.
 begin credits
@@ -721,6 +721,216 @@ grep -q 'color="#2e7d32"' "$TMP/inspect.dot" || fail "the coverage drawing has n
 grep -q 'coverage: green = visited' "$TMP/inspect.dot" || fail "the coverage drawing lacks its legend"
 grep -q '"states":\[' "$TMP/inspect-report.json" || fail "report --coverage-elements lacks the states"
 grep -q '"pairs":\[{' "$TMP/inspect-pheromone2.json" || fail "the rebuilt pair store is empty"
+
+begin specification-metadata
+# DeepSeek V4.1 Flash: the specification/SUT metadata (doku section 42). The
+# check and run headings carry it, the JSON report repeats it, and the
+# campaign log stores it on every entry.
+mkdir -p "$TMP/specs"
+cat >"$TMP/specs/meta.json" <<'EOF'
+{"version":1,"name":"meta","spec_version":"2.0.0","sut_version":"sut-7",
+ "places":[{"id":"s0"},{"id":"s1"}],
+ "transitions":[{"id":"go","kind":"controllable","label":"go"}],
+ "arcs":[{"from":"s0","to":"go"},{"from":"go","to":"s1"}],
+ "markings":{"initial":[{"name":"start","tokens":{"s0":1}}],
+             "target":[{"name":"done","tokens":{"s1":1},"intentional":true}]}}
+EOF
+run 0 "$EGGEMBT" check "$TMP/specs/meta.json" --no-explore \
+    && has "Model  meta (specification 2.0.0, SUT sut-7)"
+run 0 "$EGGEMBT" run "$TMP/specs/meta.json" --simulate --quiescence 40 --quiet \
+    --json "$TMP/meta.json"
+grep -qF '"spec_name":"meta"' "$TMP/meta.json" || fail "json lacks spec_name"
+grep -qF '"spec_version":"2.0.0"' "$TMP/meta.json" || fail "json lacks spec_version"
+grep -qF '"sut_version":"sut-7"' "$TMP/meta.json" || fail "json lacks sut_version"
+
+begin campaign-log
+# DeepSeek V4.1 Flash: the management-facing campaign log (doku section 42):
+# a self-describing JSON-lines header, one line per run and one per campaign.
+rm -f "$TMP/specs/campaign.jsonl"
+run 0 "$EGGEMBT" run "$TMP/specs/meta.json" --simulate --quiescence 40 --no-color \
+    --log-file "$TMP/specs/campaign.jsonl" --log-note "Test Manager: Phase 7 complete" \
+    && has "Campaign log" && has "good target marking 'done'"
+[ -s "$TMP/specs/campaign.jsonl" ] || fail "the campaign log was not written"
+grep -q '"format":"eggembt-log"' "$TMP/specs/campaign.jsonl" || fail "the campaign log lacks its header"
+grep -q '"type":"run"' "$TMP/specs/campaign.jsonl" || fail "the campaign log lacks a run entry"
+grep -q '"verdict":"pass"' "$TMP/specs/campaign.jsonl" || fail "the campaign log lacks the pass verdict"
+grep -q '"type":"campaign"' "$TMP/specs/campaign.jsonl" || fail "the campaign log lacks a campaign entry"
+grep -q '"verdict":"complete"' "$TMP/specs/campaign.jsonl" || fail "the campaign log lacks the complete verdict"
+grep -q '"spec_version":"2.0.0"' "$TMP/specs/campaign.jsonl" || fail "the campaign log lacks the spec version"
+grep -q '"sut_version":"sut-7"' "$TMP/specs/campaign.jsonl" || fail "the campaign log lacks the SUT version"
+grep -q 'Test Manager: Phase 7 complete' "$TMP/specs/campaign.jsonl" || fail "the campaign log lacks the note"
+# Appending keeps one header.
+run 0 "$EGGEMBT" run "$TMP/specs/meta.json" --simulate --quiescence 40 --quiet \
+    --log-file "$TMP/specs/campaign.jsonl" --log-note "second round"
+[ "$(grep -c '"type":"header"' "$TMP/specs/campaign.jsonl")" -eq 1 ] || fail "the campaign log gained a second header"
+grep -q 'second round' "$TMP/specs/campaign.jsonl" || fail "the appended note is missing"
+
+# The location may also come from the model's "log_file", relative to the
+# model file.
+cat >"$TMP/specs/logged.json" <<'EOF'
+{"version":1,"name":"logged","spec_version":"1","sut_version":"sut-1",
+ "log_file":"campaign.jsonl",
+ "places":[{"id":"s0"},{"id":"s1"}],
+ "transitions":[{"id":"go","kind":"controllable","label":"go"}],
+ "arcs":[{"from":"s0","to":"go"},{"from":"go","to":"s1"}],
+ "markings":{"initial":[{"name":"start","tokens":{"s0":1}}],
+             "target":[{"name":"done","tokens":{"s1":1},"intentional":true}]}}
+EOF
+rm -f "$TMP/specs/campaign.jsonl"
+run 0 "$EGGEMBT" run "$TMP/specs/logged.json" --simulate --quiescence 40 --quiet
+[ -s "$TMP/specs/campaign.jsonl" ] || fail "the model's log_file did not create the campaign log"
+grep -q '"spec":"logged"' "$TMP/specs/campaign.jsonl" || fail "the model-relative log names another specification"
+printf 'hello\n' >"$TMP/specs/foreign.jsonl"
+run 2 "$EGGEMBT" run "$TMP/specs/meta.json" --simulate --log-file "$TMP/specs/foreign.jsonl" --quiet \
+    && has "not an eggembt campaign log"
+
+begin diff-and-reuse
+# DeepSeek V4.1 Flash: comparing specification versions and reusing the old
+# pheromone where the runs still fit (doku section 43). A label-only change
+# keeps the reachability graph; a structural change does not.
+cat >"$TMP/specs/old.json" <<'EOF'
+{"version":1,"name":"evolving","spec_version":"1.0","sut_version":"sut-1",
+ "places":[{"id":"s0"},{"id":"s1"}],
+ "transitions":[{"id":"go","kind":"controllable","label":"go"}],
+ "arcs":[{"from":"s0","to":"go"},{"from":"go","to":"s1"}],
+ "markings":{"initial":[{"name":"start","tokens":{"s0":1}}],
+             "target":[{"name":"done","tokens":{"s1":1},"intentional":true}]}}
+EOF
+cat >"$TMP/specs/new.json" <<'EOF'
+{"version":1,"name":"evolving","spec_version":"2.0","sut_version":"sut-2",
+ "places":[{"id":"s0"},{"id":"s1"}],
+ "transitions":[{"id":"go","kind":"controllable","label":"go-renamed"}],
+ "arcs":[{"from":"s0","to":"go"},{"from":"go","to":"s1"}],
+ "markings":{"initial":[{"name":"start","tokens":{"s0":1}}],
+             "target":[{"name":"done","tokens":{"s1":1},"intentional":true}]}}
+EOF
+run 0 "$EGGEMBT" diff "$TMP/specs/old.json" "$TMP/specs/new.json" --no-color \
+    && has "Specification comparison" && has "old: evolving (specification 1.0, SUT sut-1)" \
+    && has "new: evolving (specification 2.0, SUT sut-2)" \
+    && has "reachability graph: unchanged" && has "transition go: label" && has "go-renamed"
+run 0 "$EGGEMBT" diff "$TMP/specs/old.json" "$TMP/specs/new.json" --json "$TMP/specs/diff.json" --quiet
+grep -qF '"graph_compatible":true' "$TMP/specs/diff.json" || fail "diff json does not say graph compatible"
+grep -qF '"kind":"transition_changed"' "$TMP/specs/diff.json" || fail "diff json lacks the change"
+grep -qF '"spec_version":"1.0"' "$TMP/specs/diff.json" || fail "diff json lacks the old spec version"
+
+rm -f "$TMP/specs/old-runs.jsonl"
+run 0 "$EGGEMBT" run "$TMP/specs/old.json" --simulate --quiescence 40 --log "$TMP/specs/old-runs.jsonl" --quiet
+run 0 "$EGGEMBT" run "$TMP/specs/new.json" --simulate --quiescence 40 \
+    --previous "$TMP/specs/old.json" --reuse-log "$TMP/specs/old-runs.jsonl" --no-color \
+    && has "reachability graph: unchanged" && has "Reusing pheromones" && has "replayed" \
+    && has "good target marking 'done'"
+# A structural change still runs; the old run is skipped, not trusted.
+cat >"$TMP/specs/structural.json" <<'EOF'
+{"version":1,"name":"evolving","spec_version":"3.0","sut_version":"sut-3",
+ "places":[{"id":"s0"},{"id":"s1"},{"id":"s2"}],
+ "transitions":[{"id":"go","kind":"controllable","label":"go"},
+                {"id":"more","kind":"controllable","label":"more"}],
+ "arcs":[{"from":"s0","to":"go"},{"from":"go","to":"s1"},
+         {"from":"s1","to":"more"},{"from":"more","to":"s2"}],
+ "markings":{"initial":[{"name":"start","tokens":{"s0":1}}],
+             "target":[{"name":"done","tokens":{"s2":1},"intentional":true}]}}
+EOF
+run 0 "$EGGEMBT" diff "$TMP/specs/old.json" "$TMP/specs/structural.json" --no-color \
+    && has "reachability graph: changed" && has "+ place s2" && has "+ transition more"
+run 2 "$EGGEMBT" run "$TMP/specs/new.json" --simulate --reuse-log "$TMP/specs/old-runs.jsonl" \
+    && has "--reuse-log needs --previous"
+
+begin merge-channels
+# DeepSeek V4.1 Flash: merge only the good or only the bad pheromone channel
+# (doku section 44). The flags are exclusive, the console names the choice and
+# the JSON records it.
+run 0 "$EGGEMBT" help run && has "--merge-good-only" && has "--merge-bad-only"
+run 2 "$EGGEMBT" run "$TMP/specs/new.json" --simulate \
+    --merge-good-only --merge-bad-only && has "mutually exclusive"
+rm -f "$TMP/specs/merge-runs.jsonl"
+run 0 "$EGGEMBT" run "$TMP/specs/new.json" --simulate --quiescence 40 \
+    --log "$TMP/specs/merge-runs.jsonl" --quiet
+run 0 "$EGGEMBT" run "$TMP/specs/new.json" --simulate --quiescence 40 \
+    --log "$TMP/specs/merge-runs.jsonl" --merge-good-only --no-color \
+    && has "channels: good only (--merge-good-only)" && has "coverage complete"
+run 0 "$EGGEMBT" run "$TMP/specs/new.json" --simulate --quiescence 40 \
+    --log "$TMP/specs/merge-runs.jsonl" --merge-bad-only --quiet \
+    --json "$TMP/specs/merge.json"
+grep -qF '"merge_channels":"bad-only"' "$TMP/specs/merge.json" || fail "json lacks the merge channel"
+run 0 "$EGGEMBT" run "$TMP/specs/new.json" --simulate --quiescence 40 \
+    --previous "$TMP/specs/old.json" --reuse-log "$TMP/specs/old-runs.jsonl" \
+    --merge-good-only --no-color && has "channels: good only" && has "Reusing pheromones"
+
+begin prelude-and-interlude
+# DeepSeek V4.1 Flash: the prelude/interlude marker (doku section 45). A
+# marked step is still covered and a milestone is still reported, but it
+# teaches no pheromone; the keys are exclusive.
+cat >"$TMP/specs/prelude.json" <<'EOF'
+{"version":1,"name":"prelude","spec_version":"1","sut_version":"sut-1",
+ "places":[{"id":"s0"},{"id":"s1"}],
+ "transitions":[{"id":"go","kind":"controllable","label":"go","milestone":1,"prelude":true}],
+ "arcs":[{"from":"s0","to":"go"},{"from":"go","to":"s1"}],
+ "markings":{"initial":[{"name":"start","tokens":{"s0":1}}],
+             "target":[{"name":"done","tokens":{"s1":1},"intentional":true}]}}
+EOF
+run 0 "$EGGEMBT" run "$TMP/specs/prelude.json" --simulate --quiescence 40 --no-color \
+    --json "$TMP/specs/prelude.json.out" && has "milestones: deposit" \
+    && has "good target marking 'done'"
+grep -qF '"milestones_reached":["go"]' "$TMP/specs/prelude.json.out" \
+    || fail "a prelude milestone is no longer reported"
+cat >"$TMP/specs/interlude.json" <<'EOF'
+{"version":1,"name":"interlude","spec_version":"1","sut_version":"sut-1",
+ "places":[{"id":"s0"},{"id":"s1"}],
+ "transitions":[{"id":"go","kind":"controllable","label":"go","interlude":true}],
+ "arcs":[{"from":"s0","to":"go"},{"from":"go","to":"s1"}],
+ "markings":{"initial":[{"name":"start","tokens":{"s0":1}}],
+             "target":[{"name":"done","tokens":{"s1":1},"intentional":true}]}}
+EOF
+run 0 "$EGGEMBT" check "$TMP/specs/interlude.json" --no-explore && has "1 transitions"
+cat >"$TMP/specs/both-roles.json" <<'EOF'
+{"version":1,"name":"both-roles",
+ "places":[{"id":"s0"},{"id":"s1"}],
+ "transitions":[{"id":"go","kind":"controllable","label":"go","prelude":true,"interlude":true}],
+ "arcs":[{"from":"s0","to":"go"},{"from":"go","to":"s1"}],
+ "markings":{"initial":[{"name":"start","tokens":{"s0":1}}]}}
+EOF
+run 2 "$EGGEMBT" check "$TMP/specs/both-roles.json" && has "mutually exclusive"
+run 0 "$EGGEMBT" diff "$TMP/specs/interlude.json" "$TMP/specs/prelude.json" --no-color \
+    && has "reachability graph: unchanged" && has "pheromone role"
+
+begin erroneous-edit
+# DeepSeek V4.1 Flash: TODO.md item 8 -- an erroneous edit whose reachability
+# graph is unchanged. The comparison judges structure; what a label means is
+# the specification writer's responsibility. Two swaps show both sides.
+cp "$ATM" "$TMP/specs/atm-original.json"
+sed -e 's/"label": "card.read"/"label": "__SWAP__"/' \
+    -e 's/"label": "pin.accepted"/"label": "card.read"/' \
+    -e 's/"label": "__SWAP__"/"label": "pin.accepted"/' \
+    "$TMP/specs/atm-original.json" >"$TMP/specs/atm-seq-swap.json"
+run 0 "$EGGEMBT" diff "$TMP/specs/atm-original.json" "$TMP/specs/atm-seq-swap.json" --no-color \
+    && has "reachability graph: unchanged" \
+    && has 'transition card_read: label "card.read" -> "pin.accepted"' \
+    && has 'transition pin_ok: label "pin.accepted" -> "card.read"'
+rm -f "$TMP/specs/atm-old.jsonl"
+run 0 "$EGGEMBT" run "$TMP/specs/atm-original.json" --simulate --sim-seed 5 --max-runs 4 \
+    --quiescence 40 --log "$TMP/specs/atm-old.jsonl" --quiet
+# Swapping sequential labels: the old runs that observed a moved label no
+# longer replay, so the event record still guards part of the semantics.
+run 0 "$EGGEMBT" run "$TMP/specs/atm-seq-swap.json" --simulate --sim-seed 5 --max-runs 1 \
+    --quiescence 40 --previous "$TMP/specs/atm-original.json" \
+    --reuse-log "$TMP/specs/atm-old.jsonl" --no-color \
+    && has "reachability graph: unchanged" && has "Reusing pheromones" \
+    && has "2 of 4 run(s) replayed" && has "no longer fits"
+# Swapping two labels that are possible in the same marking is invisible to
+# the replay: every old run fits and the whole pheromone is reused, although
+# the new specification maps the two actions to the wrong labels.
+sed -e 's/"label": "withdraw.request"/"label": "__SWAP__"/' \
+    -e 's/"label": "card.return"/"label": "withdraw.request"/' \
+    -e 's/"label": "__SWAP__"/"label": "card.return"/' \
+    "$TMP/specs/atm-original.json" >"$TMP/specs/atm-concurrent-swap.json"
+run 0 "$EGGEMBT" diff "$TMP/specs/atm-original.json" "$TMP/specs/atm-concurrent-swap.json" --no-color \
+    && has "reachability graph: unchanged" \
+    && has 'transition request_withdrawal: label "withdraw.request" -> "card.return"' \
+    && has 'transition return_card: label "card.return" -> "withdraw.request"'
+run 0 "$EGGEMBT" run "$TMP/specs/atm-concurrent-swap.json" --simulate --sim-seed 5 --max-runs 1 \
+    --quiescence 40 --previous "$TMP/specs/atm-original.json" \
+    --reuse-log "$TMP/specs/atm-old.jsonl" --no-color \
+    && has "Reusing pheromones" && has "4 of 4 run(s) replayed" && hasnt "no longer fits"
 
 begin livelock-detection-at-run-time
 # the SUT can only tick and tock; with a short livelock timeout the run must end as a livelock

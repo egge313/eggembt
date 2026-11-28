@@ -339,7 +339,12 @@ Suggestion Suggester::suggest(const BeliefTracker &tracker)
                 // arrival context this edge would create (doku section 16):
                 // the run's trace so far, extended by the edge's own step.
                 if (trace_ && ants_->tsuffixLength() > 0) {
-                    const TraceCascade arrival = trace_->extended(stepHashOf(net.transitions[ed.transition]));
+                    // DeepSeek V4.1 Flash: a prelude/interlude step does not
+                    // extend the cascade (doku section 45).
+                    const Transition &edgeTransition = net.transitions[ed.transition];
+                    const TraceCascade arrival = suppressesPheromone(edgeTransition.pheromoneRole)
+                                                     ? *trace_
+                                                     : trace_->extended(stepHashOf(edgeTransition));
                     pairAttractSum += ants_->pairAttract(ed.target, arrival);
                     pairRepelSum += ants_->pairRepel(ed.target, arrival);
                 }

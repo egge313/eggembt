@@ -3214,3 +3214,400 @@ The capability does not make a wrapper honest, and the import does not make
 PNML expressive. Both limits are now stated in the user manual and in the
 publication's application chapter. The temporal-logic item of §35 and the
 state-space reduction sketched in §39 remain open.
+
+## 42. Update: 28 November 2026 (DeepSeek V4.1 Flash)
+
+### The request
+
+Two items from Egge's TODO list, verbatim:
+
+> 1. Expand the JSON file to have fields for the specification name and
+> version. A field for the SUT version, too. This information should
+> show on the reports.
+
+> 2. Establish a new file, such as "eggembt-log.json", where each run
+> and each campaign store a log entry, which includes the command line
+> and a verdict for the run. Add a command line option to add a text in
+> the log, such as "Test Manager: Phase 7 complete. New version of the
+> SUT. Reusing 20% of the pheromones." The location of the log file
+> shall be settable in the JSON specification.
+
+They are one story: a result must be tied to the specification and the
+product revision that produced it, and the management record must be
+readable without replaying the engine's step log.
+
+### The metadata
+
+`Net` gained three strings: `specVersion`, `sutVersion` and `logFile`. The
+JSON loader accepts the root-level keys `spec_version`, `sut_version` and
+`log_file`; all three are optional, and an empty value is an error, because an
+empty declaration looks present but says nothing. The values are free-form
+(`"1.4"`, `"2026-11-28"`, `"build-4711"`); the tool does not parse them. The
+writer preserves them, so `import` and the round-trip tests keep the record.
+
+The reports carry them:
+
+- `check` prints `Model  atm (specification 1.4, SUT build-4711)` and, when
+  the model declares one, `campaign log: campaign.jsonl`;
+- the campaign's `Testing` line repeats the suffix;
+- the JSON report always emits `spec_name`, `spec_version` and `sut_version`,
+  empty when undeclared, so the schema does not depend on the model;
+- the campaign log repeats them in every entry, not only in the header, so a
+  line stays meaningful when the file spans revisions.
+
+`spec_name` is the model's `name`; it is emitted beside `model` so a reader
+that starts from the JSON does not need a second lookup.
+
+### The campaign log
+
+The run log is the engine's replayable record: initial marking, every step,
+outcome, dumps. The campaign log is a separate, management-facing diary in
+`src/io/CampaignLog.{h,cpp}`. It is JSON Lines:
+
+- a header with `type: "header"`, `format: "eggembt-log"`, version 1, the tool
+  version, the UTC time, the specification name and versions, the command
+  line and the notes;
+- one `type: "run"` entry per finished run with the run number, outcome,
+  management verdict, detail, event and input counts, dumps, new states and
+  edges, duration, budget flag, coverage flag, stuck flag, reached errors and
+  milestones, the good target and the notes;
+- one `type: "campaign"` entry with the completeness, verdict, stop reason,
+  run/fault/crash counts, wall time, coverage summary, warnings, notes and
+  command line.
+
+The run verdict is `pass` for completed, `finding` for an error reached,
+`crash` for a SUT crash, `fail` for deviation, deadlock or livelock, and
+`aborted` for infrastructure. The campaign verdict is `complete` or
+`incomplete`. The header is written only when the file is empty; appending
+checks the first line and refuses a file whose `format` is not
+`eggembt-log` or whose version is not 1. The file is opened after the SUT is
+ready, so a failed connection leaves no empty campaign behind, and the
+progress callback appends each run as it finishes. The campaign entry is
+appended before the console report.
+
+The path comes from `--log-file FILE`, which overrides the model's
+`log_file`; a relative model path is resolved against the model file's
+directory. `--log-note TEXT` is repeatable and lands in the header and the
+campaign entry. The command line is quoted with POSIX shell rules, so it can
+be copied back into a terminal; the log is for humans and the record, not for
+re-parsing.
+
+### Tests
+
+`tests/tst_runlogio.cpp` gained the campaign-log cases: a fresh header, one
+run entry with the verdict, one campaign entry with the coverage, appending
+without a second header, and refusal of a foreign first line.
+`tests/tst_jsonnetloader.cpp` pins the three metadata keys and the empty-value
+error. `cli_test.sh` has a `campaign-log` scenario: `--log-file`, `--log-note`,
+the model's `log_file` (relative to the model), one header on append, and the
+foreign-file refusal.
+
+## 43. Update: 28 November 2026 (DeepSeek V4.1 Flash)
+
+### The request
+
+TODO item 3, verbatim:
+
+> 3. Feature: Make it possible for eggembt to accept a new, modified
+> version of the specification, to be identified with a different 
+> version identification. A comparison with a previous version is to be done, whereupon
+> the detected changes are to be reported. If the differences are small
+> enough, enable the use of pheromones from an earlier version. (Motive:
+> It may be useful to employ previous pheromones to avoid crashes or
+> even detect that no such crash exists any longer.)
+
+The item asks for three things: accept a version, compare it with the
+previous one, and reuse the old pheromone when the difference is small
+enough.
+
+### The comparison
+
+`src/model/NetDiff.{h,cpp}` walks the two nets by identifier, so declaration
+order is irrelevant, and reports every place, transition, arc, marking,
+strategy and metadata difference. A transition difference names the field
+(kind, label, tracing, milestone, rare, crash, command, sync, error,
+unpredictable, prelude/interlude, arcs). Marking differences name the
+marking and the changed tokens, match mode, policy, hits, dump settings or
+intentional flag. Metadata differences include the specification and SUT
+versions and the campaign-log path.
+
+The graph fingerprint is the existing `graphFingerprint`:
+a 64-bit FNV-1a hash over the sorted lines for places (id and bound),
+transitions (id and weighted normal and inhibitor arcs), and initial
+markings (name and tokens). It deliberately ignores labels, kinds, target and
+error annotations, the strategy, the metadata and the pheromone roles. Equal
+fingerprints mean that every old edge and initial marking still exists; they
+do **not** mean that the labels mean the same thing.
+
+`eggembt diff OLD NEW [--json FILE] [--strict] [--no-color]` prints the two
+sides, the fingerprint verdict and the change list. Differences are a result,
+not a failure: the exit code is 0. The JSON form has `old`, `new` (name,
+versions, fingerprint), `graph_compatible`, `identical`, `changes[]` and
+`counts` per kind.
+
+### Reusing the pheromone
+
+`run NEW --previous OLD` loads OLD, prints the same comparison and warns when
+the specification version did not change (both sides non-empty and equal).
+`--reuse-log FILE` then reads the old run log and calls
+`Session::restorePheromones` for each run. That method replays the run into a
+**scratch** `CoverageDb`, so no state, edge, target phase or crash experiment
+of the old campaign leaks into the new one. If the replay fits, the scratch
+run is handed to `rebuildPheromones`; the deposits are scaled by
+`--restored-pheromones` exactly as in a normal continuation. If the replay
+diverges, the run is skipped and the console says which event no longer fits.
+The summary is `Reusing pheromones from FILE: N of M run(s) replayed`, with
+`K skipped` when some did not fit. The note is added to the campaign log.
+
+The first reused run is the baseline for `--evaporate-restored-pheromones`;
+later ones age the rebuilt teaching between runs. The scratch coverage means
+no old target is known as matured, so no old target is spared by the merge
+aging. The run log's header fingerprint is compared with OLD; a mismatch
+warns that the file was not recorded against OLD and that only fitting runs
+are reused. With `--no-ants`, the runs are still checked but no pheromone is
+rebuilt, and the tool says so.
+
+The fingerprint verdict in the console was originally worded "earlier
+pheromone remains valid". The erroneous-edit experiment of §46 showed that
+this is too strong: the graph can be structurally identical while a label
+swap makes old runs diverge or, worse, leaves them replaying under the wrong
+meaning. The wording is now "old pheromone is structurally compatible,
+subject to replay", and the `NetDiff` comment says the same.
+
+### Tests
+
+`tests/tst_netdiff.cpp` covers identical nets, a label-only change that keeps
+the graph compatible, metadata changes, structural changes and marking
+changes. `tests/tst_session.cpp` covers the scratch replay: a fitting run
+contributes pheromone but no coverage, a diverging run teaches nothing, and
+the merge flags apply to `restorePheromones` as they do to `restore`.
+`cli_test.sh` has `diff-and-reuse`: a label-only change is compatible and
+reuses, a structural change is reported as changed, and `--reuse-log` without
+`--previous` is a usage error.
+
+## 44. Update: 28 November 2026 (DeepSeek V4.1 Flash)
+
+### The request
+
+TODO item 6, verbatim:
+
+> 6. Command line options for merging the "bad" or "good" channel only.
+
+### The channels
+
+The rebuilt teaching has two independent channels. The good channel is
+attract: milestone deposits, sought-target deposits and the attract laid on
+the way back to a crash that is still `seeking`. The bad channel is repel:
+the catastrophe lesson and its back-propagation. The off-target region is
+derived from the graph, not from the log, so no merge flag changes it.
+
+`SessionConfig` gained `restoreAttract` and `restoreRepel`, both true by
+default. The CLI flags are `--merge-good-only` (repel off) and
+`--merge-bad-only` (attract off). They are mutually exclusive; giving both is
+a usage error. They apply to both a continued `--log` (`restore`) and a
+`--reuse-log` from an older specification (`restorePheromones`). The console
+`Guidance` block ends the restored-pheromone line with
+`channels: good and bad`, `good only (--merge-good-only)` or
+`bad only (--merge-bad-only)`, and the JSON report always emits
+`merge_channels` with `good-and-bad`, `good-only` or `bad-only`.
+
+The crash nuance is deliberate. A crash that is still `seeking` normally
+deposits attract on the way back to its site; with `--merge-bad-only` that
+attract is left out, so the same run falls through to the catastrophe repel
+and the bad channel still learns to avoid the site. With `--merge-good-only`
+the catastrophe repel is left out and the old goals remain. The flags choose
+what is remembered, not what is true.
+
+### Tests
+
+`tests/tst_session.cpp` (`testAMergeCanRebuildOneChannel`) pins four cases:
+good-only keeps a milestone's attract, bad-only drops it; good-only drops a
+catastrophe's repel, bad-only keeps it; the same for a seeking crash's attract
+and its fall-through to the catastrophe; and `restorePheromones` inherits the
+flags. `cli_test.sh` has `merge-channels`: the help text, the mutual
+exclusion, the console line, the JSON key and the reuse path.
+
+## 45. Update: 28 November 2026 (DeepSeek V4.1 Flash)
+
+### The request
+
+TODO item 7, verbatim:
+
+> 7. Feature: Sometimes there will be a sequence of events leading to
+> the actual working of the system. The transitions can be labelled as
+> "prelude", and are to have no effect on the pheromones. (This may have
+> a brearing on the corridor in the fork benchmark.) A similar
+> phenomenon inside the system can have an "interlude" label with the
+> same effect.
+
+### The marker
+
+`Transition` gained `pheromoneRole`, one of `Normal`, `Prelude` or
+`Interlude`; `suppressesPheromone` is true for the last two. The JSON keys
+are `"prelude": true` and `"interlude": true`. Both must be booleans, and
+carrying both is a modelling error. The writer preserves the role, and
+`NetDiff` reports a role change.
+
+The effect is on teaching, not on exploration:
+
+- the step still fires, still counts as coverage and still reports a
+  milestone;
+- `AntColony::pheromoneEdge` is false for the edge, so `deposit` skips it as a
+  deposit site (the backward walk continues through it, so a lesson behind a
+  prelude corridor still reaches the meaningful edges);
+- the edge does not extend the (marking, T-suffix) cascade, so the pair it
+  would arrive under is the current one;
+- the live run does not push the step into the trace and does not lay the
+  milestone pair deposit;
+- the rebuilt run (`rebuildPheromones`) skips the step in the same way;
+- the catastrophe way-in price counts only ordinary controllable steps, and
+  an unpredictable prelude/interlude step cannot flatten the price;
+- a withheld rare input remembers its transition, so a prelude/interlude rare
+  input is excluded from the way-in count when it is finally sent.
+
+The step is still part of the graph and the oracle; the marker only says
+"do not learn this piece of boilerplate".
+
+### Tests
+
+`tests/tst_session.cpp` (`testPreludeAndInterludeStayOutOfThePheromone`) pins
+both roles: the step is covered but no edge or pair pheromone is laid; a live
+campaign still reports the milestone; a prelude catastrophe is flat 3.0; an
+interlude keeps the ordinary way-in price on the preceding step and leaves
+the interlude edge at zero. `cli_test.sh` has `prelude-and-interlude`: a
+prelude milestone is reported, an interlude passes `check`, the two keys are
+mutually exclusive, and `diff` reports the role.
+
+## 46. Update: 28 November 2026 (DeepSeek V4.1 Flash)
+
+### The request
+
+TODO item 8, verbatim:
+
+> 8. Regarding the feature described in item 3: Create a test, where an
+> erroneous edit has been done to, say, the ATM example. (E.g. The order
+> of password and card-in has been swapped. Preferably something less
+> critical.) Even if the SUT accepted the change, examine what happens
+> regarding the pheromone usage. Note that it is the responsibility of
+> the specification writer and programmer to ensure that regardless of
+> the order of events occurring, there is always some sort of
+> semantics. Our tool can only do what it is designed to do. (I.e.
+> technically there is no problem about any order of {
+> card-in, password }, but the semantical level is above it.)
+
+### The experiment
+
+The test is the `erroneous-edit` CLI scenario. It copies `examples/atm.json`,
+makes two erroneous label swaps, records a four-run log against the original
+at `--sim-seed 5`, and reuses that log against each edited model with
+`--previous` and `--reuse-log`.
+
+The first swap is sequential: `card.read` (on `card_read`) and `pin.accepted`
+(on `pin_ok`). The graph fingerprint is unchanged and `diff` reports two
+transition changes. The old runs that observed `card.read` at the reading
+marking no longer fit, because the new specification has `pin.accepted` there.
+The result is:
+
+```
+Reusing pheromones from atm-old.jsonl: 2 of 4 run(s) replayed, 2 skipped
+```
+
+The event replay caught the part of the semantic error that the old runs
+actually exercised. This was not the original expectation of the test plan:
+the plan assumed that a label-only change would replay wholesale because the
+graph fingerprint ignores labels. The replay checks observations, not only
+the graph, so it is stronger than the fingerprint. The journal records the
+correction.
+
+The second swap is concurrent: `withdraw.request` (on `request_withdrawal`)
+and `card.return` (on `return_card`). Both transitions are enabled in the
+marking `authed`, so both labels remain possible there. The graph is
+unchanged and every old run fits:
+
+```
+Reusing pheromones from atm-old.jsonl: 4 of 4 run(s) replayed
+```
+
+The second edit is semantically wrong: the withdrawal input now returns the
+card and the return input requests a withdrawal. The tool cannot see it,
+because the state has both labels and the replay only checks possibility, not
+which transition should carry which label. This is the caveat item 8 asks
+for: structural compatibility is not semantic compatibility, and the
+specification writer and programmer remain responsible for the meaning and
+the order of the labels. The SUT "accepted" the change in the sense that the
+simulator follows the model; the point is not that the SUT rejected it.
+
+### What the test pins
+
+`cli_test.sh` asserts the comparison (`reachability graph: unchanged`, both
+transition changes), the recorded log, the `2 of 4` result with the
+`no longer fits` warning, the `4 of 4` result for the concurrent swap, and
+the absence of a skip warning there. The test is deterministic at seed 5 and
+four runs; the exact counts were checked three times.
+
+The console wording was adjusted after this experiment: "earlier pheromone
+remains valid" became "old pheromone is structurally compatible, subject to
+replay", and the `diff` help says that `run` still checks each old run event
+by event. The `NetDiff` comment now states the limit explicitly.
+
+## 47. Update: 28 November 2026 (DeepSeek V4.1 Flash)
+
+### The publication
+
+`publication/kettunen2026.tex` gains Section 8, *Test strategy
+considerations*, between the application chapter and the parameter tables.
+It is deliberately about the boundary of the tool:
+
+- the specification is the oracle and its author owns the semantics;
+- coverage is a property of the reachability graph, not a proof about the
+  SUT;
+- targets, errors and the off-target region are modelling decisions;
+- structural compatibility and semantic compatibility are different
+  questions; the ATM label-swap experiment shows both sides;
+- one-channel merges are a strategy decision, not a correctness switch;
+- prelude and interlude are claims about what is boilerplate;
+- the campaign record ties a verdict to a specification and a SUT;
+- budgets, seeds and run shape are part of the strategy;
+- a short checklist closes the chapter.
+
+The introduction's roadmap names the new section. The draft date is
+28 November 2026 and the product version is `v0.0.9`; the abstract,
+application chapter and implementation section were updated. The publication
+README says `v0.0.9`. TeX Live is still unavailable, so the PDF was not
+rebuilt and no successful compile is claimed.
+
+### The user manual
+
+`userdoc.md` gained the practical side:
+
+- §2.3 documents `spec_version`, `sut_version`, `log_file`, `prelude` and
+  `interlude`;
+- §7.3 documents the merge channels and the seeking-crash nuance;
+- §8.1 lists `diff`;
+- §8.3 lists `--previous`, `--reuse-log`, `--log-file`, `--log-note`,
+  `--merge-good-only` and `--merge-bad-only`;
+- §8.8 documents the campaign log and the metadata, with a real capture;
+- §8.9 documents `diff`, `--previous`, `--reuse-log` and the ATM experiment;
+- §8.4's workflow and §10.1/§10.2/§10.5 mention the metadata, the campaign
+  log, the channels and the new JSON keys;
+- the glossary gained campaign log, specification/SUT version, structural
+  compatibility, merge channels and prelude/interlude;
+- Chapter 13, *Test strategy considerations*, collects the decisions and the
+  checklist in the manual's voice.
+
+### Version and suite
+
+`src/Version.h` is `v0.0.9`, `cli_test.sh` expects it, and `INSTALL.md`,
+`publication/kettunen2026.tex` and `publication/README.md` agree. The suite
+is 20 CTest entries: 19 unit suites with 320 tests and 49 CLI scenarios, all
+green. The new unit suite is `tst_netdiff`; the new CLI scenarios are
+`campaign-log`, `diff-and-reuse`, `merge-channels`, `prelude-and-interlude`
+and `erroneous-edit`.
+
+### What remains open
+
+All eight items of the current `TODO.md` are implemented and documented.
+The remaining work is Egge's: build the publication with TeX Live, review the
+new chapter, commit and push. `TODO-suggestions-by-AI.md` records the
+machine's suggestions and the caveats that did not become code. `TODO.md~`
+was not touched.

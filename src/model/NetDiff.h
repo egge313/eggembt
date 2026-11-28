@@ -1,0 +1,71 @@
+// DeepSeek V4.1 Flash: comparison of two versions of a specification (doku
+// section 43).
+//
+// A campaign is tied to the model it was run against. When the model changes,
+// the first question is what changed, and the second is whether the pheromone
+// the earlier campaign taught is still meaningful. This module answers both
+// without running anything: diffNets() walks the two nets by identifier
+// (declaration order is irrelevant) and reports every difference; the graph
+// fingerprint says whether the reachable behaviour is untouched.
+//
+// The comparison is deliberately conservative. A change of a label, kind or
+// target/error annotation does not alter the reachability graph, so old
+// pheromone can be reused as it is. A structural change makes the old run log
+// only partially reusable; whether a particular recorded run still fits is
+// decided by replaying it (engine/RunLog.h), not by this comparison.
+#pragma once
+
+#include "model/Net.h"
+
+#include <cstddef>
+#include <string>
+#include <vector>
+
+namespace pn {
+
+struct NetChange {
+    enum class Kind {
+        PlaceAdded,
+        PlaceRemoved,
+        PlaceChanged,
+        TransitionAdded,
+        TransitionRemoved,
+        TransitionChanged,
+        MarkingAdded,
+        MarkingRemoved,
+        MarkingChanged,
+        StrategyChanged,
+        MetadataChanged
+    };
+
+    Kind kind;
+    std::string name;    // the place, transition, marking or metadata key
+    std::string detail;  // human-readable description of what differs
+};
+
+// "place_added", "transition_changed", ... for machine-readable output.
+const char *toString(NetChange::Kind kind);
+
+struct NetDiff {
+    std::string oldName, newName;
+    std::string oldSpecVersion, newSpecVersion;
+    std::string oldSutVersion, newSutVersion;
+    std::string oldFingerprint, newFingerprint;
+    std::vector<NetChange> changes;
+
+    bool identical() const { return changes.empty(); }
+
+    // The reachability graph is unchanged: labels, kinds, target/error
+    // annotations, the strategy and the metadata may differ, but every edge
+    // and every initial marking is the same. Every old edge therefore still
+    // exists, so the old pheromone is structurally compatible; whether a
+    // recorded run still replays depends on the observations it contains, and
+    // the comparison cannot judge what the labels mean.
+    bool graphCompatible() const { return oldFingerprint == newFingerprint; }
+
+    std::size_t count(NetChange::Kind kind) const;
+};
+
+NetDiff diffNets(const Net &oldNet, const Net &newNet);
+
+}  // namespace pn

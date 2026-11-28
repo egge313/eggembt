@@ -301,6 +301,11 @@ private:
     };
 
     void deposit(StateId at, double amount, std::vector<float> &channel);
+
+    // DeepSeek V4.1 Flash: whether this edge may carry pheromone (doku section
+    // 45). A prelude or interlude transition is transparent: ants walk it,
+    // but no deposit lands on it and its step does not extend the T-suffix.
+    bool pheromoneEdge(EdgeId e) const;
     void ensure();
     void refreshOffTargetRegionIfGrown();  // GLM-5.3-Flash: doku section 12 item 5
     void runAnt(StateId start);

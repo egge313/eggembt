@@ -186,6 +186,16 @@ struct SessionConfig {
     // all between restored runs.
     bool evaporateRestoredPheromones = false;
 
+    // DeepSeek V4.1 Flash: which pheromone channels a merge rebuilds (doku
+    // section 44). Both true is the historical whole merge; --merge-good-only
+    // leaves the bad channel (catastrophe repel) out, --merge-bad-only leaves
+    // the good channel (milestone and seek attract) out. The channels are
+    // rebuilt independently, so a campaign can, for instance, start with the
+    // old crashes in mind but no old goals. The off-target region is derived
+    // from the graph, not from the log, and is unaffected.
+    bool restoreAttract = true;
+    bool restoreRepel = true;
+
     std::chrono::milliseconds poll{20};                  // how long to wait for events per loop
     std::chrono::milliseconds idleTimeout{10000};        // no event while waiting: abort (0: never)
     std::chrono::milliseconds stimulusAckTimeout{5000};  // an input never reported back: abort (0: never)
@@ -252,6 +262,14 @@ public:
 
     // Replays a recorded run so that coverage continues from it.
     ReplayResult restore(const PersistedRun &run);
+
+    // DeepSeek V4.1 Flash: replay a run recorded against an earlier
+    // specification version and rebuild only its pheromone teaching, not its
+    // coverage (doku section 43). The run is replayed into a scratch coverage
+    // database, so no state, edge, target phase or crash experiment of the
+    // older campaign leaks into this one. A run that no longer fits the
+    // specification returns !ok and teaches nothing.
+    ReplayResult restorePheromones(const PersistedRun &run);
 
     RunReport runOnce(ISutPlugin &plugin);
     CampaignReport runCampaign(ISutPlugin &plugin);
@@ -327,6 +345,10 @@ private:
     bool analyzed_ = false;
     std::atomic<bool> stop_{false};
     std::size_t runCounter_ = 0;
+    // DeepSeek V4.1 Flash: how many earlier-version runs have contributed
+    // pheromone in this session (restorePheromones), so merge-time aging can
+    // treat the first one as the baseline and age between the rest.
+    std::size_t pheromoneRestores_ = 0;
 
     // GLM-5.3-Flash: command hooks (doku section 18). hooksFired_ counts the
     // executions per transition over the WHOLE campaign (a hook's "times"

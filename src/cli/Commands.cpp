@@ -7,6 +7,7 @@
 #include "engine/OverlapAnalysis.h"
 #include "engine/Session.h"
 #include "engine/SimulatedSut.h"
+#include "io/CampaignLog.h"    // DeepSeek V4.1 Flash: the campaign log (doku section 42)
 #include "io/JsonNetLoader.h"
 #include "io/JsonNetWriter.h"  // DeepSeek V4.1 Flash: JSON import/annotation path (doku section 40)
 #include "io/PnmlLoader.h"     // GLM-5.3-Flash
@@ -14,6 +15,7 @@
 #include "io/RunLogIO.h"
 #include "io/Transports.h"
 #include "model/Fingerprint.h"
+#include "model/NetDiff.h"  // DeepSeek V4.1 Flash: specification comparison (doku section 43)
 
 #include <atomic>
 #include <chrono>
@@ -66,6 +68,57 @@ int usageError(const Console &con, const std::string &message, const char *comma
     con.err << "eggembt " << command << ": " << message << "\n"
             << "Try: eggembt " << command << " --help\n";
     return kExitUsage;
+}
+
+// DeepSeek V4.1 Flash: the command line as the campaign log records it (doku
+// section 42). Quoting is the POSIX shell's, so the line can be copied back
+// into a terminal; the log is for humans and for the record, not for re-parsing.
+std::string shellQuote(const std::string &text)
+{
+    if (text.empty())
+        return "''";
+    bool plain = true;
+    for (char c : text) {
+        const auto u = static_cast<unsigned char>(c);
+        if (!(std::isalnum(u) || c == '_' || c == '-' || c == '.' || c == '/' || c == ':' || c == '=' ||
+              c == '+' || c == '@' || c == '%' || c == ',')) {
+            plain = false;
+            break;
+        }
+    }
+    if (plain)
+        return text;
+    std::string out = "'";
+    for (char c : text) {
+        if (c == '\'')
+            out += "'\\''";
+        else
+            out += c;
+    }
+    out += "'";
+    return out;
+}
+
+std::string commandLineText(const char *command, const std::vector<std::string> &argv)
+{
+    std::string line = std::string("eggembt ") + command;
+    for (const std::string &arg : argv)
+        line += " " + shellQuote(arg);
+    return line;
+}
+
+// DeepSeek V4.1 Flash: a relative path declared by the model is relative to
+// the model file, so a specification can keep its campaign log next to itself
+// regardless of the directory the tester is started from (doku section 42).
+std::string modelRelativePath(const std::string &modelPath, const std::string &path)
+{
+    const std::filesystem::path p(path);
+    if (p.is_absolute())
+        return path;
+    const std::filesystem::path parent = std::filesystem::path(modelPath).parent_path();
+    if (parent.empty())
+        return path;
+    return (parent / p).string();
 }
 
 // Loads and validates a model; prints the findings. Null if it cannot be used.
@@ -300,6 +353,7 @@ void printUsage(std::ostream &out)
         << "  explore MODEL    explore the reachability graph: deadlocks, livelocks, Graphviz output\n"
         << "  run MODEL        test a system (an agent, or the built-in simulator) against the model\n"
         << "  report MODEL     replay a run log and show the coverage reached so far\n"
+        << "  diff OLD NEW     compare two specification versions and report what changed\n"  // DeepSeek V4.1 Flash
         << "  compare MODEL    mutual overlap of two run logs' coverage (Jaccard, CSV for plots)\n"
         << "  export MODEL     write the model as standard PNML, with the eggembt extras as comments\n"  // DeepSeek V4.1 Flash
         << "  import MODEL     convert PNML or JSON to the eggembt JSON model, ready for annotation\n"  // DeepSeek V4.1 Flash
@@ -397,6 +451,12 @@ static void printCommandHelp(std::ostream &out, const std::string &command)
             << "                          when continuing from a run log, age the rebuilt\n"
             << "                          pheromone once between restored runs; deposits into\n"
             << "                          matured targets and errors are spared (default off)\n"
+            // DeepSeek V4.1 Flash: merge only one pheromone channel (doku section 44).
+            << "    --merge-good-only     when continuing from a run log, rebuild only the good\n"
+            << "                          channel (milestones and sought targets), not the\n"
+            << "                          catastrophe repel (default: both channels)\n"
+            << "    --merge-bad-only      rebuild only the bad channel (the catastrophe repel),\n"
+            << "                          not the milestones and sought targets\n"
             // DeepSeek V4.1 Flash: the testing strategy (doku section 27).
             << "    --goal-priority P     balanced | targets | coverage: whether fresh coverage and\n"
             << "                          targets matter equally, targets and milestones matter more,\n"
@@ -436,8 +496,21 @@ static void printCommandHelp(std::ostream &out, const std::string &command)
             // DeepSeek V4.1 Flash: synchronized events (doku section 19).
             << "    --sync-events         hold the SUT at the model's \"sync\" events until the tracker\n"
             << "                          handled the event; needs a plug-in that can acknowledge\n\n"
+            // DeepSeek V4.1 Flash: specification evolution (doku section 43).
+            << "  A new specification version:\n"
+            << "    --previous OLD        compare MODEL with the older specification OLD before\n"
+            << "                          testing and print what changed\n"
+            << "    --reuse-log FILE      with --previous, replay the runs of FILE (recorded against\n"
+            << "                          OLD) and reuse their pheromone where a run still fits\n"
+            << "                          MODEL; coverage is not inherited (--restored-pheromones\n"
+            << "                          still sets the carry-over strength)\n\n"
             << "  Output:\n"
             << "    --log FILE            append every run to FILE; if it exists, continue from it\n"
+            // DeepSeek V4.1 Flash: the management-facing campaign log (doku section 42).
+            << "    --log-file FILE       append a campaign-log entry per run and per campaign to FILE\n"
+            << "                          (JSON Lines); overrides the model's \"log_file\"\n"
+            << "    --log-note TEXT       add TEXT to the campaign-log header and campaign entry;\n"
+            << "                          repeatable, e.g. \"Test Manager: Phase 7 complete\"\n"
             << "    --json FILE           write a machine-readable report\n"
             // DeepSeek V4.1 Flash: the inspection views (doku section 21).
             << "    --coverage-elements   add every known state and edge with its hits to the --json report\n"
@@ -458,6 +531,18 @@ static void printCommandHelp(std::ostream &out, const std::string &command)
             << "  --coverage-elements  add every known state and edge with its hits to --json FILE\n"
             << "  --dump-pheromone FILE  write the colony's pheromone (per edge and T-suffix pair) as JSON\n"
             << "  --tsuffix N            rebuild the (marking, T-suffix) pairs at length N; give the campaign's --tsuffix\n";
+    } else if (command == "diff") {
+        // DeepSeek V4.1 Flash: specification comparison (doku section 43).
+        out << "eggembt diff OLD NEW [--json FILE] [--strict] [--no-color]\n\n"
+            << "Compares two versions of a specification and reports every place, transition, arc,\n"
+            << "marking, strategy and metadata difference. Declaration order is irrelevant. The\n"
+            << "reachability graph is compared by fingerprint: when it is unchanged, pheromone from\n"
+            << "a campaign against OLD is structurally compatible, though `run` still checks each\n"
+            << "old run event by event. When it changed, `run NEW --previous OLD --reuse-log LOG`\n"
+            << "replays each old run and reuses only the pheromone of those that still fit NEW.\n"
+            << "Differences are a result, not a failure: the exit code is 0.\n\n"
+            << "  --json FILE   write the comparison as JSON\n"
+            << "  --strict      treat warnings as errors (exit 2)\n";
     } else if (command == "compare") {
         // GLM-5.3-Flash: the overlap of two campaigns' coverage.
         out << "eggembt compare MODEL LOG_A LOG_B [--csv FILE] [--json FILE] [--no-color]\n\n"
@@ -512,7 +597,8 @@ int cmdCheck(const std::vector<std::string> &argv, std::ostream &out, std::ostre
     if (!net)
         return kExitUsage;
 
-    out << con.bold("Model") << "  " << (net->name.empty() ? args.positional[0] : net->name) << "\n";
+    out << con.bold("Model") << "  " << (net->name.empty() ? args.positional[0] : net->name)
+        << modelVersionSuffix(*net) << "\n";
     out << "  " << net->places.size() << " places, " << net->transitions.size() << " transitions (" << kindCounts(*net)
         << ")\n";
     const auto names = [](const std::vector<NamedMarking> &v) {
@@ -534,6 +620,10 @@ int cmdCheck(const std::vector<std::string> &argv, std::ostream &out, std::ostre
     }
     // DeepSeek V4.1 Flash: the model's testing advice (doku section 27).
     out << "  strategy: goals " << toString(net->strategy.goals) << ", errors " << toString(net->strategy.errors) << "\n";
+    // DeepSeek V4.1 Flash: the model's campaign-log destination (doku section
+    // 42). Silent when the model does not declare one.
+    if (!net->logFile.empty())
+        out << "  campaign log: " << net->logFile << "\n";
 
     // DeepSeek V4.1 Flash: the rare transitions and their hunting contract
     // (doku section 30). Silent when the model declares none.
@@ -958,6 +1048,50 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
 // GLM-5.3-Flash: compare - the mutual overlap of two campaigns' coverage
 // ===========================================================================
 
+// DeepSeek V4.1 Flash: compare two specification versions (doku section 43).
+// The comparison is successful whenever both models load; differences are a
+// result, not a failure, so the exit code stays 0.
+int cmdDiff(const std::vector<std::string> &argv, std::ostream &out, std::ostream &err)
+{
+    ArgSpec spec;
+    addCommonSpec(spec);
+    spec.flags.insert("strict");
+    spec.valued.insert("json");
+    Args args;
+    std::string error;
+    Console plain{out, err};
+    if (!parseArgs(argv, spec, args, &error))
+        return usageError(plain, error, "diff");
+    const Console con = makeConsole(args, out, err);
+    if (args.has("help")) {
+        printCommandHelp(out, "diff");
+        return kExitOk;
+    }
+    if (args.positional.size() != 2)
+        return usageError(con, "expected two model files: OLD NEW", "diff");
+
+    const std::optional<Net> oldNet = loadModel(args.positional[0], con, args.has("strict"));
+    if (!oldNet)
+        return kExitUsage;
+    const std::optional<Net> newNet = loadModel(args.positional[1], con, args.has("strict"));
+    if (!newNet)
+        return kExitUsage;
+
+    const NetDiff diff = diffNets(*oldNet, *newNet);
+    printNetDiff(con, diff);
+    if (args.given("json")) {
+        std::ofstream f(args.get("json"));
+        f << netDiffJson(diff).dump() << "\n";
+        if (!f) {
+            err << "eggembt diff: cannot write " << args.get("json") << "\n";
+            return kExitUsage;
+        }
+        if (!con.quiet)
+            out << "\nComparison written to " << args.get("json") << "\n";
+    }
+    return kExitOk;
+}
+
 int cmdCompare(const std::vector<std::string> &argv, std::ostream &out, std::ostream &err)
 {
     ArgSpec spec;
@@ -1276,12 +1410,15 @@ int cmdRun(const std::vector<std::string> &argv, std::ostream &stdoutStream, std
     addSimSpec(spec);
     spec.flags.insert({"simulate", "stdio", "no-ants", "no-analyze", "require-complete", "strict",
                        "flat-catastrophe", "sync-events", "coverage-elements",
-                       "evaporate-between-runs", "evaporate-restored-pheromones", "hunt-rare"});  // DeepSeek V4.1 Flash
+                       "evaporate-between-runs", "evaporate-restored-pheromones", "hunt-rare",
+                       "merge-good-only", "merge-bad-only"});  // DeepSeek V4.1 Flash
     spec.valued.insert({"agent", "connect", "listen", "accept-timeout", "hello-timeout", "max-runs", "max-events",
                         "quiescence", "livelock-timeout", "livelock-min-events", "idle-timeout", "ack-timeout", "poll",
                         "threshold", "initial", "seed", "ant-seed", "max-states", "deadlock-policy", "livelock-policy",
                         "satisfied-target-policy",  // DeepSeek V4.1 Flash: the phase veto (doku section 28)
                         "dump-on-deviation", "dump-on-deadlock", "dump-on-livelock", "log", "json",
+                        // DeepSeek V4.1 Flash: the campaign log and the previous specification (doku sections 42, 43).
+                        "log-file", "log-note", "previous", "reuse-log",
                         "tsuffix", "restored-pheromones",
                         "crash-level", "crash-attempts", "hook-timeout",
                         "goal-priority", "error-priority",  // DeepSeek V4.1 Flash: the testing strategy
@@ -1303,6 +1440,10 @@ int cmdRun(const std::vector<std::string> &argv, std::ostream &stdoutStream, std
                       int(args.given("listen")) + int(args.has("stdio"));
     if (modes != 1)
         return usageError(con, "choose exactly one of --simulate, --agent, --connect, --listen, --stdio", "run");
+    // DeepSeek V4.1 Flash: a merge rebuilds one channel or both, never neither
+    // (doku section 44).
+    if (args.has("merge-good-only") && args.has("merge-bad-only"))
+        return usageError(con, "--merge-good-only and --merge-bad-only are mutually exclusive", "run");
 
     // With --stdio the protocol owns standard output: everything for humans goes to standard error.
     Console log = makeConsole(args, args.has("stdio") ? stderrStream : stdoutStream, stderrStream);
@@ -1383,6 +1524,10 @@ int cmdRun(const std::vector<std::string> &argv, std::ostream &stdoutStream, std
     // DeepSeek V4.1 Flash: age the rebuilt teaching between restored runs,
     // sparing matured targets and errors (doku section 34).
     cfg.evaporateRestoredPheromones = args.has("evaporate-restored-pheromones");
+    // DeepSeek V4.1 Flash: a merge can rebuild only one pheromone channel
+    // (doku section 44).
+    cfg.restoreAttract = !args.has("merge-bad-only");
+    cfg.restoreRepel = !args.has("merge-good-only");
     // DeepSeek V4.1 Flash: hunt the model's rare transitions (doku section 30).
     cfg.huntRare = args.has("hunt-rare");
 
@@ -1460,8 +1605,27 @@ int cmdRun(const std::vector<std::string> &argv, std::ostream &stdoutStream, std
         };
     }
 
+    // DeepSeek V4.1 Flash: the management-facing campaign log (doku section
+    // 42). Its path comes from --log-file, or from the model's "log_file"
+    // (relative to the model file). It is opened once the SUT is ready, so a
+    // failed connection leaves no empty campaign behind.
+    CampaignLog campaignLog;
+    const std::string cliCampaignLog = args.get("log-file");
+    std::string campaignLogPath = cliCampaignLog;
+    if (campaignLogPath.empty() && !net.logFile.empty())
+        campaignLogPath = modelRelativePath(args.positional[0], net.logFile);
+    std::vector<std::string> campaignNotes = args.all("log-note");
+    for (const std::string &note : campaignNotes)
+        if (note.empty())
+            return usageError(log, "--log-note needs a non-empty text", "run");
+
     // --- progress -------------------------------------------------------------------------------
-    cfg.progress = [&log](const RunReport &r) {
+    cfg.progress = [&log, &campaignLog](const RunReport &r) {
+        if (campaignLog.isOpen()) {
+            std::string e;
+            if (!campaignLog.appendRun(r, &e))
+                log.err << log.yellow("warning") << " could not append to the campaign log: " << e << "\n";
+        }
         if (log.quiet)
             return;
         std::string line = "  run " + padRight(std::to_string(r.id + 1), 4) + " " + padRight("", 0);
@@ -1479,6 +1643,65 @@ int cmdRun(const std::vector<std::string> &argv, std::ostream &stdoutStream, std
     };
 
     Session session(net, cfg);
+
+    // DeepSeek V4.1 Flash: compare with the previous specification and reuse
+    // its pheromone (doku section 43). The old runs go first, so the current
+    // specification's own restored runs (--log) are the newer teaching on top.
+    if (args.given("previous")) {
+        const std::optional<Net> oldNet = loadModel(args.get("previous"), log, args.has("strict"));
+        if (!oldNet)
+            return kExitUsage;
+        const NetDiff diff = diffNets(*oldNet, net);
+        if (!log.quiet)
+            printNetDiff(log, diff);
+        if (!net.specVersion.empty() && oldNet->specVersion == net.specVersion && !log.quiet)
+            log.err << log.yellow("warning") << " the specification version did not change (both say \""
+                    << net.specVersion << "\"); the comparison is between two edits of the same version\n";
+        if (args.given("reuse-log")) {
+            const std::string reusePath = args.get("reuse-log");
+            const RunLogReadResult oldLog = readRunLog(reusePath);
+            if (!oldLog.ok) {
+                log.err << "eggembt run: " << oldLog.error << "\n";
+                return kExitUsage;
+            }
+            for (const std::string &w : oldLog.contents.warnings)
+                log.err << log.yellow("warning") << " " << reusePath << ": " << w << "\n";
+            if (oldLog.contents.fingerprint != graphFingerprint(*oldNet))
+                log.err << log.yellow("warning") << " " << reusePath << " was not recorded against "
+                        << args.get("previous") << "; reusing only the runs that still fit\n";
+            if (!cfg.useAnts)
+                log.err << log.yellow("warning")
+                        << " --no-ants is set; the old runs are checked but no pheromone is reused\n";
+            std::size_t replayed = 0;
+            std::size_t skipped = 0;
+            for (std::size_t i = 0; i < oldLog.contents.runs.size(); ++i) {
+                const ReplayResult r = session.restorePheromones(oldLog.contents.runs[i]);
+                if (r.ok) {
+                    ++replayed;
+                } else {
+                    ++skipped;
+                    if (!log.quiet)
+                        log.out << log.yellow("warning") << " old run " << (i + 1)
+                                << " no longer fits the model and teaches nothing: " << r.error << "\n";
+                }
+            }
+            if (!log.quiet) {
+                log.out << "Reusing pheromones from " << reusePath << ": " << replayed << " of "
+                        << oldLog.contents.runs.size() << " run(s) replayed";
+                if (skipped)
+                    log.out << ", " << skipped << " skipped";
+                log.out << "\n";
+            }
+            std::string note = "reused pheromones from " + std::to_string(replayed) + " of "
+                               + std::to_string(oldLog.contents.runs.size()) + " run(s) of " + reusePath;
+            if (skipped)
+                note += " (" + std::to_string(skipped) + " skipped)";
+            campaignNotes.push_back(note);
+        }
+    } else if (args.given("reuse-log")) {
+        return usageError(log, "--reuse-log needs --previous OLD", "run");
+    }
+
     for (std::size_t i = 0; i < restored.size(); ++i) {
         const ReplayResult r = session.restore(restored[i]);
         if (!r.ok)
@@ -1551,8 +1774,19 @@ int cmdRun(const std::vector<std::string> &argv, std::ostream &stdoutStream, std
         ep.plugin = ep.remote.get();
     }
 
-    if (!log.quiet)
-        log.out << log.bold("Testing ") << (net.name.empty() ? args.positional[0] : net.name) << " against " << ep.description << "\n";
+    if (!campaignLogPath.empty()) {
+        std::string e;
+        if (!campaignLog.open(campaignLogPath, net, commandLineText("run", argv), campaignNotes, &e)) {
+            log.err << "eggembt run: " << e << "\n";
+            return kExitUsage;
+        }
+    }
+    if (!log.quiet) {
+        log.out << log.bold("Testing ") << (net.name.empty() ? args.positional[0] : net.name)
+                << modelVersionSuffix(net) << " against " << ep.description << "\n";
+        if (campaignLog.isOpen())
+            log.out << "Campaign log  " << campaignLogPath << "\n";
+    }
 
     // --- Ctrl-C ends the campaign cleanly ------------------------------------------------------
     g_interrupted = 0;
@@ -1569,6 +1803,15 @@ int cmdRun(const std::vector<std::string> &argv, std::ostream &stdoutStream, std
     });
 
     const CampaignReport report = session.runCampaign(*ep.plugin);
+
+    // DeepSeek V4.1 Flash: close the campaign log with the campaign's verdict
+    // (doku section 42), before the report is printed.
+    if (campaignLog.isOpen()) {
+        std::string e;
+        if (!campaignLog.appendCampaign(report, &e))
+            log.err << log.yellow("warning") << " could not append to the campaign log: " << e << "\n";
+        campaignLog.close();
+    }
 
     finished = true;
     watcher.join();
@@ -1644,6 +1887,11 @@ int cmdRun(const std::vector<std::string> &argv, std::ostream &stdoutStream, std
             << (sessionCfg.evaporateRestoredPheromones
                     ? "between restored runs, matured targets spared"
                     : "off")
+            << "; channels: "
+            << (sessionCfg.restoreAttract && sessionCfg.restoreRepel
+                    ? "good and bad"
+                    : sessionCfg.restoreAttract ? "good only (--merge-good-only)"
+                                                : "bad only (--merge-bad-only)")
             << "\n";
 
     // DeepSeek V4.1 Flash: the rare hunt (doku section 30): how many of the

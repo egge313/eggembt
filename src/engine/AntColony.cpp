@@ -130,11 +130,23 @@ void AntColony::refreshOffTargetRegionIfGrown()
     }
 }
 
+bool AntColony::pheromoneEdge(EdgeId e) const
+{
+    const TransitionIndex t = rg_.edge(e).transition;
+    return t >= rg_.net().transitions.size()
+           || !suppressesPheromone(rg_.net().transitions[t].pheromoneRole);
+}
+
 void AntColony::deposit(StateId at, double amount, std::vector<float> &channel)
 {
     reverse_.sync();
     ensure();
     reverse_.backwardWalk(at, cfg_.backpropDepth, [&](EdgeId e, StateId, StateId, unsigned depth) {
+        // DeepSeek V4.1 Flash: a prelude/interlude edge is not a deposit site
+        // (doku section 45). The walk continues through it, so a lesson
+        // behind such a corridor still reaches the meaningful edges.
+        if (!pheromoneEdge(e))
+            return;
         const double value = amount * std::pow(cfg_.depthDecay, static_cast<double>(depth));
         channel[e] = static_cast<float>(std::min(cfg_.tauMax, static_cast<double>(channel[e]) + value));
     });
@@ -203,7 +215,10 @@ double AntColony::inputWeight(EdgeId e, const TraceCascade &trace) const
     if (cfg_.tsuffixLength == 0)
         return inputWeight(e);
     const StateId target = rg_.edge(e).target;
-    const TraceCascade arrival = trace.extended(edgeStepHash(e));
+    // DeepSeek V4.1 Flash: a prelude/interlude step does not extend the
+    // cascade (doku section 45), so the pair it would arrive under is the
+    // current one.
+    const TraceCascade arrival = pheromoneEdge(e) ? trace.extended(edgeStepHash(e)) : trace;
     return weight(e, pairAttract(target, arrival), pairRepel(target, arrival));
 }
 
@@ -346,7 +361,10 @@ void AntColony::runAnt(StateId start)
         if (chosen == kNoEdge)
             break;  // a dead end: nothing to learn here
         cur = rg_.edge(chosen).target;
-        trace.push(edgeStepHash(chosen));  // GLM-5.3-Flash: the arrival step
+        // DeepSeek V4.1 Flash: prelude/interlude steps stay out of the
+        // pheromone history (doku section 45).
+        if (pheromoneEdge(chosen))
+            trace.push(edgeStepHash(chosen));  // GLM-5.3-Flash: the arrival step
         if (arrive(cur))
             return;
     }

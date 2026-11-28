@@ -27,6 +27,8 @@ add_library(mbt_engine STATIC
     src/model/NetBuilder.h
     src/model/Fingerprint.h
     src/model/Fingerprint.cpp
+    src/model/NetDiff.h
+    src/model/NetDiff.cpp
     src/engine/Events.h
     src/engine/Semantics.h
     src/engine/Semantics.cpp
@@ -81,6 +83,8 @@ add_library(mbt_core STATIC
     src/io/PnmlWriter.cpp
     src/io/JsonNetWriter.h
     src/io/JsonNetWriter.cpp
+    src/io/CampaignLog.h
+    src/io/CampaignLog.cpp
     src/io/RunLogIO.h
     src/io/RunLogIO.cpp
 )
@@ -182,6 +186,12 @@ add_executable(tst_runlogio tests/tst_runlogio.cpp)
 target_include_directories(tst_runlogio PRIVATE tests)
 target_link_libraries(tst_runlogio PRIVATE mbt_core)
 add_test(NAME tst_runlogio COMMAND tst_runlogio)
+
+# DeepSeek V4.1 Flash: the specification comparison (doku section 43).
+add_executable(tst_netdiff tests/tst_netdiff.cpp)
+target_include_directories(tst_netdiff PRIVATE tests)
+target_link_libraries(tst_netdiff PRIVATE mbt_core)
+add_test(NAME tst_netdiff COMMAND tst_netdiff)
 
 # GLM-5.3-Flash: PNML import (doku section 12, item 6), checked against the
 # shipped example; the session part uses the simulated SUT plug-in.

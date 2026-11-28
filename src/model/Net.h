@@ -90,6 +90,35 @@ enum class MatchMode {
     Covers   // marking must hold at least the given tokens; other places are free
 };
 
+// DeepSeek V4.1 Flash: a transition's role in the pheromone history (doku
+// section 45). A PRELUDE step belongs to the sequence that leads into the
+// actual working of the system; an INTERLUDE step is the same phenomenon
+// inside it. Neither shapes the pheromone: no deposit lands on its edge, its
+// step does not advance the (marking, T-suffix) cascade, and it does not count
+// toward the way-in price of a catastrophe. The step still counts as coverage
+// and the ants still walk it, so the exploration is unchanged; only the
+// teaching is kept off the boilerplate.
+enum class PheromoneRole {
+    Normal,
+    Prelude,
+    Interlude
+};
+
+inline const char *toString(PheromoneRole role)
+{
+    switch (role) {
+    case PheromoneRole::Normal:    return "normal";
+    case PheromoneRole::Prelude:   return "prelude";
+    case PheromoneRole::Interlude: return "interlude";
+    }
+    return "normal";
+}
+
+inline bool suppressesPheromone(PheromoneRole role)
+{
+    return role != PheromoneRole::Normal;
+}
+
 struct Place {
     std::string id;
     std::optional<TokenCount> bound;  // optional per-place token limit
@@ -249,6 +278,11 @@ struct Transition {
     // not let the catastrophe pheromones grow with the way in (they stay flat
     // for that run). Nothing else changes: the step still counts as coverage.
     bool unpredictable = false;
+
+    // DeepSeek V4.1 Flash: the prelude/interlude marker (doku section 45).
+    // Normal means an ordinary step; the other two keep the step out of the
+    // pheromone history without changing its coverage.
+    PheromoneRole pheromoneRole = PheromoneRole::Normal;
 
     // GLM-5.3-Flash: the transition itself is an error. When a step of it is
     // *certain* (the belief set knows exactly which transition fired), the
@@ -435,6 +469,20 @@ struct Strategy {
 
 struct Net {
     std::string name;
+
+    // DeepSeek V4.1 Flash: the specification's own version and the SUT version
+    // it was written for (doku section 42). Both are free-form strings so a
+    // project can use its own scheme; empty means "not declared". They travel
+    // into every report and into the campaign log, so a result can be tied to
+    // the exact specification and product revision that produced it.
+    std::string specVersion;
+    std::string sutVersion;
+
+    // DeepSeek V4.1 Flash: where the campaign log goes (doku section 42). A
+    // relative path is resolved against the model file's directory, so a model
+    // can keep its log next to itself. Empty means "no campaign log".
+    std::string logFile;
+
     std::vector<Place> places;
     std::vector<Transition> transitions;
     Strategy strategy;  // DeepSeek V4.1 Flash: the model's testing advice

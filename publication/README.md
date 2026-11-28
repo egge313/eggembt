@@ -3,7 +3,7 @@
 `kettunen2026.tex` is a self-contained LaTeX article that defines, in mathematical
 terms, the Petri nets, reachability graph, coverage and target machinery, the
 off-target region, the ant-colony equations (including the T-suffix layer) and
-the suggester score used by `eggembt` at version `v0.0.8`.  The definitions
+the suggester score used by `eggembt` at version `v0.0.9`.  The definitions
 follow the implementation; the final correspondence section maps every symbol
 to its source file.
 

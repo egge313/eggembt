@@ -22,6 +22,10 @@ int cmdRun(const std::vector<std::string> &args, std::ostream &out, std::ostream
 int cmdReport(const std::vector<std::string> &args, std::ostream &out, std::ostream &err);
 int cmdAgentSim(const std::vector<std::string> &args, std::ostream &out, std::ostream &err);
 
+// DeepSeek V4.1 Flash: compare two specification versions and report what
+// changed, without running anything (doku section 43).
+int cmdDiff(const std::vector<std::string> &args, std::ostream &out, std::ostream &err);
+
 // GLM-5.3-Flash: mutual overlap of the coverage of two run logs (campaigns),
 // e.g. recorded with the same seed and with a different one.
 int cmdCompare(const std::vector<std::string> &args, std::ostream &out, std::ostream &err);

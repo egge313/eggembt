@@ -199,7 +199,7 @@ ReplayResult Session::restore(const PersistedRun &run)
     // its target finding before the board decides what is matured.
     if (cfg_.evaporateRestoredPheromones && cfg_.analyzeModel && !analyzed_)
         analyzeModel();
-    if (cfg_.useAnts && cfg_.evaporateRestoredPheromones && db_.numRuns() > 0)
+    if (cfg_.useAnts && cfg_.evaporateRestoredPheromones && (db_.numRuns() > 0 || pheromoneRestores_ > 0))
         ants_.age(/*spareMatureTargets=*/true);
     const ReplayResult result = replay(db_, rg_, run, cfg_.tracker);
     // GLM-5.3-Flash: continue the crash experiments in the recorded order
@@ -212,6 +212,25 @@ ReplayResult Session::restore(const PersistedRun &run)
     // run taught the colony has to be rebuilt from what was recorded.
     if (result.ok && cfg_.useAnts)
         rebuildPheromones(run, db_.run(result.run));
+    return result;
+}
+
+ReplayResult Session::restorePheromones(const PersistedRun &run)
+{
+    // DeepSeek V4.1 Flash: a scratch database replays the old run without
+    // merging its coverage into this campaign (doku section 43). The scratch
+    // record is what rebuildPheromones walks; the main db stays untouched.
+    CoverageDb scratch(rg_, cfg_.coverage);
+    const ReplayResult result = replay(scratch, rg_, run, cfg_.tracker);
+    if (!result.ok || !cfg_.useAnts)
+        return result;
+    // The first reused run is the baseline, exactly as in restore(). The
+    // scratch coverage is deliberately not merged, so no target of the old
+    // campaign is known as matured here and none is spared.
+    if (cfg_.evaporateRestoredPheromones && pheromoneRestores_ > 0)
+        ants_.age(/*spareMatureTargets=*/false);
+    rebuildPheromones(run, scratch.run(result.run));
+    ++pheromoneRestores_;
     return result;
 }
 
@@ -299,10 +318,19 @@ void Session::rebuildPheromones(const PersistedRun &run, const RunRecord &rec)
         const TransitionIndex t = rg_.edge(step.edge).transition;
         if (t >= net_.transitions.size())
             continue;
-        trace.push(stepHashOf(net_.transitions[t]));
-        if (!net_.transitions[t].milestone)
+        const Transition &tr = net_.transitions[t];
+        // DeepSeek V4.1 Flash: prelude/interlude steps stay out of the
+        // rebuilt history exactly as they stay out of the live one (doku
+        // section 45).
+        if (suppressesPheromone(tr.pheromoneRole))
             continue;
-        const double amount = factor * cfg_.ants.milestoneDeposit(net_.transitions[t].milestoneRank);
+        trace.push(stepHashOf(tr));
+        // DeepSeek V4.1 Flash: --merge-bad-only keeps the good channel out
+        // of the merge (doku section 44); the trace still advances, so the
+        // context of the later steps is unchanged.
+        if (!tr.milestone || !cfg_.restoreAttract)
+            continue;
+        const double amount = factor * cfg_.ants.milestoneDeposit(tr.milestoneRank);
         if (amount <= 0.0)
             continue;
         ants_.depositAttract(step.target, amount);
@@ -331,7 +359,10 @@ void Session::rebuildPheromones(const PersistedRun &run, const RunRecord &rec)
     // approximation, same as the catastrophe below).
     if (run.outcome == RunOutcome::SutCrashed && !run.crashAttribution.empty()) {
         const CrashEntry *e = db_.findCrashEntry(run.crashAttribution);
-        if (e && e->status == CrashStatus::Seeking) {
+        // DeepSeek V4.1 Flash: --merge-bad-only leaves the seek attract out;
+        // the crash then falls through to the catastrophe lesson below, so the
+        // bad channel still learns to avoid it (doku section 44).
+        if (e && e->status == CrashStatus::Seeking && cfg_.restoreAttract) {
             const double amount = factor * cfg_.ants.depositTarget;
             if (amount > 0.0) {
                 ants_.depositAttract(at, amount);
@@ -341,27 +372,28 @@ void Session::rebuildPheromones(const PersistedRun &run, const RunRecord &rec)
         }
     }
 
-    // The way in, in inputs: an event run carries the acknowledged stimuli; a
-    // path run names its transitions, of which the controllable ones were the
-    // sent inputs.
+    // DeepSeek V4.1 Flash: --merge-good-only keeps the bad channel out
+    // (doku section 44).
+    if (!cfg_.restoreRepel)
+        return;
+
+    // The way in, in inputs: the credited transition stream names the
+    // controllable steps the run actually sent. Prelude/interlude inputs are
+    // boilerplate and do not count (doku section 45).
     std::size_t way = 0;
-    if (!run.events.empty()) {
-        for (const SutEvent &e : run.events)
-            if (e.kind == EventKind::Stimulated)
-                ++way;
-    } else {
-        for (const std::string &id : run.transitions) {
-            const auto t = net_.findTransition(id);
-            if (t && net_.transitions[*t].kind == TransitionKind::Controllable)
-                ++way;
-        }
-    }
+    for (TransitionIndex t : rec.transitions)
+        if (t < net_.transitions.size() && net_.transitions[t].kind == TransitionKind::Controllable
+            && !suppressesPheromone(net_.transitions[t].pheromoneRole))
+            ++way;
     // An "unpredictable" way in stays flat: the wall clock then measured a
-    // human's reaction time, not the model's depth (same rule as live).
+    // human's reaction time, not the model's depth (same rule as live). A
+    // prelude/interlude step is out of the history and cannot flatten it.
     const bool unpredictableWay = std::any_of(rec.transitions.begin(), rec.transitions.end(),
                                               [&](TransitionIndex t) {
                                                   return t < net_.transitions.size()
-                                                         && net_.transitions[t].unpredictable;
+                                                         && net_.transitions[t].unpredictable
+                                                         && !suppressesPheromone(
+                                                             net_.transitions[t].pheromoneRole);
                                               });
     if (!cfg_.catastropheTimePricing || unpredictableWay)
         way = 0;
@@ -541,6 +573,7 @@ RunReport Session::runOnce(ISutPlugin &plugin)
     // input: the stimulus is withheld until the dwell has elapsed.
     std::optional<Clock::time_point> dwellUntil;
     std::string dwellSendLabel;
+    TransitionIndex dwellSendTransition = kNoTransition;  // DeepSeek V4.1 Flash: its pheromone role
     std::optional<std::size_t> inError;
     std::optional<TransitionIndex> inErrorTransition;  // GLM-5.3-Flash: reaction-once guard
     std::optional<std::size_t> milestoneDepositedAt;   // GLM-5.3-Flash: tracker event count of the last milestone deposit
@@ -759,6 +792,9 @@ RunReport Session::runOnce(ISutPlugin &plugin)
     // the run's final settle. (The milestone reaction site below still does
     // the belief-spanning edge-channel deposit and the report bookkeeping.)
     std::size_t cascadedSteps = 0;
+    // DeepSeek V4.1 Flash: inputs sent through a prelude/interlude transition
+    // do not price a catastrophe's way in (doku section 45).
+    std::size_t preludeStimuli = 0;
     // GLM-5.3-Flash: the crash attempts are counted from the transitions the
     // tracker CREDITED (one entry per certainly fired step, however many
     // edges it spanned) -- a different stream than the run record's steps,
@@ -775,10 +811,14 @@ RunReport Session::runOnce(ISutPlugin &plugin)
         const RunRecord &steps = db_.run(rep.id);
         while (cascadedSteps < steps.steps.size()) {
             const TransitionIndex t = rg_.edge(steps.steps[cascadedSteps].edge).transition;
-            run_.push(stepHashOf(net_.transitions[t]));
-            if (cfg_.useAnts && net_.transitions[t].milestone)
+            const Transition &tr = net_.transitions[t];
+            // DeepSeek V4.1 Flash: prelude/interlude steps do not enter the
+            // pheromone history (doku section 45).
+            if (!suppressesPheromone(tr.pheromoneRole))
+                run_.push(stepHashOf(tr));
+            if (cfg_.useAnts && tr.milestone && !suppressesPheromone(tr.pheromoneRole))
                 ants_.depositPairAttract(steps.steps[cascadedSteps].target, run_,
-                                         cfg_.ants.milestoneDeposit(net_.transitions[t].milestoneRank));
+                                         cfg_.ants.milestoneDeposit(tr.milestoneRank));
             ++cascadedSteps;
         }
         if (!crashCursorFrozen) {
@@ -842,11 +882,16 @@ RunReport Session::runOnce(ISutPlugin &plugin)
             lastActivity = Clock::now();  // the deliberate silence was intended: not idleness
             if (!dwellSendLabel.empty()) {
                 const std::string label = dwellSendLabel;
+                const TransitionIndex dwellTransition = dwellSendTransition;
                 dwellSendLabel.clear();
+                dwellSendTransition = kNoTransition;
                 if (plugin.stimulate(label, &err)) {
                     ++pending;
                     sentAt = Clock::now();
                     ++rep.stimuli;
+                    if (dwellTransition < net_.transitions.size()
+                        && suppressesPheromone(net_.transitions[dwellTransition].pheromoneRole))
+                        ++preludeStimuli;
                 } else {
                     finish(RunOutcome::Aborted, "could not send input '" + label + "': " + err,
                            StopReason::Aborted);
@@ -959,6 +1004,7 @@ RunReport Session::runOnce(ISutPlugin &plugin)
         if (dwellActivity && dwellUntil) {
             dwellUntil.reset();
             dwellSendLabel.clear();  // the state moved on: the withheld input no longer belongs here
+            dwellSendTransition = kNoTransition;
             tracker_.setSilenceExpected(false);
             lastActivity = Clock::now();
         }
@@ -1197,9 +1243,14 @@ RunReport Session::runOnce(ISutPlugin &plugin)
                     milestoneDepositedAt = tracker_.eventCount();
                     const Transition &t = net_.transitions[*ms];
                     rep.milestonesReached.push_back(t.label.empty() ? t.id : t.label);
-                    const double amount = cfg_.ants.milestoneDeposit(t.milestoneRank);
-                    for (const StateId s : tracker_.belief())
-                        ants_.depositAttract(s, amount);
+                    // DeepSeek V4.1 Flash: a prelude/interlude milestone is
+                    // still reported, but it teaches no pheromone (doku
+                    // section 45).
+                    if (!suppressesPheromone(t.pheromoneRole)) {
+                        const double amount = cfg_.ants.milestoneDeposit(t.milestoneRank);
+                        for (const StateId s : tracker_.belief())
+                            ants_.depositAttract(s, amount);
+                    }
                 }
             }
         }
@@ -1274,6 +1325,7 @@ RunReport Session::runOnce(ISutPlugin &plugin)
                 db_.noteRareAttempt(s.transition);
                 dwellUntil = Clock::now() + s.dwell;
                 dwellSendLabel = s.label;
+                dwellSendTransition = s.transition;
                 tracker_.setSilenceExpected(true);
                 break;
             }
@@ -1288,6 +1340,9 @@ RunReport Session::runOnce(ISutPlugin &plugin)
                 ++pending;
                 sentAt = Clock::now();
                 ++rep.stimuli;
+                if (s.transition < net_.transitions.size()
+                    && suppressesPheromone(net_.transitions[s.transition].pheromoneRole))
+                    ++preludeStimuli;
             } else {
                 finish(RunOutcome::Aborted, "could not send input '" + s.label + "': " + err,
                        StopReason::Aborted);
@@ -1301,6 +1356,7 @@ RunReport Session::runOnce(ISutPlugin &plugin)
             db_.noteRareAttempt(s.transition);
             dwellUntil = Clock::now() + s.dwell;
             dwellSendLabel.clear();
+            dwellSendTransition = kNoTransition;
             tracker_.setSilenceExpected(true);
             waiting = true;
             break;
@@ -1399,9 +1455,14 @@ RunReport Session::runOnce(ISutPlugin &plugin)
             const bool unpredictableWay = std::any_of(rec.transitions.begin(), rec.transitions.end(),
                                                       [&](TransitionIndex t) {
                                                           return t < net_.transitions.size()
-                                                                 && net_.transitions[t].unpredictable;
+                                                                 && net_.transitions[t].unpredictable
+                                                                 && !suppressesPheromone(
+                                                                     net_.transitions[t].pheromoneRole);
                                                       });
-            const std::size_t way = (!cfg_.catastropheTimePricing || unpredictableWay) ? 0 : rep.stimuli;
+            // DeepSeek V4.1 Flash: prelude/interlude inputs are boilerplate,
+            // not depth, so they do not price the way in (doku section 45).
+            const std::size_t way =
+                (!cfg_.catastropheTimePricing || unpredictableWay) ? 0 : rep.stimuli - preludeStimuli;
             const double amount = cfg_.ants.catastropheDeposit(way);
             for (const StateId s : belief)
                 ants_.depositRepel(s, amount);

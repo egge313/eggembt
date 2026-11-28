@@ -174,6 +174,22 @@ what is worth noting:
   "balanced" | "targets" | "coverage", "errors": "balanced" | "seek" |
   "avoid"}`. It is advice, not part of the system; the command line can
   override each half (§8.5).
+- **Specification and SUT metadata** — root-level strings `"spec_version"`
+  and `"sut_version"` name the revision the model belongs to and the product
+  it was written for. Both are free-form (`"1.4"`, `"2026-11-28"`,
+  `"build-4711"`), may be omitted, and must not be empty. `check`, the
+  `Testing` line, the JSON report and every campaign-log entry carry them;
+  `diff` compares them (§8.8, §8.9). A root-level `"log_file"` names the
+  campaign log; a relative path is resolved against the model file's
+  directory, so a specification can keep its history next to itself.
+- **Prelude and interlude** — `"prelude": true` marks a step that belongs to
+  the sequence leading into the actual work; `"interlude": true` marks the
+  same phenomenon inside it. The step still fires, still counts as coverage
+  and still reports a milestone, but it teaches no pheromone: no edge or pair
+  deposit, no advance of the (marking, T-suffix) cascade, and no contribution
+  to a catastrophe's way-in price. The keys are mutually exclusive; an
+  ordinary transition has neither. The distinction is a modelling claim, not
+  a run-time mode (§7.3, §13.7).
 - **Command hooks** — a transition can carry a shell command that runs when
   its step is certainly fired: `"command": "collect.sh"` (a synchronous
   command) or an object
@@ -1132,6 +1148,26 @@ analysis is enabled (`--no-analyze` is not given), a merge with this switch
 runs it before the restored runs, so terminal livelocks already have their
 target findings when maturation is checked.
 
+**One channel or both.** The rebuilt teaching has two independent channels:
+the good one (attract: milestones and sought targets) and the bad one
+(repel: catastrophe lessons). `--merge-good-only` rebuilds only the good
+channel; `--merge-bad-only` rebuilds only the bad one. The flags are mutually
+exclusive and apply to both a continued `--log` and a `--reuse-log` from an
+older specification (§8.9). The console's `Guidance` block names the choice
+(`channels: good only (--merge-good-only)`), and the JSON report always
+carries `merge_channels` (`good-and-bad`, `good-only` or `bad-only`). The
+off-target region is derived from the graph, not from the log, so it is
+unaffected.
+
+The choice is a strategy decision, not a correctness switch. After a SUT fix,
+the old bad channel may describe crashes that no longer exist, so
+`--merge-good-only` keeps the goals but drops the stale fears. After a noisy
+goal history, `--merge-bad-only` keeps the crash lessons but drops the old
+goals. A crash that is still `seeking` normally deposits attract on the way
+back to its site; with `--merge-bad-only` that attract is left out, so the
+same run falls through to the catastrophe repel and the bad channel still
+learns to avoid the site.
+
 ### 7.4 Evaporation — per suggestion or at the run boundary
 
 The pheromone is not permanent. Every suggestion the tool makes ages the
@@ -1197,6 +1233,7 @@ Commands:
   explore MODEL    explore the reachability graph: deadlocks, livelocks, Graphviz output
   run MODEL        test a system (an agent, or the built-in simulator) against the model
   report MODEL     replay a run log and show the coverage reached so far
+  diff OLD NEW     compare two specification versions and report what changed
   compare MODEL    mutual overlap of two run logs' coverage (Jaccard, CSV for plots)
   export MODEL     write the model as standard PNML, with the eggembt extras as comments
   import MODEL     convert PNML or JSON to the eggembt JSON model, ready for annotation
@@ -1343,6 +1380,22 @@ Guidance (the ant colony, §7):
 | `--goal-priority P` | the model's `strategy.goals`, else balanced | `balanced` \| `targets` \| `coverage` — whether targets and milestones or fresh coverage should win (§8.5) |
 | `--error-priority P` | the model's `strategy.errors`, else balanced | `balanced` \| `seek` \| `avoid` — how much risk on the way into an error is accepted and how hard a satisfied error is avoided (§8.5) |
 | `--evaporate-between-runs` | off | the ants still walk at every suggestion, but the pheromone ages once per finished run instead of at every suggestion (§7.4) |
+| `--merge-good-only` | off | a merge rebuilds only the good channel (milestones and sought targets), not the catastrophe repel (§7.3, §8.9) |
+| `--merge-bad-only` | off | a merge rebuilds only the bad channel (the catastrophe repel), not the good channel (§7.3, §8.9) |
+
+Specification evolution (§8.9):
+
+| option | meaning |
+|--------|---------|
+| `--previous OLD` | compare MODEL with the older specification OLD before testing, and print what changed |
+| `--reuse-log FILE` | with `--previous`, replay the runs of FILE (recorded against OLD) and reuse their pheromone where a run still fits MODEL; coverage is not inherited; `--restored-pheromones` sets the carry-over strength |
+
+Campaign record (§8.8):
+
+| option | meaning |
+|--------|---------|
+| `--log-file FILE` | append a campaign-log entry per run and per campaign to FILE (JSON Lines); overrides the model's `log_file` |
+| `--log-note TEXT` | add TEXT to the campaign-log header and campaign entry; repeatable |
 
 Output:
 
@@ -1381,17 +1434,27 @@ predicted, §6.11; predicted stimuli crash it as the model says),
 
 1. **Check the model.** `eggembt check examples/drink-machine.json` — fix the
    warnings before testing (§3.2, §6.1).
-2. **Prove it against the simulator.** `eggembt run examples/drink-machine.json
+2. **Declare the record.** Put `"spec_version"` and `"sut_version"` in the
+   model, and `"log_file"` if the campaign log should live next to the
+   specification (§2.3, §8.8). A result without them is hard to tie to a
+   revision later.
+3. **Prove it against the simulator.** `eggembt run examples/drink-machine.json
    --simulate --quiescence 40` — a model that cannot complete against its
    own simulation will not complete against the real SUT.
-3. **Point at the real system.** Wrap it in an agent (or connect to one) and
+4. **Point at the real system.** Wrap it in an agent (or connect to one) and
    swap `--simulate` for `--agent`/`--connect`/`--listen`. Keep the same
    model.
-4. **Keep a run log.** `--log runs.log` saves every run; the next
-   invocation continues from it (merged and toned down, §7.3). Inspect it
-   with `eggembt report`, and compare two logs' coverage with `eggembt compare`
-   (Jaccard overlap, §10.6; `--csv` for plots).
-5. **Look at what happened.** `report --runs` lists every run's steps,
+5. **Keep a run log and a campaign log.** `--log runs.log` saves every run;
+   the next invocation continues from it (merged and toned down, §7.3). The
+   campaign log (`--log-file`, or the model's `log_file`) is the compact
+   management record; `--log-note` attaches a phase or a decision (§8.8).
+   Inspect the run log with `eggembt report`, and compare two logs' coverage
+   with `eggembt compare` (Jaccard overlap, §10.6; `--csv` for plots).
+6. **When the specification changes, compare before reusing.** `eggembt diff
+   OLD NEW` shows what changed; `run NEW --previous OLD --reuse-log LOG`
+   reuses only the old runs that still replay (§8.9). A label change is a
+   semantic claim, not a structural one.
+7. **Look at what happened.** `report --runs` lists every run's steps,
    `--trace N` one run in full, `--dot` draws the graph coloured by the
    coverage, and `--dump-pheromone` shows what the ants learned (§10.5).
 
@@ -1619,6 +1682,123 @@ An eggembt JSON model can be imported too. That is a normalising round trip:
 default-valued keys are omitted, key order is canonical, and the result is
 pretty-printed for editing. The meaning is unchanged.
 
+### 8.8 The campaign log and the specification versions
+
+A campaign result is only as useful as the record that ties it to a
+specification and a product revision. Two root-level strings name them:
+`"spec_version": "1.4"` and `"sut_version": "build-4711"`.
+
+Both are free-form and may be omitted; an empty string is refused because it
+looks like a declaration but says nothing. A third key, `"log_file"`, names
+the campaign log. A relative path is resolved against the model file's
+directory, so a specification can keep its history next to itself.
+
+`check` prints the versions beside the model name, and the campaign's
+`Testing` line repeats them:
+
+```
+Model  logged (specification 1.4, SUT build-4711)
+  2 places, 1 transitions (1 inputs, 0 outputs, 0 traced and 0 silent internal)
+  initial markings: start
+  target markings:  done
+  error markings:   none
+  strategy: goals balanced, errors balanced
+  campaign log: campaign.jsonl
+```
+
+The **campaign log** is a second log beside the run log. The run log is the
+engine's replayable record of every step; the campaign log is a compact
+management-facing diary. It is JSON Lines: a header, one entry per finished
+run, and one entry per campaign. Every entry repeats the specification and
+SUT versions, the command line and the notes, so a line stays meaningful when
+the file spans several revisions. The run verdict is the manager's word:
+`pass` (completed), `finding` (error reached), `crash` (SUT crashed),
+`fail` (deviation, deadlock or livelock) or `aborted`. The campaign verdict is
+`complete` or `incomplete`; the entry also carries the stop reason, the run,
+fault and crash counts, the wall-clock time and the coverage figures.
+
+```
+{"type":"header","format":"eggembt-log","version":1,"tool":"v0.0.9","time":"2026-11-28T02:30:54Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'","notes":["Test Manager: Phase 7 complete."]}
+{"type":"run","time":"2026-11-28T02:30:54Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","run":1,"outcome":"completed","verdict":"pass","detail":"good target marking 'done': the campaign ends here","events":1,"inputs":1,"dumps":0,"new_states":2,"new_edges":1,"duration_ms":20,"budget_reached":false,"coverage_done":false,"stuck":false,"errors_reached":[],"milestones_reached":[],"good_target":"done","notes":[],"command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'"}
+{"type":"campaign","time":"2026-11-28T02:30:54Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","complete":true,"verdict":"complete","stop_reason":"the good target marking 'done' was reached","runs":1,"faults":0,"crashes":0,"wall_ms":21,"coverage":{"states_known":2,"states_covered":2,"edges_known":1,"edges_covered":1,"transitions_total":1,"transitions_covered":1,"places_total":2,"places_covered":2},"warnings":[],"notes":["Test Manager: Phase 7 complete."],"command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'"}
+```
+
+The location comes from `--log-file FILE`, which overrides the model's
+`log_file`; `--log-note TEXT` may be repeated and lands in the header and the
+campaign entry. The log is opened after the SUT is ready, so a failed
+connection leaves no empty campaign behind. It is append-only and refuses to
+append to a file whose first line is not an eggembt campaign-log header, so a
+typo cannot quietly mix two formats. It is **not** read by `report`: the
+inspection views use the run log, which has the steps. The campaign log is
+for the test manager and for the audit trail.
+
+### 8.9 Comparing specification versions and reusing pheromone
+
+When the specification changes, the first question is what changed; the
+second is whether the old pheromone is still meaningful. `eggembt diff OLD NEW
+[--json FILE] [--strict] [--no-color]` answers the first without running
+anything.
+
+The comparison walks both nets by identifier, so declaration order is
+irrelevant, and reports every added, removed or changed place, transition,
+arc, marking, strategy key and metadata key. It also computes the graph
+fingerprint: a hash of the places and bounds, the transitions and their
+weighted normal and inhibitor arcs, and the named initial markings with their
+tokens. Labels, kinds, target and error annotations, the strategy and the
+metadata are deliberately outside it.
+
+```
+Specification comparison
+  old: atm
+  new: atm
+  reachability graph: unchanged (093b346aa8517e46); old pheromone is structurally compatible, subject to replay
+
+2 difference(s):
+  ~ transition card_read: label "card.read" -> "pin.accepted"
+  ~ transition pin_ok: label "pin.accepted" -> "card.read"
+```
+
+Differences are a result, not a failure: the exit code is 0. `--json FILE`
+writes the two sides, the fingerprints, `graph_compatible`, `identical`, the
+list of changes and per-kind counts. `--strict` treats loader warnings as
+errors, as everywhere else.
+
+A `run` can take the old specification directly:
+`eggembt run NEW --previous OLD --reuse-log OLD-RUNS.jsonl`.
+
+`--previous OLD` prints the same comparison before testing. `--reuse-log`
+then replays each old run against NEW. A run that still fits contributes its
+pheromone (scaled by `--restored-pheromones`, default 50 %), but **not** its
+coverage: the old campaign's states and edges do not leak into the new one.
+A run that no longer fits is skipped with a warning and teaches nothing. The
+summary names the count:
+
+```
+Reusing pheromones from atm-old.jsonl: 2 of 4 run(s) replayed, 2 skipped
+```
+
+The fingerprint is a structural verdict, not a semantic one. The replay is a
+second guard, and it is not a proof either. The ATM example shows both sides.
+Swap the labels `card.read` and `pin.accepted` (the first comparison above).
+The graph is unchanged, but the two runs that observed `card.read` at the
+old marking no longer replay, because that label is not possible there in the
+new specification: 2 of 4 replay. Now swap `withdraw.request` and
+`card.return` instead. Both transitions are enabled in the marking `authed`,
+so both labels remain possible there; the graph is unchanged and all 4 of 4
+old runs replay. The second edit is semantically wrong — the withdrawal input
+now returns the card and the return input requests a withdrawal — but the
+tool cannot see it. This is the caveat of the whole feature: structural
+compatibility is not semantic compatibility. The specification writer and
+the programmer remain responsible for the meaning of every label.
+
+The merge flags of §7.3 apply here too: `--merge-good-only` rebuilds only the
+good channel, `--merge-bad-only` only the bad one. `--no-ants` still checks
+the old runs but warns that no pheromone is reused. If the log's header was
+recorded against a different specification, the tool warns and reuses only
+the runs that still fit. A practical sequence is: bump `spec_version`, run
+`diff`, reuse into a small campaign, read the replay count, and compare the
+coverage and the campaign log before trusting a large merge.
+
 ---
 
 ## 9. Command hooks
@@ -1749,6 +1929,9 @@ Guidance  ant colony: 9 round(s), 180 ant walk(s)
 Time  campaign 0.02 s, mean run 24 ms (longest 24 ms), 333.3 events/s
 ```
 
+- The **Testing** line carries the model's metadata when it declares any
+  (`Testing atm (specification 1.4, SUT build-4711) against ...`), and a
+  `Campaign log  FILE` line follows it when the campaign log is open (§8.8).
 - The **run lines** are the campaign's log: outcome name, event and input
   counts, how much the run grew the graph, and the run's own detail (§6
   showed the deviation and livelock forms).
@@ -1762,8 +1945,10 @@ Time  campaign 0.02 s, mean run 24 ms (longest 24 ms), 333.3 events/s
   listed under "Transitions not definitely covered".
 - **Guidance** reports which steering ran and its switches — the colony's
   iterations and walks, the policies, the post-mortem modes, the catastrophe
-  pricing, the milestones. With the T-suffix and carry-over switches on, the
-  `--json` report carries them too (§10.2).
+  pricing, the milestones. The `restored pheromones` line ends with
+  `channels: good and bad`, `good only (--merge-good-only)` or
+  `bad only (--merge-bad-only)` (§7.3, §8.9). With the T-suffix, carry-over
+  and merge switches on, the `--json` report carries them too (§10.2).
 - **Rare transitions** — when the model marks any, a `rare:` line follows
   the other guidance lines: how many there are, how many have been seen, how
   many attempts the dwells have used, and whether `--hunt-rare` is on. It is
@@ -1784,19 +1969,23 @@ Time  campaign 0.02 s, mean run 24 ms (longest 24 ms), 333.3 events/s
 ### 10.2 The JSON report
 
 `--json FILE` writes the same campaign for machines. The top-level keys:
-`model`, `complete`, `stop_reason`, `runs`, `coverage`, `warnings`, `seed`,
+`model`, `spec_name`, `spec_version`, `sut_version`, `complete`,
+`stop_reason`, `runs`, `coverage`, `warnings`, `seed`,
 `ant_seed`, `ants`, `ant_walks`, `ant_iterations`,
 `catastrophe_time_pricing`, `coverage_threshold`, `deadlock_policy`,
 `livelock_policy`, `satisfied_target_policy`, `dump_on_deviation`, `dump_on_deadlock`,
-`dump_on_livelock`, `tsuffix`, `restored_pheromones`, `crash_level`,
-`crash_attempts`, `crash_predictions`, `hook_timeout`, `hook_runs`,
-`strategy`, `evaporate_between_runs`, `evaporate_restored_pheromones`,
-`time_budget_ms`, `hunt_rare`,
+`dump_on_livelock`, `tsuffix`, `restored_pheromones`, `merge_channels`,
+`crash_level`, `crash_attempts`, `crash_predictions`, `hook_timeout`,
+`hook_runs`, `strategy`, `evaporate_between_runs`,
+`evaporate_restored_pheromones`, `time_budget_ms`, `hunt_rare`,
 `rare_transitions`, `overlap`, `time`.
-The `strategy` object names the effective priorities (`{"goals": "...",
+The metadata keys are always present, empty when the model does not declare
+them; `spec_name` repeats `model` so a reader needs no separate lookup. The
+`strategy` object names the effective priorities (`{"goals": "...",
 "errors": "..."}`); `evaporate_between_runs` says where the pheromone aged
 (§7.4); `evaporate_restored_pheromones` says whether restored teaching aged
 between the restored runs and spared matured targets (§7.3);
+`merge_channels` is `good-and-bad`, `good-only` or `bad-only` (§7.3, §8.9);
 `time_budget_ms` is the configured budget (0 = none);
 `satisfied_target_policy` names the phase policy (§8.5); and every run
 carries `"budget_reached"` — true for the run the wall-clock budget cut
@@ -1855,7 +2044,9 @@ certain (§4) — renders as `...` with a legend, instead of guessing a chain.
 ### 10.5 Inspecting a campaign afterwards
 
 The log is the record, so the inspection views read it: they never re-run the
-SUT and never change the campaign.
+SUT and never change the campaign. This is the **run log**, the engine's
+step-by-step record. The **campaign log** of §8.8 is a separate
+management-facing diary; `report` does not read it.
 
 **The traces.** `report --runs` prints every run's steps, oldest first:
 
@@ -2013,6 +2204,9 @@ What the number is **not**:
 | **definite step** | a step the tool knows exactly (certain); ambiguous stretches are credited transition-wise only |
 | **run / campaign / round** | one encounter with the SUT / all runs of one invocation / one invocation (§4) |
 | **run log** | the file every run is appended to; continuing replays it (§4, §7.3) |
+| **campaign log** | the management-facing JSON-lines diary beside the run log: header, run and campaign entries with command line, versions, verdict and coverage (§8.8) |
+| **specification version / SUT version** | the free-form `spec_version` and `sut_version` strings that tie a model and a campaign to a revision (§2.3, §8.8) |
+| **structural compatibility** | equal graph fingerprints: every place, arc, bound and initial marking is the same, so old pheromone is structurally reusable; labels and annotations may still differ, and replay decides whether a run fits (§8.9) |
 | **coverage** | what has been tested so far, counted per transition/place/state/edge; complete after `--threshold` visits |
 | **coverage overlap (Jaccard)** | how much two coverages coincide: `|A ∩ B| / |A ∪ B|` per transition, state and edge set, presence only (§10.6) |
 | **novelty** | the colony's "unexplored smells interesting": each edge's weight carries `1/(1 + hits)`, and an ant at a state with an uncovered way out deposits 1.0 and ends its walk (§7.1) |
@@ -2033,6 +2227,8 @@ What the number is **not**:
 | **T-suffix** | the list of truncated traces (mini-hashes of the recent trace) an arrival carries; the (marking, T-suffix) pairs are a finer pheromone basis (§7.2) |
 | **suffix cascade** | the recurrence the T-suffix elements follow — element k hashes the trace's last k steps (§7.2) |
 | **carry-over** | the pheromone teaching of earlier rounds, rebuilt merged and toned down into a continued campaign, optionally aged between the restored runs with matured findings spared (§7.3) |
+| **merge channels** | the two independent halves of a rebuild: the good channel (attract: milestones and sought targets) and the bad channel (repel: catastrophe lessons); `--merge-good-only` and `--merge-bad-only` choose one (§7.3, §8.9) |
+| **prelude / interlude** | a transition marked as setup before the actual work / as a passage inside it; it still covers, but it teaches no pheromone and does not price a catastrophe's way in (§2.3, §13.7) |
 | **crash prediction** | a nondeterministic SUT crash declared in the model with its probable class; the campaign reproduces it until it is certain (§6.11) |
 | **attempt / crash (of the experiment)** | one definite visit of the predicted place while it seeks / one death attributed to it (§6.11) |
 | **credibility level** | how certainly the experiment may conclude "deterministic" — `--crash-level`, 0.95 (§6.11) |
@@ -2309,3 +2505,199 @@ The practical reading:
   thousand events) rather than at either extreme, and measure your own
   model: the comparison is cheap to repeat with `--budget` and two values of
   `--max-events`.
+
+---
+
+## 13. Test strategy considerations
+
+The tool can explore, steer, record and compare; it cannot decide what the
+system is supposed to do. This chapter collects the decisions that remain
+with the test architect. The mechanics are in §8.8 (the record) and §8.9
+(comparing versions); the measured limits are in chapter 12.
+
+### 13.1 The model is the oracle
+
+A net is used as an oracle: a step the model cannot explain is a deviation, a
+marking the model declares erroneous is a finding, and the part of the
+reachability graph that no run has visited is untested. The state space, the
+target phases and the off-target region are all derived from the model. If
+the model is wrong, they are wrong in the same way. A wrong model is the
+worst case for a pheromone-driven tester: the colony learns confidently about
+a system that does not exist.
+
+`check`, `explore` and a first `--simulate` campaign are the cheap cures. They
+do not prove that the model matches the SUT, but they catch the ordinary
+mistakes — an unreachable target, a place bound that makes a branch
+impossible, a terminal cycle, a transition that can never fire — before the
+campaign spends its budget.
+
+### 13.2 Coverage is not correctness
+
+Coverage is a property of the reachability graph, not a proof about the SUT.
+A campaign can cover every modelled transition, place, state and edge and
+still test the wrong system, because the model itself is the oracle. An
+erroneous specification can be covered completely. "Complete" in the report
+means "everything the model declares has been visited and every target is
+satisfied or deliberately avoided"; it does not mean "the SUT is correct".
+
+The practical consequence is that a green campaign is evidence about the
+model's coverage, not about the product's quality. The model, the targets and
+the labels need their own review, exactly like test code.
+
+### 13.3 Targets, errors and the off-target region
+
+A campaign is complete relative to the declared targets, not relative to the
+SUT. Choose targets that are reachable, make a target intentional only when
+reaching it should end the campaign, and choose the error policy (`once`,
+`until_covered` or `avoid`) to match the test question. An error marking with
+`until_covered` and a hit budget asks the campaign to reproduce the error a
+fixed number of times; `once` asks for one observation; `avoid` treats it as
+a catastrophe from the start.
+
+The off-target region is the set of markings from which no target marking is
+reachable. It is computed from the graph and the target set, so changing a
+target changes the region. The colony repels the entrances to that region;
+that is the static part of the steering. A target that is unreachable for
+another reason — a missing arc, an impossible bound, a guard that never
+opens — is not in the region but still cannot be reached; the campaign stays
+incomplete and says so.
+
+The strategy keys `goals` and `errors` change the weights and deposits, not
+the state space. They are advice about how to test, not properties of the
+SUT. The phase veto is the only hard rule at its default: a satisfied
+target's markings are forbidden to the suggester. `--satisfied-target-policy
+penalise` and `ignore` trade that safety for reachability, and the price is
+paid in whole runs, not only in suggestion steps (§8.5, §12.8).
+
+### 13.4 Evolving a specification: structure and meaning
+
+When the specification changes, keep two questions apart:
+
+1. **Is the underlying graph the same?** The graph fingerprint hashes the
+   places and bounds, the transitions and their weighted normal and inhibitor
+   arcs, and the named initial markings with their tokens. If it is unchanged,
+   every old edge and initial marking still exists. Labels, kinds, target and
+   error annotations, the strategy and the metadata may still differ.
+2. **Does a recorded run still fit?** `--reuse-log` replays each old run
+   against the new net. A run whose initial marking or recorded observations
+   no longer fit is skipped and teaches nothing. A run that fits contributes
+   its pheromone, scaled by `--restored-pheromones`, but not its coverage.
+
+The first is necessary for wholesale reuse, not sufficient for semantic
+correctness. The second is a guard, not a proof. A label change is caught only
+where an old run observed the moved label and only when the label is no longer
+possible in that marking. Two labels that are possible in the same marking
+can be swapped without the replay noticing. The next section shows both
+cases on the ATM.
+
+The practical sequence is: bump `spec_version` (and `sut_version` if the
+product changed), run `eggembt diff OLD NEW`, read the comparison, reuse into
+a small campaign, and inspect the replay count before trusting a large merge.
+The old pheromone is second-hand; the default 50 % carry-over and
+`--evaporate-restored-pheromones` exist for that reason. A merge is a
+convenience, not an oracle.
+
+### 13.5 The erroneous-edit experiment
+
+The ATM model makes the boundary concrete. It has 22 places, 22 transitions
+and three initial markings. A four-run log is recorded against the original
+model at simulator seed 5. Then two erroneous label swaps are tried.
+
+**A sequential swap.** Swap `card.read` and `pin.accepted`. The reachability
+graph is unchanged; the comparison reports two transition changes. On reuse,
+the runs that observed `card.read` at the old marking no longer fit, because
+that label is not possible there in the new specification:
+
+```
+Reusing pheromones from atm-old.jsonl: 2 of 4 run(s) replayed, 2 skipped
+```
+
+The event replay caught part of the semantic error, but only the part the old
+runs actually exercised.
+
+**A concurrent swap.** Swap `withdraw.request` and `card.return` instead.
+Both transitions are enabled in the marking `authed`, so both labels remain
+possible there. The graph is unchanged and every old run fits:
+
+```
+Reusing pheromones from atm-old.jsonl: 4 of 4 run(s) replayed
+```
+
+The second edit is semantically wrong — the withdrawal input now returns the
+card and the return input requests a withdrawal — but the tool cannot see
+it. The SUT accepted the change in the sense that the simulator follows the
+model; the point is not that the SUT rejected it. The point is that the
+pheromone was reused wholesale on a specification whose meaning had changed.
+Structural compatibility is not semantic compatibility. The specification
+writer and the programmer, not the colony, are responsible for the meaning of
+every label and for the order of events.
+
+### 13.6 What to merge, and what not to
+
+The rebuilt teaching has two independent channels: the good one (attract:
+milestones and sought targets) and the bad one (repel: catastrophe lessons).
+`--merge-good-only` and `--merge-bad-only` choose one; the flags are mutually
+exclusive and apply to both `--log` continuation and `--reuse-log` (§7.3,
+§8.9).
+
+The choice is a strategy decision, not a correctness switch. After a SUT fix,
+the old bad channel may describe crashes that no longer exist, so
+`--merge-good-only` keeps the goals but drops the stale fears. After a noisy
+goal history, `--merge-bad-only` keeps the crash lessons but drops the old
+goals. A crash that is still `seeking` normally deposits attract on the way
+back to its site; with `--merge-bad-only` that attract is left out, so the
+same run falls through to the catastrophe repel and the bad channel still
+learns to avoid the site. Neither channel is validated by the merge: the
+flags decide what is remembered, not what is true.
+
+### 13.7 Prelude and interlude are claims
+
+`"prelude": true` and `"interlude": true` keep a step out of the pheromone
+history. The step still fires, still counts as coverage and still reports a
+milestone, but it deposits no edge or pair pheromone and does not price a
+catastrophe's way in (§2.3, §7.3). The two keys are mutually exclusive.
+
+This is a modelling claim: the step is not part of the behaviour the campaign
+should learn. Marking a productive step as a prelude removes its teaching;
+marking a setup step as normal lets the colony learn the setup. The marker
+changes neither the state space nor the oracle, and it does not make a wrong
+model right. Use it when the setup or the passage is genuinely boilerplate,
+not when the pheromone is inconvenient.
+
+### 13.8 The record and the budget
+
+A result is only as useful as the record that ties it to a specification and
+a product revision. Declare `spec_version` and `sut_version` in the model,
+and use the campaign log (`--log-file`, or the model's `log_file`) for the
+management record: command line, versions, verdict, coverage and notes. The
+run log remains the engine's replayable record; the campaign log is the
+compact diary beside it (§8.8). `--log-note` attaches a phase or a decision
+to the header and the campaign entry.
+
+The campaign limits are part of the strategy. `--max-runs` and
+`--max-events` bound the effort, `--budget` bounds the wall clock, and the
+seed fixes the tie-breaks and the ants. Two campaigns with different seeds
+are not a controlled comparison; the run-length experiment of §12.10 shows a
+seed-to-seed spread larger than the spread between run sizes on the mean. Run
+length is a weak coverage lever, not a tuning constant. The rare hunt spends
+coverage by design: its probability is descriptive, its attempt budget is the
+real control, and an unreachable rare transition keeps the campaign alive
+until a hard limit. A wall-clock budget truncates the campaign wherever it
+happens to be; the stop reason and the campaign log record that it did.
+
+### 13.9 A checklist
+
+1. Run `check` and `explore`; read the warnings, the deadlocks, the livelocks
+   and the off-target region before testing.
+2. Prove the model against the simulator with a short campaign.
+3. Declare the targets, the errors and the strategy; make every target
+   reachable and every match as wide as the test question allows.
+4. Declare `spec_version`, `sut_version` and, when a management record is
+   wanted, `log_file`.
+5. Choose a seed, a run limit and a budget for the question, and record the
+   phase in the campaign log.
+6. Before reusing pheromone, run `diff` and read both the fingerprint verdict
+   and the replay count.
+7. Treat coverage as necessary, not sufficient. Every label change is a
+   semantic claim; the specification writer and the programmer, not the
+   colony, are responsible for it.

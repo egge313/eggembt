@@ -5,6 +5,7 @@
 #include "engine/Json.h"
 #include "engine/OverlapAnalysis.h"
 #include "engine/Session.h"
+#include "model/NetDiff.h"
 
 #include <string>
 #include <vector>
@@ -13,6 +14,16 @@ namespace cli {
 
 // "closed:1, open:2" (places without tokens are left out; "(empty)" if none).
 std::string formatMarking(const pn::Net &net, const pn::Marking &marking);
+
+// DeepSeek V4.1 Flash: " (specification 1.2, SUT 3.4)" from the model's
+// optional version fields (doku section 42); empty when neither is declared.
+std::string modelVersionSuffix(const pn::Net &net);
+
+// DeepSeek V4.1 Flash: what changed between two specification versions (doku
+// section 43), for `eggembt diff` and for the comparison `run --previous`
+// prints before it reuses the older campaign's pheromone.
+void printNetDiff(const Console &con, const pn::NetDiff &diff);
+pn::JsonValue netDiffJson(const pn::NetDiff &diff);
 
 // Coverage figures, what is still uncovered, the error markings with their
 // hit/dump budgets, and the findings of all recorded runs.

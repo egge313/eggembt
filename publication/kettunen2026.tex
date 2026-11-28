@@ -14,6 +14,7 @@
 \usepackage{float}
 \usepackage{microtype}
 \usepackage[hidelinks]{hyperref}
+\usepackage{graphicx} %% egge: PNG picture inclusion
 
 \newtheorem{definition}{Definition}[section]
 \newtheorem{proposition}[definition]{Proposition}
@@ -55,9 +56,11 @@
 
 \title{\textbf{Ant Colony Optimization for Coverage in Model-Based Testing}}
 \author{Esa Kettunen \\
-  Egge Collective \\
-  The \texttt{eggembt} project}
-\date{Draft of 25 November 2026 --- product version \texttt{v0.0.8}}
+        The \texttt{eggembt} project \\
+        \texttt{esa.kettunen@gmx.com}
+       }
+  
+\date{Draft of 28 November 2026 --- product version \texttt{v0.0.9}}
 
 \begin{document}
 
@@ -85,7 +88,7 @@ definitions are complemented by pseudo-code for graph generation, ant
 movement, pheromone updates and event selection.  Every definition is
 taken from the implementation, not invented for the paper; the default
 parameters quoted here are the ones in the source at version
-\texttt{v0.0.8}.
+\texttt{v0.0.9}.
 
 The tool is intended merely as a proof of concept but it also has some
 characteristics that show how model-based testing can be integrated into
@@ -138,8 +141,9 @@ and~\ref{sec:offtarget} define targets and the off-target region,
 Section~\ref{sec:aco} defines the colony, Section~\ref{sec:suggester} defines
 the suggester's score, Section~\ref{sec:algorithms} restates the procedures as
 pseudo-code, Section~\ref{sec:application} revisits the campaigns recorded in
-the journal, and Section~\ref{sec:implementation} maps symbols to the
-implementation.
+the journal, Section~\ref{sec:strategy} collects the decisions that remain
+with the test architect, and Section~\ref{sec:implementation} maps symbols to
+the implementation.
 The companion design record, \texttt{journal.md}, contains the engineering
 history and the reasons behind the choices.
 
@@ -1332,6 +1336,46 @@ Everything else---belief, candidates, goal distance, robustness, hazard and
 the tie-break---is identical.  The colony therefore changes which input is
 chosen, not what counts as a legal or a useful one.
 
+\newpage
+
+\subsection{Example: Ants working on a reachability graph}\label{sec:example-ants-working}
+
+A live snapshot of an exemplary test run is given below, (Stage 01) Before Crash Resolution:
+
+\begin{figure}[H]
+        \centering
+        \includegraphics[width=15.5cm]{figures/figure2-aco-crash-predicted-300dpi.png}
+\end{figure}
+
+\newpage
+
+Now a SUT crash occurs and the tracker is in (Stage 02) SUT Crash Detected:
+
+\begin{figure}[H]
+        \centering
+        \includegraphics[width=15.5cm]{figures/figure2-aco-crash-crash-300dpi.png}
+\end{figure}
+
+\newpage
+
+Then it will be the ant colony's turn to do its quest and pheromone tainting in (Stage 03) ACO Colony Steering:
+
+\begin{figure}[H]
+        \centering
+        \includegraphics[width=15.5cm]{figures/figure2-aco-crash-colony-300dpi.png}
+\end{figure}
+
+\newpage
+
+Finally, using the updated information, the suggester will be able to
+select a candidate for the next event in (Stage 04) Suggester Choice
+eff(t):
+
+\begin{figure}[H]
+        \centering
+        \includegraphics[width=15.5cm]{figures/figure2-aco-crash-suggester-300dpi.png}
+\end{figure}
+
 \section{Application: what the campaigns found}\label{sec:application}
 
 The definitions above were not written after the fact.  They describe a tool
@@ -1542,7 +1586,7 @@ as useful as the plug-in's ability to realise them: the tracker sends the
 marking's name in \texttt{start\_run}, and a wrapper that ignores it can start
 the SUT in the wrong state while the belief is built from the model's marking.
 The ATM's cassette levels make the rotation observable in the log, but they
-cannot make a wrapper honest.  At version \texttt{v0.0.8} a plug-in can
+cannot make a wrapper honest.  At version \texttt{v0.0.9} a plug-in can
 advertise the names it can realise in its hello, and the tracker filters the
 rotation and refuses an explicit \texttt{--initial} outside the list (journal
 \S41); the capability is a promise, not a proof.  Second, PNML cannot restore
@@ -1554,6 +1598,174 @@ to be annotated, saying what the conversion cannot carry (journal \S41).
 PNML's expressive poverty is a property of the format, not of the import; the
 JSON model remains the complete specification.  Both issues are recorded in
 \texttt{TODO.md} and in journal \S39.
+
+\section{Test strategy considerations}\label{sec:strategy}
+
+The definitions and the campaigns answer what the tool computes.  A test
+architect still has to decide what to test, against which specification, and
+how much to trust what an earlier campaign learned.  This section collects
+those decisions.  It is deliberately about the boundary of the tool: the
+mathematics ends where the meaning of the specification begins.
+
+\subsection{The specification is the oracle, and its author owns the semantics}
+
+A net $N$ is used as an oracle.  A step of the SUT that the net cannot
+explain is a deviation; a marking the net declares erroneous is a finding;
+the part of the reachability graph that no run has visited is untested.  The
+state space, the target phases and the off-target region $\Off$ are all
+derived from $N$.  If $N$ is wrong, they are wrong in the same way.  Coverage
+is a property of the reachability graph, not a proof about the SUT: an
+erroneous specification can be covered completely, and a campaign can report
+a clean verdict while testing the wrong system.
+
+The boundary is easiest to see with labels.  The graph fingerprint
+$\FNV(N)$ hashes the places and their bounds, the transitions and their
+weighted normal and inhibitor arcs, and the named initial markings with their
+tokens.  It deliberately ignores labels, transition kinds, target and error
+annotations, the strategy and the metadata.  Two specifications can
+therefore have the same fingerprint while mapping the same observable labels
+to different transitions.  The tool can compare structure, replay recorded
+observations, and merge pheromone; it cannot decide that a label means the
+same action in the SUT.  That is a semantic judgement, and it remains the
+specification writer's and the programmer's responsibility.
+
+\subsection{Coverage, targets and the off-target region}
+
+A campaign is complete relative to the declared targets, not relative to the
+SUT.  The coverage threshold $\theta$ says when a state or edge counts as
+covered; the target phases say when a target is still sought and when it is
+satisfied; an intentional target ends the campaign, a plain target marking
+does not.  The off-target region is recomputed from the graph and the target
+set, so changing a target changes what the colony treats as reward-free
+territory.  A target that is unreachable, or whose match is too narrow,
+keeps the campaign incomplete; a target that is too easy ends it early.  Both
+are modelling decisions, not tuning constants.
+
+The strategy keys \texttt{goals} and \texttt{errors} change the suggester's
+weights and the colony's deposits; they do not change the state space.  They
+are advice about how to test, not properties of the SUT.  The phase veto is
+the only hard rule at its default: a satisfied target's markings are
+forbidden to the suggester.  The \texttt{penalise} and \texttt{ignore}
+policies trade that safety for reachability, and the price is paid in whole
+runs, not only in suggestion steps.  Section~\ref{sec:targets} defines the
+phases and Section~\ref{sec:offtarget} defines the region; the strategy
+options only choose how the colony reacts to them.
+
+\subsection{Structural compatibility and semantic compatibility}
+
+When a specification evolves, two questions must be kept apart.
+
+\begin{enumerate}[leftmargin=2.2em]
+  \item \emph{Is the underlying graph the same?}  The comparison computes
+        $\FNV(N)$ for both versions.  Equality means that every place, arc,
+        bound and initial marking is unchanged, hence that every old edge
+        still exists.  Labels, kinds, targets, errors, the strategy and the
+        metadata may still differ.
+  \item \emph{Does a recorded run still fit?}  A run log is replayed against
+        the new net: its initial marking must exist, and every recorded
+        input or observation must be possible in the state the replay has
+        reached.  A run that diverges teaches nothing.  A run that fits
+        contributes its pheromone, scaled by \texttt{--restored-pheromones},
+        but not its coverage; the old campaign's states and edges do not
+        leak into the new one.
+\end{enumerate}
+
+The first is necessary for wholesale reuse, not sufficient for semantic
+correctness.  The second is a guard, not a proof: it notices a label change
+only where the old run actually observed the moved label, and only when the
+label is no longer possible in that marking.
+
+The ATM example makes the difference concrete (journal \S46).  The model has
+22 places, 22 transitions and three initial markings.  A four-run log is
+recorded against the original model at simulator seed 5.  First, swap the
+observable labels \texttt{card.read} and \texttt{pin.accepted}.  The
+fingerprint is unchanged and the comparison reports two transition changes;
+on reuse, two of the four old runs replay and two are skipped, because those
+two observed a moved label in a marking where it is no longer possible.
+Second, swap \texttt{withdraw.request} and \texttt{card.return} instead.
+Both transitions are enabled in the marking \texttt{authed}, so both labels
+remain possible there.  The fingerprint is unchanged and all four old runs
+replay.  The second edit is semantically wrong---the withdrawal input now
+returns the card and the return input requests a withdrawal---but the tool
+cannot see it.  Structural compatibility is not semantic compatibility.
+
+The practical rule follows from the two questions.  Bump
+\texttt{spec\_version}, read the comparison, reuse with a small campaign
+first, and compare the coverage and the campaign log before trusting a large
+merge.  If the SUT changed too, bump \texttt{sut\_version}.  Restored
+pheromone is second-hand; the default $50\%$ carry-over and
+\texttt{--evaporate-restored-pheromones} exist for that reason.  A merge is a
+convenience, not an oracle.
+
+\subsection{One channel or both}
+
+The merge can rebuild the good channel (attract: milestones and sought
+targets), the bad channel (repel: catastrophe lessons), or both.  The flags
+are mutually exclusive.  After a SUT fix, the old bad channel may describe
+crashes that no longer exist; \texttt{--merge-good-only} keeps the goals but
+not the stale fears.  After a noisy or over-eager goal history,
+\texttt{--merge-bad-only} keeps the crash lessons but not the old goals.  The
+off-target region is derived from the graph, not from the log, so it is
+unaffected by either choice.  Neither channel is validated by the merge: the
+flags decide what is remembered, not what is true.
+
+\subsection{Prelude and interlude}
+
+A step that belongs to the setup (a \emph{prelude}) or to a passage inside
+the system (an \emph{interlude}) can be kept out of the pheromone history.
+The step still fires and still counts as coverage, but it deposits no edge or
+pair pheromone, and it does not price the way into a catastrophe.  This is a
+modelling claim: the step is not part of the behaviour the campaign should
+learn.  Marking a productive step as a prelude removes its teaching; marking
+a setup step as normal lets the colony learn the setup.  The marker changes
+neither the state space nor the oracle.
+
+\subsection{The campaign record}
+
+A result is only as useful as the record that ties it to a specification and
+a SUT.  The model can declare \texttt{spec\_version} and
+\texttt{sut\_version}; the console and the JSON report carry them, and the
+campaign log repeats them in every entry.  The run log is the engine's
+replayable record of every step; the campaign log is a management-facing
+JSON-lines diary with a header, one entry per run and one per campaign, the
+command line, the verdict and the coverage.  Notes attach a phase or a
+decision to the record.  The campaign log is append-only and refuses a file
+that is not an eggembt campaign log.  Two logs, two purposes: replay and
+audit.
+
+\subsection{Budgets, seeds and the shape of a campaign}
+
+The campaign limits are part of the strategy.  \texttt{--max-runs} and
+\texttt{--max-events} bound the effort, \texttt{--budget} bounds the wall
+clock, and the seed fixes the tie-breaks and the ants.  Two campaigns with
+different seeds are not a controlled comparison; the journal's run-length
+experiment (Section~\ref{sec:application}) shows a seed-to-seed spread of
+$41\%$ inside one run size, larger than the $12\%$ spread between the run
+sizes on the mean.  Run length is a weak coverage lever, not a tuning
+constant.  The rare hunt spends coverage by design: its probability $p$ is
+descriptive, its attempt budget is the real control, and an unreachable rare
+transition keeps the campaign alive until a hard limit.  A wall-clock budget
+truncates the campaign wherever it happens to be; the stop reason and the
+campaign log record that it did.
+
+\subsection{A checklist}
+
+\begin{enumerate}[leftmargin=2.2em]
+  \item Run \texttt{check} and \texttt{explore}; read the warnings, the
+        deadlocks, the livelocks and the off-target region before testing.
+  \item Prove the model against the simulator with a short campaign.
+  \item Declare the targets, the errors and the strategy; make every target
+        reachable and every match as wide as the test question allows.
+  \item Declare \texttt{spec\_version}, \texttt{sut\_version} and, when a
+        management record is wanted, \texttt{log\_file}.
+  \item Choose a seed, a run limit and a budget for the question, and record
+        the phase in the campaign log.
+  \item Before reusing pheromone, run the comparison and read both the
+        fingerprint verdict and the replay count.
+  \item Treat coverage as necessary, not sufficient.  Every label change is a
+        semantic claim; the specification writer and the programmer, not the
+        colony, are responsible for it.
+\end{enumerate}
 
 \section{Parameters and correspondence to the implementation}\label{sec:implementation}
 
@@ -1627,7 +1839,7 @@ post-mortem machinery, the crash-credibility experiment, the temporal-logic
 open item and the command hooks are described in \texttt{journal.md} and
 \texttt{docs/PLUGIN\_PROTOCOL.md}.  The publication is intentionally
 implementation-faithful: the defaults and the edge cases quoted here are the
-ones in the source at \texttt{v0.0.8}.  If a definition here and the code ever
+ones in the source at \texttt{v0.0.9}.  If a definition here and the code ever
 disagree, the code is the ground truth and this document should be corrected.
 
 \section{Conclusion}

@@ -434,6 +434,7 @@ void parseTransitions(const JsonValue &root, Net &net, Diag &d)
                             "command",  // GLM-5.3-Flash: shell command hook
                             "sync",     // DeepSeek V4.1 Flash: synchronized event
                             "rare",     // DeepSeek V4.1 Flash: the rare hunt
+                            "prelude", "interlude",  // DeepSeek V4.1 Flash: doku section 45
                             "policy", "target_hits"},
                         p, d);
 
@@ -516,6 +517,32 @@ void parseTransitions(const JsonValue &root, Net &net, Diag &d)
                 d.error(sub(p, "unpredictable"), "must be true or false");
             else
                 t.unpredictable = up->asBool();
+        }
+
+        // DeepSeek V4.1 Flash: "prelude" and "interlude" keep a step out of
+        // the pheromone history (doku section 45). The words are conceptual
+        // counterparts -- before and inside the actual work -- with the same
+        // effect, so a transition carrying both is a modelling mistake.
+        bool prelude = false;
+        bool interlude = false;
+        if (const JsonValue *pre = o.find("prelude")) {
+            if (!pre->isBool())
+                d.error(sub(p, "prelude"), "must be true or false");
+            else
+                prelude = pre->asBool();
+        }
+        if (const JsonValue *inter = o.find("interlude")) {
+            if (!inter->isBool())
+                d.error(sub(p, "interlude"), "must be true or false");
+            else
+                interlude = inter->asBool();
+        }
+        if (prelude && interlude) {
+            d.error(p, "\"prelude\" and \"interlude\" are mutually exclusive");
+        } else if (prelude) {
+            t.pheromoneRole = PheromoneRole::Prelude;
+        } else if (interlude) {
+            t.pheromoneRole = PheromoneRole::Interlude;
         }
 
         // GLM-5.3-Flash: "error" makes the transition itself an error state.
@@ -1051,8 +1078,9 @@ LoadResult JsonNetLoader::loadValue(const JsonValue &root)
         return r;
     }
 
-    warnUnknownKeys(root, {"$schema", "version", "name", "places", "transitions", "arcs", "markings", "strategy"}, "$",
-                    d);  // DeepSeek V4.1 Flash: "strategy"
+    warnUnknownKeys(root, {"$schema", "version", "name", "spec_version", "sut_version", "log_file",
+                           "places", "transitions", "arcs", "markings", "strategy"}, "$",
+                    d);  // DeepSeek V4.1 Flash: "strategy", "spec_version", "sut_version", "log_file"
 
     if (const JsonValue *version = root.find("version")) {
         std::uint32_t v = 0;
@@ -1064,6 +1092,23 @@ LoadResult JsonNetLoader::loadValue(const JsonValue &root)
         if (getString(root, "name", "$", d, false, n))
             net.name = n;
     }
+    // DeepSeek V4.1 Flash: specification/SUT metadata and the campaign-log
+    // location (doku section 42). Empty values are refused: an empty version
+    // or path is a missing declaration that looks like a present one.
+    const auto nonEmptyString = [&](const char *key, std::string &out) {
+        if (!root.find(key))
+            return;
+        std::string value;
+        if (!getString(root, key, "$", d, false, value))
+            return;
+        if (value.empty())
+            d.error(std::string("$.") + key, "must not be empty");
+        else
+            out = value;
+    };
+    nonEmptyString("spec_version", net.specVersion);
+    nonEmptyString("sut_version", net.sutVersion);
+    nonEmptyString("log_file", net.logFile);
 
     parsePlaces(root, net, d);
     parseTransitions(root, net, d);

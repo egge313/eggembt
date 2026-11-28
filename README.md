@@ -10,6 +10,7 @@ eggembt check    MODEL           check a model for errors: deadlocks, livelocks,
 eggembt explore  MODEL           explore the reachability graph (--dot for Graphviz)
 eggembt run      MODEL --simulate | --agent "CMD" | --connect H:P | --listen | --stdio
 eggembt report   MODEL --log RUNS.jsonl [--runs | --trace N] [--dot FILE]
+eggembt diff     OLD NEW         compare two specification versions
 eggembt agent-sim MODEL           the built-in simulated SUT, speaking the plug-in protocol
 ```
 
@@ -51,12 +52,12 @@ Requires CMake ≥ 3.16 and a C++17 compiler. No third-party dependencies.
 `ref-agent` into `$PREFIX/bin`; `INSTALL.md` has the prerequisites, the test
 commands, the platform notes and troubleshooting.
 
-The 19 tests are 18 unit test suites (engine, coverage, belief tracking,
+The 20 tests are 19 unit test suites (engine, coverage, belief tracking,
 livelock analysis, suggester, ant colony, async event queue, session, remote
 plug-in, transports, model loader, PNML import, crash experiments, coverage
-overlap, run log, pheromone benchmark, lifecycle inputs, run-size benchmark)
-plus `cli_test.sh`, which runs the `eggembt` binary end to end against the
-examples.
+overlap, run log, pheromone benchmark, lifecycle inputs, run-size benchmark,
+specification comparison) plus `cli_test.sh`, which runs the `eggembt` binary
+end to end against the examples.
 
 ## Model format and plug-in protocol
 
@@ -1050,3 +1051,59 @@ The product version is now `v0.0.8` to match the branch: `src/Version.h`,
 suites (304 tests) and 43 CLI scenarios, all green. `journal.md` §39 records
 the machine's view of extensions and pitfalls, §40 the publication step and
 §41 the import path and the initial-marking capability.
+
+### DeepSeek V4.1 Flash — v0.0.9: versions, a campaign log, and pheromone across specifications
+
+The specification can now declare its own revision and the product it was
+written for. Root-level `spec_version` and `sut_version` are free-form
+strings; `check`, the `Testing` line, the JSON report and the campaign log
+carry them. A root-level `log_file` names the campaign log, relative to the
+model file. Empty values are refused. The report's JSON also carries
+`spec_name`, so a reader needs no separate lookup.
+
+The campaign log is a second log beside the run log: JSON Lines with a
+header, one entry per run and one per campaign, the command line, the
+versions, a management verdict (`pass`, `finding`, `crash`, `fail`,
+`aborted`; `complete`/`incomplete` for the campaign), the stop reason and the
+coverage. `--log-file` overrides the model's `log_file`; `--log-note` is
+repeatable and lands in the header and the campaign entry. The file is
+append-only and refuses a foreign first line. `report` still reads the run
+log; the campaign log is the audit trail.
+
+`eggembt diff OLD NEW` compares two specification versions by identifier and
+reports every place, transition, arc, marking, strategy and metadata change.
+It computes the graph fingerprint (places and bounds, transition arcs, and
+initial markings; not labels, kinds, targets, errors, strategy or metadata)
+and says whether the reachability graph is structurally unchanged. `run NEW
+--previous OLD --reuse-log LOG` prints the comparison, replays each old run,
+and reuses the pheromone of those that still fit, scaled by
+`--restored-pheromones`; coverage is not inherited. `--merge-good-only` and
+`--merge-bad-only` rebuild only one channel; the console and the JSON
+(`merge_channels`) name the choice.
+
+`prelude` and `interlude` on a transition keep a setup step or an internal
+passage out of the pheromone history: it still fires and still covers, but it
+deposits no edge or pair pheromone and does not price a catastrophe's way in.
+The keys are mutually exclusive.
+
+The new CLI scenario `erroneous-edit` is the TODO item 8 experiment. On the
+ATM, swapping the sequential labels `card.read` and `pin.accepted` leaves the
+fingerprint unchanged but two of four old runs no longer replay; swapping
+`withdraw.request` and `card.return`, which are both enabled in the same
+marking, leaves the fingerprint unchanged and all four old runs replay. The
+second edit is semantically wrong. Structural compatibility is not semantic
+compatibility; the specification writer and the programmer own the meaning of
+the labels.
+
+The publication gains Section 8, *Test strategy considerations*, and the user
+manual gains Chapter 13 with the practical checklist. The manual's new §8.8
+and §8.9 document the campaign log and the version comparison; §7.3 and §2.3
+cover the merge channels and the prelude/interlude marker. The publication is
+dated 28 November 2026 and names `v0.0.9`; TeX Live is not installed here, so
+the PDF was not rebuilt and no successful compile is claimed.
+
+The product version is now `v0.0.9` to match the branch: `src/Version.h`,
+`cli_test.sh`, `INSTALL.md`, `publication/kettunen2026.tex` and
+`publication/README.md` all agree. The suite is 20 CTest entries, 19 unit
+suites (320 tests) and 49 CLI scenarios, all green. `journal.md` §§42--47
+record the work.

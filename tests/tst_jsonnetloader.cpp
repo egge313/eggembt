@@ -90,6 +90,7 @@ bool sameTransition(const pn::Transition &a, const pn::Transition &b)
 {
     if (a.id != b.id || a.label != b.label || a.kind != b.kind || a.traced != b.traced
         || a.synchronized != b.synchronized || a.unpredictable != b.unpredictable
+        || a.pheromoneRole != b.pheromoneRole  // DeepSeek V4.1 Flash: doku section 45
         || a.error != b.error || a.crashDump != b.crashDump || a.maxDumps != b.maxDumps
         || a.milestone != b.milestone || a.milestoneRank != b.milestoneRank
         || !sameCrash(a.crashPrediction, b.crashPrediction))
@@ -124,6 +125,11 @@ void checkWriterRoundTrip(const LoadResult &first)
     const pn::Net &a = *first.net;
     const pn::Net &b = *second.net;
     T_COMPARE(b.name, a.name);
+    // DeepSeek V4.1 Flash: the specification/SUT metadata and the campaign-log
+    // location survive a write/reload (doku section 42).
+    T_COMPARE(b.specVersion, a.specVersion);
+    T_COMPARE(b.sutVersion, a.sutVersion);
+    T_COMPARE(b.logFile, a.logFile);
     T_COMPARE(b.strategy.goals, a.strategy.goals);
     T_COMPARE(b.strategy.errors, a.strategy.errors);
     T_COMPARE(b.places.size(), a.places.size());
@@ -1057,11 +1063,14 @@ struct TstJsonNetLoader {
         const char *doc = R"({
   "version": 1,
   "name": "writer-features",
+  "spec_version": "2.3.1",
+  "sut_version": "build-4711",
+  "log_file": "logs/campaign.jsonl",
   "places": [{"id": "p", "bound": 5}, {"id": "q"}, {"id": "r"}],
   "transitions": [
-    {"id": "in", "kind": "controllable", "label": "in"},
+    {"id": "in", "kind": "controllable", "label": "in", "prelude": true},
     {"id": "out", "kind": "observable", "label": "out", "milestone": 2, "sync": true},
-    {"id": "work", "kind": "internal", "label": "work", "traced": false},
+    {"id": "work", "kind": "internal", "label": "work", "traced": false, "interlude": true},
     {"id": "bad", "kind": "observable", "label": "bad", "error": true,
      "crash_dump": "snapshot", "max_dumps": 3},
     {"id": "rareout", "kind": "observable", "label": "rareout",
@@ -1094,6 +1103,71 @@ struct TstJsonNetLoader {
   "strategy": {"goals": "targets", "errors": "avoid"}
 })";
         checkWriterRoundTrip(JsonNetLoader::loadJson(doc));
+    }
+
+    // DeepSeek V4.1 Flash: the specification/SUT metadata and the model's
+    // campaign-log location (doku section 42). Absent keys stay empty; an
+    // explicitly empty value is refused.
+    void specificationMetadataIsParsed()
+    {
+        std::string doc = makeDoc();
+        doc.insert(1, R"("spec_version":"1.2.3","sut_version":"sut-9","log_file":"logs/run.jsonl",)");
+        const LoadResult r = JsonNetLoader::loadJson(doc);
+        T_VERIFY2(r.ok(), minitest::cstr(r.report()));
+        T_COMPARE(r.net->specVersion, std::string("1.2.3"));
+        T_COMPARE(r.net->sutVersion, std::string("sut-9"));
+        T_COMPARE(r.net->logFile, std::string("logs/run.jsonl"));
+
+        const LoadResult plain = JsonNetLoader::loadJson(makeDoc());
+        T_VERIFY2(plain.ok(), minitest::cstr(plain.report()));
+        T_VERIFY(plain.net->specVersion.empty());
+        T_VERIFY(plain.net->sutVersion.empty());
+        T_VERIFY(plain.net->logFile.empty());
+
+        std::string bad = makeDoc();
+        bad.insert(1, R"("spec_version":"",)");
+        const LoadResult e = JsonNetLoader::loadJson(bad);
+        T_VERIFY(!e.ok());
+        T_VERIFY(hasIssue(e, LoadIssue::Severity::Error, "$.spec_version", "must not be empty"));
+    }
+
+    // DeepSeek V4.1 Flash: the prelude/interlude marker (doku section 45).
+    void preludeAndInterludeAreParsed()
+    {
+        const char *transitions =
+            R"([{"id":"t","label":"go","kind":"controllable","prelude":true},)"
+            R"({"id":"u","kind":"internal","interlude":true},)"
+            R"({"id":"v","label":"zap","kind":"observable"}])";
+        const char *arcs =
+            R"([{"from":"p","to":"t"},{"from":"t","to":"q"},{"from":"q","to":"u"},{"from":"u","to":"p"},)"
+            R"({"from":"q","to":"v"},{"from":"v","to":"p"}])";
+        const LoadResult r = JsonNetLoader::loadJson(makeDoc(kPlaces, transitions, arcs));
+        T_VERIFY2(r.ok(), minitest::cstr(r.report()));
+        T_COMPARE(r.net->transitions[0].pheromoneRole, pn::PheromoneRole::Prelude);
+        T_COMPARE(r.net->transitions[1].pheromoneRole, pn::PheromoneRole::Interlude);
+        T_COMPARE(r.net->transitions[2].pheromoneRole, pn::PheromoneRole::Normal);
+    }
+
+    void preludeAndInterludeAreValidated()
+    {
+        {
+            const char *transitions =
+                R"([{"id":"t","label":"go","kind":"controllable","prelude":"yes"},)"
+                R"({"id":"u","kind":"internal"}])";
+            const LoadResult r = JsonNetLoader::loadJson(makeDoc(kPlaces, transitions, kArcs));
+            T_VERIFY(!r.ok());
+            T_VERIFY(hasIssue(r, LoadIssue::Severity::Error, "$.transitions[0].prelude",
+                              "must be true or false"));
+        }
+        {
+            const char *transitions =
+                R"([{"id":"t","label":"go","kind":"controllable","prelude":true,"interlude":true},)"
+                R"({"id":"u","kind":"internal"}])";
+            const LoadResult r = JsonNetLoader::loadJson(makeDoc(kPlaces, transitions, kArcs));
+            T_VERIFY(!r.ok());
+            T_VERIFY(hasIssue(r, LoadIssue::Severity::Error, "$.transitions[0]",
+                              "mutually exclusive"));
+        }
     }
 
     void unsupportedVersionIsRejected()
@@ -1173,6 +1247,9 @@ int main()
     T_RUN(TstJsonNetLoader, rareKeyIsValidatedAndNeedsVisibility);  // DeepSeek V4.1 Flash
     T_RUN(TstJsonNetLoader, writerRoundTripsTheShippedModels);  // DeepSeek V4.1 Flash
     T_RUN(TstJsonNetLoader, writerRoundTripsEveryAnnotation);  // DeepSeek V4.1 Flash
+    T_RUN(TstJsonNetLoader, specificationMetadataIsParsed);  // DeepSeek V4.1 Flash
+    T_RUN(TstJsonNetLoader, preludeAndInterludeAreParsed);  // DeepSeek V4.1 Flash
+    T_RUN(TstJsonNetLoader, preludeAndInterludeAreValidated);  // DeepSeek V4.1 Flash
     T_RUN(TstJsonNetLoader, unsupportedVersionIsRejected);
     T_RUN(TstJsonNetLoader, syntaxErrorReportsPosition);
     T_RUN(TstJsonNetLoader, topLevelMustBeObject);

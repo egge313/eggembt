@@ -1640,6 +1640,192 @@ static void testTheRebuildReplaysWhatTheRunTaught()
     }
 }
 
+// Defined below with the crash experiments.
+static Net makeRareCrashNet(CrashClass crashClass, std::uint32_t attempts);
+
+// DeepSeek V4.1 Flash: a merge can rebuild only one pheromone channel (doku
+// section 44). The good channel carries milestones and sought crashes, the
+// bad channel the catastrophe repel; the two are independent, and the flags
+// apply to --log continuation (restore) and to --reuse-log (restorePheromones)
+// alike.
+static void testAMergeCanRebuildOneChannel()
+{
+    const Net net = makeMilestoneNet();
+    PersistedRun milestoneRun;
+    milestoneRun.initialMarking = "start";
+    milestoneRun.transitions = {"go", "serve"};
+    milestoneRun.outcome = RunOutcome::Completed;
+    milestoneRun.detail = "coverage complete: everything is covered";
+    const auto serve = *net.findTransition("serve");
+
+    {   // --merge-good-only: the milestone's attract lands.
+        SessionConfig cfg = quick();
+        cfg.restoredPheromonePercent = 100;
+        cfg.restoreRepel = false;
+        Session session(net, cfg);
+        CHECK(session.restore(milestoneRun).ok);
+        CHECK(near(bestChannel(session, serve, /*repel=*/false), 3.0));
+    }
+    {   // --merge-bad-only: the same run teaches no attract.
+        SessionConfig cfg = quick();
+        cfg.restoredPheromonePercent = 100;
+        cfg.restoreAttract = false;
+        Session session(net, cfg);
+        CHECK(session.restore(milestoneRun).ok);
+        CHECK(bestChannel(session, serve, /*repel=*/false) == 0.0);
+    }
+    {   // --reuse-log goes through the same rebuild: the flag applies there too,
+        // and the scratch replay inherits no coverage.
+        SessionConfig cfg = quick();
+        cfg.restoredPheromonePercent = 100;
+        cfg.restoreRepel = false;
+        Session session(net, cfg);
+        CHECK(session.restorePheromones(milestoneRun).ok);
+        CHECK(near(bestChannel(session, serve, /*repel=*/false), 3.0));
+        CHECK(session.coverage().numRuns() == 0);
+    }
+
+    ErrorOptions boom;
+    boom.crashDump = DumpMode::Crash;
+    const Net crashNet = makeCrashRegionNet(boom);
+    PersistedRun crashRun;
+    crashRun.initialMarking = "start";
+    crashRun.transitions = {"c1"};
+    crashRun.outcome = RunOutcome::SutCrashed;
+    crashRun.detail = "error marking 'boom': the SUT was crashed for a post-mortem";
+    const auto c1 = *crashNet.findTransition("c1");
+
+    {   // --merge-good-only: the catastrophe's repel stays out.
+        SessionConfig cfg = quick();
+        cfg.restoredPheromonePercent = 100;
+        cfg.restoreRepel = false;
+        Session session(crashNet, cfg);
+        CHECK(session.restore(crashRun).ok);
+        CHECK(bestChannel(session, c1, /*repel=*/true) == 0.0);
+    }
+    {   // --merge-bad-only: the same run teaches the repel.
+        SessionConfig cfg = quick();
+        cfg.restoredPheromonePercent = 100;
+        cfg.restoreAttract = false;
+        Session session(crashNet, cfg);
+        CHECK(session.restore(crashRun).ok);
+        CHECK(near(bestChannel(session, c1, /*repel=*/true), 3.75));
+    }
+
+    // A crash that still seeks teaches attract (the way back to the crash
+    // site). --merge-bad-only skips that attract and lets the same run fall
+    // through to the catastrophe lesson, so the bad channel still learns.
+    const Net seekNet = makeRareCrashNet(CrashClass::Rare, 4);
+    FakeSutOptions opt;
+    opt.crashAt["hit"] = 1.0;
+    std::vector<PersistedRun> saved;
+    SessionConfig live = quick();
+    live.maxRuns = 1;
+    live.runSink = [&saved](const PersistedRun &run) { saved.push_back(run); };
+    Session liveSession(seekNet, live);
+    FakeSut sut(seekNet, opt);
+    const CampaignReport rep = liveSession.runCampaign(sut);
+    CHECK(rep.runs.size() == 1 && rep.runs[0].outcome == RunOutcome::SutCrashed);
+    CHECK(saved.size() == 1);
+    const auto hit = *seekNet.findTransition("hit");
+    {
+        SessionConfig cfg = quick();
+        cfg.restoredPheromonePercent = 100;
+        cfg.restoreAttract = false;
+        Session session(seekNet, cfg);
+        CHECK(session.restore(saved[0]).ok);
+        CHECK(bestChannel(session, hit, /*repel=*/true) > 0.0);
+        CHECK(bestChannel(session, hit, /*repel=*/false) == 0.0);
+    }
+    {   // The full merge keeps the seek attract and lays no catastrophe repel.
+        SessionConfig cfg = quick();
+        cfg.restoredPheromonePercent = 100;
+        Session session(seekNet, cfg);
+        CHECK(session.restore(saved[0]).ok);
+        CHECK(bestChannel(session, hit, /*repel=*/false) > 0.0);
+        CHECK(bestChannel(session, hit, /*repel=*/true) == 0.0);
+    }
+}
+
+// DeepSeek V4.1 Flash: the prelude/interlude marker (doku section 45). The
+// step still counts as coverage and a milestone is still reported, but it
+// teaches no pheromone: no edge deposit, no pair deposit, and it does not
+// price a catastrophe's way in.
+static void testPreludeAndInterludeStayOutOfThePheromone()
+{
+    const Net baseNet = makeMilestoneNet();
+    const auto go = *baseNet.findTransition("go");
+    const auto serve = *baseNet.findTransition("serve");
+    PersistedRun milestoneRun;
+    milestoneRun.initialMarking = "start";
+    milestoneRun.transitions = {"go", "serve"};
+    milestoneRun.outcome = RunOutcome::Completed;
+    milestoneRun.detail = "coverage complete: everything is covered";
+
+    for (const PheromoneRole role : {PheromoneRole::Prelude, PheromoneRole::Interlude}) {
+        Net net = baseNet;
+        net.transitions[serve].pheromoneRole = role;
+        SessionConfig cfg = quick();
+        cfg.restoredPheromonePercent = 100;
+        Session session(net, cfg);
+        CHECK(session.restore(milestoneRun).ok);
+        // The step is still covered, but neither edge nor pair pheromone
+        // remembers it.
+        CHECK(session.coverage().transitionHits(serve) == 1);
+        CHECK(bestChannel(session, serve, /*repel=*/false) == 0.0);
+        CHECK(session.ants().pairCount() == 0);
+    }
+
+    {   // A live campaign still reports the milestone; only the teaching is off.
+        Net net = baseNet;
+        net.transitions[serve].pheromoneRole = PheromoneRole::Prelude;
+        SessionConfig cfg = quick();
+        cfg.maxRuns = 1;
+        cfg.maxEventsPerRun = 20;
+        cfg.coverage.threshold = 1000;
+        Session session(net, cfg);
+        FakeSut sut(net);
+        const CampaignReport rep = session.runCampaign(sut);
+        CHECK(rep.runs.size() == 1);
+        CHECK(rep.runs[0].milestonesReached.size() == 1
+              && rep.runs[0].milestonesReached[0] == "serve");
+        CHECK(session.coverage().transitionHits(serve) == 1);
+    }
+
+    // The way-in price of a catastrophe counts only the ordinary inputs.
+    {   // go is the prelude: one normal input on the way in is none, flat 3.0.
+        Net net = baseNet;
+        net.transitions[go].pheromoneRole = PheromoneRole::Prelude;
+        PersistedRun crashRun;
+        crashRun.initialMarking = "start";
+        crashRun.transitions = {"go", "serve"};
+        crashRun.outcome = RunOutcome::SutCrashed;
+        crashRun.detail = "crash";
+        SessionConfig cfg = quick();
+        cfg.restoredPheromonePercent = 100;
+        Session session(net, cfg);
+        CHECK(session.restore(crashRun).ok);
+        CHECK(near(bestChannel(session, serve, /*repel=*/true), 3.0));
+        CHECK(bestChannel(session, go, /*repel=*/true) == 0.0);
+    }
+    {   // serve is the interlude: go still prices the way in (3.75), the
+        // interlude edge itself carries nothing, and go gets the depth-1 share.
+        Net net = baseNet;
+        net.transitions[serve].pheromoneRole = PheromoneRole::Interlude;
+        PersistedRun crashRun;
+        crashRun.initialMarking = "start";
+        crashRun.transitions = {"go", "serve"};
+        crashRun.outcome = RunOutcome::SutCrashed;
+        crashRun.detail = "crash";
+        SessionConfig cfg = quick();
+        cfg.restoredPheromonePercent = 100;
+        Session session(net, cfg);
+        CHECK(session.restore(crashRun).ok);
+        CHECK(bestChannel(session, serve, /*repel=*/true) == 0.0);
+        CHECK(near(bestChannel(session, go, /*repel=*/true), 3.75 * 0.7));
+    }
+}
+
 // DeepSeek V4.1 Flash: merge-time evaporation (doku section 34). One branch
 // leads into an error marking with policy "once"; the other reaches a rank-2
 // milestone. Restoring the crash first matures the error, the later restored
@@ -2970,6 +3156,8 @@ int main()
         {"theCampaignMeasuresItsTime", testTheCampaignMeasuresItsTime},  // GLM-5.3-Flash
         {"aMilestoneStepIsRewarded", testAMilestoneStepIsRewarded},  // GLM-5.3-Flash
         {"theRebuildReplaysWhatTheRunTaught", testTheRebuildReplaysWhatTheRunTaught},  // GLM-5.3-Flash
+        {"aMergeCanRebuildOneChannel", testAMergeCanRebuildOneChannel},  // DeepSeek V4.1 Flash
+        {"preludeAndInterludeStayOutOfThePheromone", testPreludeAndInterludeStayOutOfThePheromone},  // DeepSeek V4.1 Flash
         {"restoredPheromonesAgeBetweenRuns", testRestoredPheromonesAgeBetweenRuns},  // DeepSeek V4.1 Flash
         {"thePairLayerFollowsTheRunAndTheRestore", testThePairLayerFollowsTheRunAndTheRestore},  // GLM-5.3-Flash
         {"theEnvironmentFeedCountsOffersAndTakes", testTheEnvironmentFeedCountsOffersAndTakes},  // GLM-5.3-Flash
