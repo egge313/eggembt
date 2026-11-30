@@ -1,0 +1,2725 @@
+{
+  "version": 1,
+  "name": "long-running",
+  "spec_version": "1.0",
+  "sut_version": "pipeline-7.2.0",
+  "log_file": "long-running.campaign.jsonl",
+  "strategy": {
+    "goals": "targets",
+    "errors": "balanced"
+  },
+  "places": [
+    {
+      "id": "st_ingest"
+    },
+    {
+      "id": "st_ingest"
+    },
+    {
+      "id": "h_ingest_clean"
+    },
+    {
+      "id": "h_ingest_repair"
+    },
+    {
+      "id": "st_normalize"
+    },
+    {
+      "id": "h_normalize_clean"
+    },
+    {
+      "id": "h_normalize_repair"
+    },
+    {
+      "id": "st_dedup"
+    },
+    {
+      "id": "h_dedup_clean"
+    },
+    {
+      "id": "h_dedup_repair"
+    },
+    {
+      "id": "st_enrich"
+    },
+    {
+      "id": "h_enrich_clean"
+    },
+    {
+      "id": "h_enrich_repair"
+    },
+    {
+      "id": "st_resolve"
+    },
+    {
+      "id": "h_resolve_clean"
+    },
+    {
+      "id": "h_resolve_repair"
+    },
+    {
+      "id": "st_score"
+    },
+    {
+      "id": "h_score_clean"
+    },
+    {
+      "id": "h_score_repair"
+    },
+    {
+      "id": "st_index"
+    },
+    {
+      "id": "h_index_clean"
+    },
+    {
+      "id": "h_index_repair"
+    },
+    {
+      "id": "st_compact"
+    },
+    {
+      "id": "h_compact_clean"
+    },
+    {
+      "id": "h_compact_repair"
+    },
+    {
+      "id": "st_archive"
+    },
+    {
+      "id": "h_archive_clean"
+    },
+    {
+      "id": "h_archive_repair"
+    },
+    {
+      "id": "st_summarize"
+    },
+    {
+      "id": "h_summarize_clean"
+    },
+    {
+      "id": "h_summarize_repair"
+    },
+    {
+      "id": "st_notify"
+    },
+    {
+      "id": "h_notify_clean"
+    },
+    {
+      "id": "h_notify_repair"
+    },
+    {
+      "id": "st_publish"
+    },
+    {
+      "id": "h_publish_clean"
+    },
+    {
+      "id": "h_publish_repair"
+    },
+    {
+      "id": "st_seal"
+    },
+    {
+      "id": "h_seal_clean"
+    },
+    {
+      "id": "h_seal_repair"
+    },
+    {
+      "id": "core_out"
+    },
+    {
+      "id": "fa"
+    },
+    {
+      "id": "done"
+    },
+    {
+      "id": "st_scan1"
+    },
+    {
+      "id": "st_scan1"
+    },
+    {
+      "id": "h_scan1_clean"
+    },
+    {
+      "id": "h_scan1_repair"
+    },
+    {
+      "id": "st_scan2"
+    },
+    {
+      "id": "h_scan2_clean"
+    },
+    {
+      "id": "h_scan2_repair"
+    },
+    {
+      "id": "st_scan3"
+    },
+    {
+      "id": "h_scan3_clean"
+    },
+    {
+      "id": "h_scan3_repair"
+    },
+    {
+      "id": "st_scan4"
+    },
+    {
+      "id": "h_scan4_clean"
+    },
+    {
+      "id": "h_scan4_repair"
+    },
+    {
+      "id": "st_scan5"
+    },
+    {
+      "id": "h_scan5_clean"
+    },
+    {
+      "id": "h_scan5_repair"
+    },
+    {
+      "id": "st_scan6"
+    },
+    {
+      "id": "h_scan6_clean"
+    },
+    {
+      "id": "h_scan6_repair"
+    },
+    {
+      "id": "st_scan7"
+    },
+    {
+      "id": "h_scan7_clean"
+    },
+    {
+      "id": "h_scan7_repair"
+    },
+    {
+      "id": "st_scan8"
+    },
+    {
+      "id": "h_scan8_clean"
+    },
+    {
+      "id": "h_scan8_repair"
+    },
+    {
+      "id": "st_scan9"
+    },
+    {
+      "id": "h_scan9_clean"
+    },
+    {
+      "id": "h_scan9_repair"
+    },
+    {
+      "id": "st_scan10"
+    },
+    {
+      "id": "h_scan10_clean"
+    },
+    {
+      "id": "h_scan10_repair"
+    },
+    {
+      "id": "st_scan11"
+    },
+    {
+      "id": "h_scan11_clean"
+    },
+    {
+      "id": "h_scan11_repair"
+    },
+    {
+      "id": "v1_out"
+    },
+    {
+      "id": "st_recon1"
+    },
+    {
+      "id": "st_recon1"
+    },
+    {
+      "id": "h_recon1_clean"
+    },
+    {
+      "id": "h_recon1_repair"
+    },
+    {
+      "id": "st_recon2"
+    },
+    {
+      "id": "h_recon2_clean"
+    },
+    {
+      "id": "h_recon2_repair"
+    },
+    {
+      "id": "st_recon3"
+    },
+    {
+      "id": "h_recon3_clean"
+    },
+    {
+      "id": "h_recon3_repair"
+    },
+    {
+      "id": "st_recon4"
+    },
+    {
+      "id": "h_recon4_clean"
+    },
+    {
+      "id": "h_recon4_repair"
+    },
+    {
+      "id": "st_recon5"
+    },
+    {
+      "id": "h_recon5_clean"
+    },
+    {
+      "id": "h_recon5_repair"
+    },
+    {
+      "id": "st_recon6"
+    },
+    {
+      "id": "h_recon6_clean"
+    },
+    {
+      "id": "h_recon6_repair"
+    },
+    {
+      "id": "st_recon7"
+    },
+    {
+      "id": "h_recon7_clean"
+    },
+    {
+      "id": "h_recon7_repair"
+    },
+    {
+      "id": "st_recon8"
+    },
+    {
+      "id": "h_recon8_clean"
+    },
+    {
+      "id": "h_recon8_repair"
+    },
+    {
+      "id": "st_recon9"
+    },
+    {
+      "id": "h_recon9_clean"
+    },
+    {
+      "id": "h_recon9_repair"
+    },
+    {
+      "id": "v2_out"
+    }
+  ],
+  "transitions": [
+    {
+      "id": "t_ingest_clean",
+      "label": "stage.ingest.clean",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_ingest_repair",
+      "label": "stage.ingest.repair",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_normalize_clean",
+      "label": "stage.normalize.clean",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_normalize_repair",
+      "label": "stage.normalize.repair",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_dedup_clean",
+      "label": "stage.dedup.clean",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_dedup_repair",
+      "label": "stage.dedup.repair",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_enrich_clean",
+      "label": "stage.enrich.clean",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_enrich_repair",
+      "label": "stage.enrich.repair",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_resolve_clean",
+      "label": "stage.resolve.clean",
+      "kind": "controllable",
+      "milestone": 1
+    },
+    {
+      "id": "t_resolve_repair",
+      "label": "stage.resolve.repair",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_score_clean",
+      "label": "stage.score.clean",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_score_repair",
+      "label": "stage.score.repair",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_index_clean",
+      "label": "stage.index.clean",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_index_repair",
+      "label": "stage.index.repair",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_compact_clean",
+      "label": "stage.compact.clean",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_compact_repair",
+      "label": "stage.compact.repair",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_archive_clean",
+      "label": "stage.archive.clean",
+      "kind": "controllable",
+      "milestone": 2
+    },
+    {
+      "id": "t_archive_repair",
+      "label": "stage.archive.repair",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_summarize_clean",
+      "label": "stage.summarize.clean",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_summarize_repair",
+      "label": "stage.summarize.repair",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_notify_clean",
+      "label": "stage.notify.clean",
+      "kind": "controllable",
+      "milestone": true
+    },
+    {
+      "id": "t_notify_repair",
+      "label": "stage.notify.repair",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_publish_clean",
+      "label": "stage.publish.clean",
+      "kind": "controllable",
+      "milestone": 3
+    },
+    {
+      "id": "t_publish_repair",
+      "label": "stage.publish.repair",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_seal_clean",
+      "label": "stage.seal.clean",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_seal_repair",
+      "label": "stage.seal.repair",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_ingest_clean",
+      "label": "audit.ack.ingest.clean",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_ingest_repair",
+      "label": "audit.ack.ingest.repair",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_normalize_clean",
+      "label": "audit.ack.normalize.clean",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_normalize_repair",
+      "label": "audit.ack.normalize.repair",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_dedup_clean",
+      "label": "audit.ack.dedup.clean",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_dedup_repair",
+      "label": "audit.ack.dedup.repair",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_enrich_clean",
+      "label": "audit.ack.enrich.clean",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_enrich_repair",
+      "label": "audit.ack.enrich.repair",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_resolve_clean",
+      "label": "audit.ack.resolve.clean",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_resolve_repair",
+      "label": "audit.ack.resolve.repair",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_score_clean",
+      "label": "audit.ack.score.clean",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_score_repair",
+      "label": "audit.ack.score.repair",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_index_clean",
+      "label": "audit.ack.index.clean",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_index_repair",
+      "label": "audit.ack.index.repair",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_compact_clean",
+      "label": "audit.ack.compact.clean",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_compact_repair",
+      "label": "audit.ack.compact.repair",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_archive_clean",
+      "label": "audit.ack.archive.clean",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_archive_repair",
+      "label": "audit.ack.archive.repair",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_summarize_clean",
+      "label": "audit.ack.summarize.clean",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_summarize_repair",
+      "label": "audit.ack.summarize.repair",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_notify_clean",
+      "label": "audit.ack.notify.clean",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_notify_repair",
+      "label": "audit.ack.notify.repair",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_publish_clean",
+      "label": "audit.ack.publish.clean",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_publish_repair",
+      "label": "audit.ack.publish.repair",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_seal_clean",
+      "label": "audit.ack.seal.clean",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_seal_repair",
+      "label": "audit.ack.seal.repair",
+      "kind": "controllable"
+    },
+    {
+      "id": "reset_logs",
+      "label": "logs.rotate",
+      "kind": "controllable"
+    },
+    {
+      "id": "enter_v1",
+      "label": "maintenance.deep_scan.start",
+      "kind": "controllable",
+      "crash": {
+        "class": "often",
+        "p": 0.6,
+        "attempts": 6,
+        "crash_dump": "snapshot"
+      }
+    },
+    {
+      "id": "t_scan1_clean",
+      "label": "scan.scan1.ok",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_scan1_repair",
+      "label": "scan.scan1.retry",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_scan2_clean",
+      "label": "scan.scan2.ok",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_scan2_repair",
+      "label": "scan.scan2.retry",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_scan3_clean",
+      "label": "scan.scan3.ok",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_scan3_repair",
+      "label": "scan.scan3.retry",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_scan4_clean",
+      "label": "scan.scan4.ok",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_scan4_repair",
+      "label": "scan.scan4.retry",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_scan5_clean",
+      "label": "scan.scan5.ok",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_scan5_repair",
+      "label": "scan.scan5.retry",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_scan6_clean",
+      "label": "scan.scan6.ok",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_scan6_repair",
+      "label": "scan.scan6.retry",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_scan7_clean",
+      "label": "scan.scan7.ok",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_scan7_repair",
+      "label": "scan.scan7.retry",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_scan8_clean",
+      "label": "scan.scan8.ok",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_scan8_repair",
+      "label": "scan.scan8.retry",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_scan9_clean",
+      "label": "scan.scan9.ok",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_scan9_repair",
+      "label": "scan.scan9.retry",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_scan10_clean",
+      "label": "scan.scan10.ok",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_scan10_repair",
+      "label": "scan.scan10.retry",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_scan11_clean",
+      "label": "scan.scan11.ok",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_scan11_repair",
+      "label": "scan.scan11.retry",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_scan1_clean",
+      "label": "scan.ack.scan1.ok",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_scan1_repair",
+      "label": "scan.ack.scan1.retry",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_scan2_clean",
+      "label": "scan.ack.scan2.ok",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_scan2_repair",
+      "label": "scan.ack.scan2.retry",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_scan3_clean",
+      "label": "scan.ack.scan3.ok",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_scan3_repair",
+      "label": "scan.ack.scan3.retry",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_scan4_clean",
+      "label": "scan.ack.scan4.ok",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_scan4_repair",
+      "label": "scan.ack.scan4.retry",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_scan5_clean",
+      "label": "scan.ack.scan5.ok",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_scan5_repair",
+      "label": "scan.ack.scan5.retry",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_scan6_clean",
+      "label": "scan.ack.scan6.ok",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_scan6_repair",
+      "label": "scan.ack.scan6.retry",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_scan7_clean",
+      "label": "scan.ack.scan7.ok",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_scan7_repair",
+      "label": "scan.ack.scan7.retry",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_scan8_clean",
+      "label": "scan.ack.scan8.ok",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_scan8_repair",
+      "label": "scan.ack.scan8.retry",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_scan9_clean",
+      "label": "scan.ack.scan9.ok",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_scan9_repair",
+      "label": "scan.ack.scan9.retry",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_scan10_clean",
+      "label": "scan.ack.scan10.ok",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_scan10_repair",
+      "label": "scan.ack.scan10.retry",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_scan11_clean",
+      "label": "scan.ack.scan11.ok",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_scan11_repair",
+      "label": "scan.ack.scan11.retry",
+      "kind": "controllable"
+    },
+    {
+      "id": "finish_v1",
+      "label": "scan.complete",
+      "kind": "controllable",
+      "milestone": 2
+    },
+    {
+      "id": "skip_v2",
+      "label": "reconcile.skip",
+      "kind": "controllable"
+    },
+    {
+      "id": "enter_v2",
+      "label": "reconcile.start",
+      "kind": "controllable",
+      "crash": {
+        "class": "sometimes",
+        "p": 0.3,
+        "attempts": 8,
+        "crash_dump": "snapshot"
+      }
+    },
+    {
+      "id": "t_recon1_clean",
+      "label": "reconcile.recon1.ok",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_recon1_repair",
+      "label": "reconcile.recon1.retry",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_recon2_clean",
+      "label": "reconcile.recon2.ok",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_recon2_repair",
+      "label": "reconcile.recon2.retry",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_recon3_clean",
+      "label": "reconcile.recon3.ok",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_recon3_repair",
+      "label": "reconcile.recon3.retry",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_recon4_clean",
+      "label": "reconcile.recon4.ok",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_recon4_repair",
+      "label": "reconcile.recon4.retry",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_recon5_clean",
+      "label": "reconcile.recon5.ok",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_recon5_repair",
+      "label": "reconcile.recon5.retry",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_recon6_clean",
+      "label": "reconcile.recon6.ok",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_recon6_repair",
+      "label": "reconcile.recon6.retry",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_recon7_clean",
+      "label": "reconcile.recon7.ok",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_recon7_repair",
+      "label": "reconcile.recon7.retry",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_recon8_clean",
+      "label": "reconcile.recon8.ok",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_recon8_repair",
+      "label": "reconcile.recon8.retry",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_recon9_clean",
+      "label": "reconcile.recon9.ok",
+      "kind": "controllable"
+    },
+    {
+      "id": "t_recon9_repair",
+      "label": "reconcile.recon9.retry",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_recon1_clean",
+      "label": "reconcile.ack.recon1.ok",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_recon1_repair",
+      "label": "reconcile.ack.recon1.retry",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_recon2_clean",
+      "label": "reconcile.ack.recon2.ok",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_recon2_repair",
+      "label": "reconcile.ack.recon2.retry",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_recon3_clean",
+      "label": "reconcile.ack.recon3.ok",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_recon3_repair",
+      "label": "reconcile.ack.recon3.retry",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_recon4_clean",
+      "label": "reconcile.ack.recon4.ok",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_recon4_repair",
+      "label": "reconcile.ack.recon4.retry",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_recon5_clean",
+      "label": "reconcile.ack.recon5.ok",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_recon5_repair",
+      "label": "reconcile.ack.recon5.retry",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_recon6_clean",
+      "label": "reconcile.ack.recon6.ok",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_recon6_repair",
+      "label": "reconcile.ack.recon6.retry",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_recon7_clean",
+      "label": "reconcile.ack.recon7.ok",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_recon7_repair",
+      "label": "reconcile.ack.recon7.retry",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_recon8_clean",
+      "label": "reconcile.ack.recon8.ok",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_recon8_repair",
+      "label": "reconcile.ack.recon8.retry",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_recon9_clean",
+      "label": "reconcile.ack.recon9.ok",
+      "kind": "controllable"
+    },
+    {
+      "id": "ack_recon9_repair",
+      "label": "reconcile.ack.recon9.retry",
+      "kind": "controllable"
+    },
+    {
+      "id": "finish_v2",
+      "label": "reconcile.complete",
+      "kind": "controllable",
+      "milestone": 2
+    }
+  ],
+  "arcs": [
+    {
+      "from": "st_ingest",
+      "to": "t_ingest_clean"
+    },
+    {
+      "from": "t_ingest_clean",
+      "to": "st_normalize"
+    },
+    {
+      "from": "t_ingest_clean",
+      "to": "h_ingest_clean"
+    },
+    {
+      "from": "st_ingest",
+      "to": "t_ingest_repair"
+    },
+    {
+      "from": "t_ingest_repair",
+      "to": "st_normalize"
+    },
+    {
+      "from": "t_ingest_repair",
+      "to": "h_ingest_repair"
+    },
+    {
+      "from": "st_normalize",
+      "to": "t_normalize_clean"
+    },
+    {
+      "from": "t_normalize_clean",
+      "to": "st_dedup"
+    },
+    {
+      "from": "t_normalize_clean",
+      "to": "h_normalize_clean"
+    },
+    {
+      "from": "st_normalize",
+      "to": "t_normalize_repair"
+    },
+    {
+      "from": "t_normalize_repair",
+      "to": "st_dedup"
+    },
+    {
+      "from": "t_normalize_repair",
+      "to": "h_normalize_repair"
+    },
+    {
+      "from": "st_dedup",
+      "to": "t_dedup_clean"
+    },
+    {
+      "from": "t_dedup_clean",
+      "to": "st_enrich"
+    },
+    {
+      "from": "t_dedup_clean",
+      "to": "h_dedup_clean"
+    },
+    {
+      "from": "st_dedup",
+      "to": "t_dedup_repair"
+    },
+    {
+      "from": "t_dedup_repair",
+      "to": "st_enrich"
+    },
+    {
+      "from": "t_dedup_repair",
+      "to": "h_dedup_repair"
+    },
+    {
+      "from": "st_enrich",
+      "to": "t_enrich_clean"
+    },
+    {
+      "from": "t_enrich_clean",
+      "to": "st_resolve"
+    },
+    {
+      "from": "t_enrich_clean",
+      "to": "h_enrich_clean"
+    },
+    {
+      "from": "st_enrich",
+      "to": "t_enrich_repair"
+    },
+    {
+      "from": "t_enrich_repair",
+      "to": "st_resolve"
+    },
+    {
+      "from": "t_enrich_repair",
+      "to": "h_enrich_repair"
+    },
+    {
+      "from": "st_resolve",
+      "to": "t_resolve_clean"
+    },
+    {
+      "from": "t_resolve_clean",
+      "to": "st_score"
+    },
+    {
+      "from": "t_resolve_clean",
+      "to": "h_resolve_clean"
+    },
+    {
+      "from": "st_resolve",
+      "to": "t_resolve_repair"
+    },
+    {
+      "from": "t_resolve_repair",
+      "to": "st_score"
+    },
+    {
+      "from": "t_resolve_repair",
+      "to": "h_resolve_repair"
+    },
+    {
+      "from": "st_score",
+      "to": "t_score_clean"
+    },
+    {
+      "from": "t_score_clean",
+      "to": "st_index"
+    },
+    {
+      "from": "t_score_clean",
+      "to": "h_score_clean"
+    },
+    {
+      "from": "st_score",
+      "to": "t_score_repair"
+    },
+    {
+      "from": "t_score_repair",
+      "to": "st_index"
+    },
+    {
+      "from": "t_score_repair",
+      "to": "h_score_repair"
+    },
+    {
+      "from": "st_index",
+      "to": "t_index_clean"
+    },
+    {
+      "from": "t_index_clean",
+      "to": "st_compact"
+    },
+    {
+      "from": "t_index_clean",
+      "to": "h_index_clean"
+    },
+    {
+      "from": "st_index",
+      "to": "t_index_repair"
+    },
+    {
+      "from": "t_index_repair",
+      "to": "st_compact"
+    },
+    {
+      "from": "t_index_repair",
+      "to": "h_index_repair"
+    },
+    {
+      "from": "st_compact",
+      "to": "t_compact_clean"
+    },
+    {
+      "from": "t_compact_clean",
+      "to": "st_archive"
+    },
+    {
+      "from": "t_compact_clean",
+      "to": "h_compact_clean"
+    },
+    {
+      "from": "st_compact",
+      "to": "t_compact_repair"
+    },
+    {
+      "from": "t_compact_repair",
+      "to": "st_archive"
+    },
+    {
+      "from": "t_compact_repair",
+      "to": "h_compact_repair"
+    },
+    {
+      "from": "st_archive",
+      "to": "t_archive_clean"
+    },
+    {
+      "from": "t_archive_clean",
+      "to": "st_summarize"
+    },
+    {
+      "from": "t_archive_clean",
+      "to": "h_archive_clean"
+    },
+    {
+      "from": "st_archive",
+      "to": "t_archive_repair"
+    },
+    {
+      "from": "t_archive_repair",
+      "to": "st_summarize"
+    },
+    {
+      "from": "t_archive_repair",
+      "to": "h_archive_repair"
+    },
+    {
+      "from": "st_summarize",
+      "to": "t_summarize_clean"
+    },
+    {
+      "from": "t_summarize_clean",
+      "to": "st_notify"
+    },
+    {
+      "from": "t_summarize_clean",
+      "to": "h_summarize_clean"
+    },
+    {
+      "from": "st_summarize",
+      "to": "t_summarize_repair"
+    },
+    {
+      "from": "t_summarize_repair",
+      "to": "st_notify"
+    },
+    {
+      "from": "t_summarize_repair",
+      "to": "h_summarize_repair"
+    },
+    {
+      "from": "st_notify",
+      "to": "t_notify_clean"
+    },
+    {
+      "from": "t_notify_clean",
+      "to": "st_publish"
+    },
+    {
+      "from": "t_notify_clean",
+      "to": "h_notify_clean"
+    },
+    {
+      "from": "st_notify",
+      "to": "t_notify_repair"
+    },
+    {
+      "from": "t_notify_repair",
+      "to": "st_publish"
+    },
+    {
+      "from": "t_notify_repair",
+      "to": "h_notify_repair"
+    },
+    {
+      "from": "st_publish",
+      "to": "t_publish_clean"
+    },
+    {
+      "from": "t_publish_clean",
+      "to": "st_seal"
+    },
+    {
+      "from": "t_publish_clean",
+      "to": "h_publish_clean"
+    },
+    {
+      "from": "st_publish",
+      "to": "t_publish_repair"
+    },
+    {
+      "from": "t_publish_repair",
+      "to": "st_seal"
+    },
+    {
+      "from": "t_publish_repair",
+      "to": "h_publish_repair"
+    },
+    {
+      "from": "st_seal",
+      "to": "t_seal_clean"
+    },
+    {
+      "from": "t_seal_clean",
+      "to": "ack_ingest"
+    },
+    {
+      "from": "t_seal_clean",
+      "to": "h_seal_clean"
+    },
+    {
+      "from": "st_seal",
+      "to": "t_seal_repair"
+    },
+    {
+      "from": "t_seal_repair",
+      "to": "ack_ingest"
+    },
+    {
+      "from": "t_seal_repair",
+      "to": "h_seal_repair"
+    },
+    {
+      "from": "ack_ingest",
+      "to": "ack_ingest_clean"
+    },
+    {
+      "from": "h_ingest_clean",
+      "to": "ack_ingest_clean"
+    },
+    {
+      "from": "ack_ingest_clean",
+      "to": "ack_normalize"
+    },
+    {
+      "from": "ack_ingest",
+      "to": "ack_ingest_repair"
+    },
+    {
+      "from": "h_ingest_repair",
+      "to": "ack_ingest_repair"
+    },
+    {
+      "from": "ack_ingest_repair",
+      "to": "ack_normalize"
+    },
+    {
+      "from": "ack_normalize",
+      "to": "ack_normalize_clean"
+    },
+    {
+      "from": "h_normalize_clean",
+      "to": "ack_normalize_clean"
+    },
+    {
+      "from": "ack_normalize_clean",
+      "to": "ack_dedup"
+    },
+    {
+      "from": "ack_normalize",
+      "to": "ack_normalize_repair"
+    },
+    {
+      "from": "h_normalize_repair",
+      "to": "ack_normalize_repair"
+    },
+    {
+      "from": "ack_normalize_repair",
+      "to": "ack_dedup"
+    },
+    {
+      "from": "ack_dedup",
+      "to": "ack_dedup_clean"
+    },
+    {
+      "from": "h_dedup_clean",
+      "to": "ack_dedup_clean"
+    },
+    {
+      "from": "ack_dedup_clean",
+      "to": "ack_enrich"
+    },
+    {
+      "from": "ack_dedup",
+      "to": "ack_dedup_repair"
+    },
+    {
+      "from": "h_dedup_repair",
+      "to": "ack_dedup_repair"
+    },
+    {
+      "from": "ack_dedup_repair",
+      "to": "ack_enrich"
+    },
+    {
+      "from": "ack_enrich",
+      "to": "ack_enrich_clean"
+    },
+    {
+      "from": "h_enrich_clean",
+      "to": "ack_enrich_clean"
+    },
+    {
+      "from": "ack_enrich_clean",
+      "to": "ack_resolve"
+    },
+    {
+      "from": "ack_enrich",
+      "to": "ack_enrich_repair"
+    },
+    {
+      "from": "h_enrich_repair",
+      "to": "ack_enrich_repair"
+    },
+    {
+      "from": "ack_enrich_repair",
+      "to": "ack_resolve"
+    },
+    {
+      "from": "ack_resolve",
+      "to": "ack_resolve_clean"
+    },
+    {
+      "from": "h_resolve_clean",
+      "to": "ack_resolve_clean"
+    },
+    {
+      "from": "ack_resolve_clean",
+      "to": "ack_score"
+    },
+    {
+      "from": "ack_resolve",
+      "to": "ack_resolve_repair"
+    },
+    {
+      "from": "h_resolve_repair",
+      "to": "ack_resolve_repair"
+    },
+    {
+      "from": "ack_resolve_repair",
+      "to": "ack_score"
+    },
+    {
+      "from": "ack_score",
+      "to": "ack_score_clean"
+    },
+    {
+      "from": "h_score_clean",
+      "to": "ack_score_clean"
+    },
+    {
+      "from": "ack_score_clean",
+      "to": "ack_index"
+    },
+    {
+      "from": "ack_score",
+      "to": "ack_score_repair"
+    },
+    {
+      "from": "h_score_repair",
+      "to": "ack_score_repair"
+    },
+    {
+      "from": "ack_score_repair",
+      "to": "ack_index"
+    },
+    {
+      "from": "ack_index",
+      "to": "ack_index_clean"
+    },
+    {
+      "from": "h_index_clean",
+      "to": "ack_index_clean"
+    },
+    {
+      "from": "ack_index_clean",
+      "to": "ack_compact"
+    },
+    {
+      "from": "ack_index",
+      "to": "ack_index_repair"
+    },
+    {
+      "from": "h_index_repair",
+      "to": "ack_index_repair"
+    },
+    {
+      "from": "ack_index_repair",
+      "to": "ack_compact"
+    },
+    {
+      "from": "ack_compact",
+      "to": "ack_compact_clean"
+    },
+    {
+      "from": "h_compact_clean",
+      "to": "ack_compact_clean"
+    },
+    {
+      "from": "ack_compact_clean",
+      "to": "ack_archive"
+    },
+    {
+      "from": "ack_compact",
+      "to": "ack_compact_repair"
+    },
+    {
+      "from": "h_compact_repair",
+      "to": "ack_compact_repair"
+    },
+    {
+      "from": "ack_compact_repair",
+      "to": "ack_archive"
+    },
+    {
+      "from": "ack_archive",
+      "to": "ack_archive_clean"
+    },
+    {
+      "from": "h_archive_clean",
+      "to": "ack_archive_clean"
+    },
+    {
+      "from": "ack_archive_clean",
+      "to": "ack_summarize"
+    },
+    {
+      "from": "ack_archive",
+      "to": "ack_archive_repair"
+    },
+    {
+      "from": "h_archive_repair",
+      "to": "ack_archive_repair"
+    },
+    {
+      "from": "ack_archive_repair",
+      "to": "ack_summarize"
+    },
+    {
+      "from": "ack_summarize",
+      "to": "ack_summarize_clean"
+    },
+    {
+      "from": "h_summarize_clean",
+      "to": "ack_summarize_clean"
+    },
+    {
+      "from": "ack_summarize_clean",
+      "to": "ack_notify"
+    },
+    {
+      "from": "ack_summarize",
+      "to": "ack_summarize_repair"
+    },
+    {
+      "from": "h_summarize_repair",
+      "to": "ack_summarize_repair"
+    },
+    {
+      "from": "ack_summarize_repair",
+      "to": "ack_notify"
+    },
+    {
+      "from": "ack_notify",
+      "to": "ack_notify_clean"
+    },
+    {
+      "from": "h_notify_clean",
+      "to": "ack_notify_clean"
+    },
+    {
+      "from": "ack_notify_clean",
+      "to": "ack_publish"
+    },
+    {
+      "from": "ack_notify",
+      "to": "ack_notify_repair"
+    },
+    {
+      "from": "h_notify_repair",
+      "to": "ack_notify_repair"
+    },
+    {
+      "from": "ack_notify_repair",
+      "to": "ack_publish"
+    },
+    {
+      "from": "ack_publish",
+      "to": "ack_publish_clean"
+    },
+    {
+      "from": "h_publish_clean",
+      "to": "ack_publish_clean"
+    },
+    {
+      "from": "ack_publish_clean",
+      "to": "ack_seal"
+    },
+    {
+      "from": "ack_publish",
+      "to": "ack_publish_repair"
+    },
+    {
+      "from": "h_publish_repair",
+      "to": "ack_publish_repair"
+    },
+    {
+      "from": "ack_publish_repair",
+      "to": "ack_seal"
+    },
+    {
+      "from": "ack_seal",
+      "to": "ack_seal_clean"
+    },
+    {
+      "from": "h_seal_clean",
+      "to": "ack_seal_clean"
+    },
+    {
+      "from": "ack_seal_clean",
+      "to": "core_out"
+    },
+    {
+      "from": "ack_seal",
+      "to": "ack_seal_repair"
+    },
+    {
+      "from": "h_seal_repair",
+      "to": "ack_seal_repair"
+    },
+    {
+      "from": "ack_seal_repair",
+      "to": "core_out"
+    },
+    {
+      "from": "core_out",
+      "to": "reset_logs"
+    },
+    {
+      "from": "reset_logs",
+      "to": "fa"
+    },
+    {
+      "from": "core_out",
+      "to": "enter_v1"
+    },
+    {
+      "from": "enter_v1",
+      "to": "st_scan1"
+    },
+    {
+      "from": "st_scan1",
+      "to": "t_scan1_clean"
+    },
+    {
+      "from": "t_scan1_clean",
+      "to": "st_scan2"
+    },
+    {
+      "from": "t_scan1_clean",
+      "to": "h_scan1_clean"
+    },
+    {
+      "from": "st_scan1",
+      "to": "t_scan1_repair"
+    },
+    {
+      "from": "t_scan1_repair",
+      "to": "st_scan2"
+    },
+    {
+      "from": "t_scan1_repair",
+      "to": "h_scan1_repair"
+    },
+    {
+      "from": "st_scan2",
+      "to": "t_scan2_clean"
+    },
+    {
+      "from": "t_scan2_clean",
+      "to": "st_scan3"
+    },
+    {
+      "from": "t_scan2_clean",
+      "to": "h_scan2_clean"
+    },
+    {
+      "from": "st_scan2",
+      "to": "t_scan2_repair"
+    },
+    {
+      "from": "t_scan2_repair",
+      "to": "st_scan3"
+    },
+    {
+      "from": "t_scan2_repair",
+      "to": "h_scan2_repair"
+    },
+    {
+      "from": "st_scan3",
+      "to": "t_scan3_clean"
+    },
+    {
+      "from": "t_scan3_clean",
+      "to": "st_scan4"
+    },
+    {
+      "from": "t_scan3_clean",
+      "to": "h_scan3_clean"
+    },
+    {
+      "from": "st_scan3",
+      "to": "t_scan3_repair"
+    },
+    {
+      "from": "t_scan3_repair",
+      "to": "st_scan4"
+    },
+    {
+      "from": "t_scan3_repair",
+      "to": "h_scan3_repair"
+    },
+    {
+      "from": "st_scan4",
+      "to": "t_scan4_clean"
+    },
+    {
+      "from": "t_scan4_clean",
+      "to": "st_scan5"
+    },
+    {
+      "from": "t_scan4_clean",
+      "to": "h_scan4_clean"
+    },
+    {
+      "from": "st_scan4",
+      "to": "t_scan4_repair"
+    },
+    {
+      "from": "t_scan4_repair",
+      "to": "st_scan5"
+    },
+    {
+      "from": "t_scan4_repair",
+      "to": "h_scan4_repair"
+    },
+    {
+      "from": "st_scan5",
+      "to": "t_scan5_clean"
+    },
+    {
+      "from": "t_scan5_clean",
+      "to": "st_scan6"
+    },
+    {
+      "from": "t_scan5_clean",
+      "to": "h_scan5_clean"
+    },
+    {
+      "from": "st_scan5",
+      "to": "t_scan5_repair"
+    },
+    {
+      "from": "t_scan5_repair",
+      "to": "st_scan6"
+    },
+    {
+      "from": "t_scan5_repair",
+      "to": "h_scan5_repair"
+    },
+    {
+      "from": "st_scan6",
+      "to": "t_scan6_clean"
+    },
+    {
+      "from": "t_scan6_clean",
+      "to": "st_scan7"
+    },
+    {
+      "from": "t_scan6_clean",
+      "to": "h_scan6_clean"
+    },
+    {
+      "from": "st_scan6",
+      "to": "t_scan6_repair"
+    },
+    {
+      "from": "t_scan6_repair",
+      "to": "st_scan7"
+    },
+    {
+      "from": "t_scan6_repair",
+      "to": "h_scan6_repair"
+    },
+    {
+      "from": "st_scan7",
+      "to": "t_scan7_clean"
+    },
+    {
+      "from": "t_scan7_clean",
+      "to": "st_scan8"
+    },
+    {
+      "from": "t_scan7_clean",
+      "to": "h_scan7_clean"
+    },
+    {
+      "from": "st_scan7",
+      "to": "t_scan7_repair"
+    },
+    {
+      "from": "t_scan7_repair",
+      "to": "st_scan8"
+    },
+    {
+      "from": "t_scan7_repair",
+      "to": "h_scan7_repair"
+    },
+    {
+      "from": "st_scan8",
+      "to": "t_scan8_clean"
+    },
+    {
+      "from": "t_scan8_clean",
+      "to": "st_scan9"
+    },
+    {
+      "from": "t_scan8_clean",
+      "to": "h_scan8_clean"
+    },
+    {
+      "from": "st_scan8",
+      "to": "t_scan8_repair"
+    },
+    {
+      "from": "t_scan8_repair",
+      "to": "st_scan9"
+    },
+    {
+      "from": "t_scan8_repair",
+      "to": "h_scan8_repair"
+    },
+    {
+      "from": "st_scan9",
+      "to": "t_scan9_clean"
+    },
+    {
+      "from": "t_scan9_clean",
+      "to": "st_scan10"
+    },
+    {
+      "from": "t_scan9_clean",
+      "to": "h_scan9_clean"
+    },
+    {
+      "from": "st_scan9",
+      "to": "t_scan9_repair"
+    },
+    {
+      "from": "t_scan9_repair",
+      "to": "st_scan10"
+    },
+    {
+      "from": "t_scan9_repair",
+      "to": "h_scan9_repair"
+    },
+    {
+      "from": "st_scan10",
+      "to": "t_scan10_clean"
+    },
+    {
+      "from": "t_scan10_clean",
+      "to": "st_scan11"
+    },
+    {
+      "from": "t_scan10_clean",
+      "to": "h_scan10_clean"
+    },
+    {
+      "from": "st_scan10",
+      "to": "t_scan10_repair"
+    },
+    {
+      "from": "t_scan10_repair",
+      "to": "st_scan11"
+    },
+    {
+      "from": "t_scan10_repair",
+      "to": "h_scan10_repair"
+    },
+    {
+      "from": "st_scan11",
+      "to": "t_scan11_clean"
+    },
+    {
+      "from": "t_scan11_clean",
+      "to": "ack_scan1"
+    },
+    {
+      "from": "t_scan11_clean",
+      "to": "h_scan11_clean"
+    },
+    {
+      "from": "st_scan11",
+      "to": "t_scan11_repair"
+    },
+    {
+      "from": "t_scan11_repair",
+      "to": "ack_scan1"
+    },
+    {
+      "from": "t_scan11_repair",
+      "to": "h_scan11_repair"
+    },
+    {
+      "from": "ack_scan1",
+      "to": "ack_scan1_clean"
+    },
+    {
+      "from": "h_scan1_clean",
+      "to": "ack_scan1_clean"
+    },
+    {
+      "from": "ack_scan1_clean",
+      "to": "ack_scan2"
+    },
+    {
+      "from": "ack_scan1",
+      "to": "ack_scan1_repair"
+    },
+    {
+      "from": "h_scan1_repair",
+      "to": "ack_scan1_repair"
+    },
+    {
+      "from": "ack_scan1_repair",
+      "to": "ack_scan2"
+    },
+    {
+      "from": "ack_scan2",
+      "to": "ack_scan2_clean"
+    },
+    {
+      "from": "h_scan2_clean",
+      "to": "ack_scan2_clean"
+    },
+    {
+      "from": "ack_scan2_clean",
+      "to": "ack_scan3"
+    },
+    {
+      "from": "ack_scan2",
+      "to": "ack_scan2_repair"
+    },
+    {
+      "from": "h_scan2_repair",
+      "to": "ack_scan2_repair"
+    },
+    {
+      "from": "ack_scan2_repair",
+      "to": "ack_scan3"
+    },
+    {
+      "from": "ack_scan3",
+      "to": "ack_scan3_clean"
+    },
+    {
+      "from": "h_scan3_clean",
+      "to": "ack_scan3_clean"
+    },
+    {
+      "from": "ack_scan3_clean",
+      "to": "ack_scan4"
+    },
+    {
+      "from": "ack_scan3",
+      "to": "ack_scan3_repair"
+    },
+    {
+      "from": "h_scan3_repair",
+      "to": "ack_scan3_repair"
+    },
+    {
+      "from": "ack_scan3_repair",
+      "to": "ack_scan4"
+    },
+    {
+      "from": "ack_scan4",
+      "to": "ack_scan4_clean"
+    },
+    {
+      "from": "h_scan4_clean",
+      "to": "ack_scan4_clean"
+    },
+    {
+      "from": "ack_scan4_clean",
+      "to": "ack_scan5"
+    },
+    {
+      "from": "ack_scan4",
+      "to": "ack_scan4_repair"
+    },
+    {
+      "from": "h_scan4_repair",
+      "to": "ack_scan4_repair"
+    },
+    {
+      "from": "ack_scan4_repair",
+      "to": "ack_scan5"
+    },
+    {
+      "from": "ack_scan5",
+      "to": "ack_scan5_clean"
+    },
+    {
+      "from": "h_scan5_clean",
+      "to": "ack_scan5_clean"
+    },
+    {
+      "from": "ack_scan5_clean",
+      "to": "ack_scan6"
+    },
+    {
+      "from": "ack_scan5",
+      "to": "ack_scan5_repair"
+    },
+    {
+      "from": "h_scan5_repair",
+      "to": "ack_scan5_repair"
+    },
+    {
+      "from": "ack_scan5_repair",
+      "to": "ack_scan6"
+    },
+    {
+      "from": "ack_scan6",
+      "to": "ack_scan6_clean"
+    },
+    {
+      "from": "h_scan6_clean",
+      "to": "ack_scan6_clean"
+    },
+    {
+      "from": "ack_scan6_clean",
+      "to": "ack_scan7"
+    },
+    {
+      "from": "ack_scan6",
+      "to": "ack_scan6_repair"
+    },
+    {
+      "from": "h_scan6_repair",
+      "to": "ack_scan6_repair"
+    },
+    {
+      "from": "ack_scan6_repair",
+      "to": "ack_scan7"
+    },
+    {
+      "from": "ack_scan7",
+      "to": "ack_scan7_clean"
+    },
+    {
+      "from": "h_scan7_clean",
+      "to": "ack_scan7_clean"
+    },
+    {
+      "from": "ack_scan7_clean",
+      "to": "ack_scan8"
+    },
+    {
+      "from": "ack_scan7",
+      "to": "ack_scan7_repair"
+    },
+    {
+      "from": "h_scan7_repair",
+      "to": "ack_scan7_repair"
+    },
+    {
+      "from": "ack_scan7_repair",
+      "to": "ack_scan8"
+    },
+    {
+      "from": "ack_scan8",
+      "to": "ack_scan8_clean"
+    },
+    {
+      "from": "h_scan8_clean",
+      "to": "ack_scan8_clean"
+    },
+    {
+      "from": "ack_scan8_clean",
+      "to": "ack_scan9"
+    },
+    {
+      "from": "ack_scan8",
+      "to": "ack_scan8_repair"
+    },
+    {
+      "from": "h_scan8_repair",
+      "to": "ack_scan8_repair"
+    },
+    {
+      "from": "ack_scan8_repair",
+      "to": "ack_scan9"
+    },
+    {
+      "from": "ack_scan9",
+      "to": "ack_scan9_clean"
+    },
+    {
+      "from": "h_scan9_clean",
+      "to": "ack_scan9_clean"
+    },
+    {
+      "from": "ack_scan9_clean",
+      "to": "ack_scan10"
+    },
+    {
+      "from": "ack_scan9",
+      "to": "ack_scan9_repair"
+    },
+    {
+      "from": "h_scan9_repair",
+      "to": "ack_scan9_repair"
+    },
+    {
+      "from": "ack_scan9_repair",
+      "to": "ack_scan10"
+    },
+    {
+      "from": "ack_scan10",
+      "to": "ack_scan10_clean"
+    },
+    {
+      "from": "h_scan10_clean",
+      "to": "ack_scan10_clean"
+    },
+    {
+      "from": "ack_scan10_clean",
+      "to": "ack_scan11"
+    },
+    {
+      "from": "ack_scan10",
+      "to": "ack_scan10_repair"
+    },
+    {
+      "from": "h_scan10_repair",
+      "to": "ack_scan10_repair"
+    },
+    {
+      "from": "ack_scan10_repair",
+      "to": "ack_scan11"
+    },
+    {
+      "from": "ack_scan11",
+      "to": "ack_scan11_clean"
+    },
+    {
+      "from": "h_scan11_clean",
+      "to": "ack_scan11_clean"
+    },
+    {
+      "from": "ack_scan11_clean",
+      "to": "v1_out"
+    },
+    {
+      "from": "ack_scan11",
+      "to": "ack_scan11_repair"
+    },
+    {
+      "from": "h_scan11_repair",
+      "to": "ack_scan11_repair"
+    },
+    {
+      "from": "ack_scan11_repair",
+      "to": "v1_out"
+    },
+    {
+      "from": "v1_out",
+      "to": "finish_v1"
+    },
+    {
+      "from": "finish_v1",
+      "to": "fa"
+    },
+    {
+      "from": "fa",
+      "to": "skip_v2"
+    },
+    {
+      "from": "skip_v2",
+      "to": "done"
+    },
+    {
+      "from": "fa",
+      "to": "enter_v2"
+    },
+    {
+      "from": "enter_v2",
+      "to": "st_recon1"
+    },
+    {
+      "from": "st_recon1",
+      "to": "t_recon1_clean"
+    },
+    {
+      "from": "t_recon1_clean",
+      "to": "st_recon2"
+    },
+    {
+      "from": "t_recon1_clean",
+      "to": "h_recon1_clean"
+    },
+    {
+      "from": "st_recon1",
+      "to": "t_recon1_repair"
+    },
+    {
+      "from": "t_recon1_repair",
+      "to": "st_recon2"
+    },
+    {
+      "from": "t_recon1_repair",
+      "to": "h_recon1_repair"
+    },
+    {
+      "from": "st_recon2",
+      "to": "t_recon2_clean"
+    },
+    {
+      "from": "t_recon2_clean",
+      "to": "st_recon3"
+    },
+    {
+      "from": "t_recon2_clean",
+      "to": "h_recon2_clean"
+    },
+    {
+      "from": "st_recon2",
+      "to": "t_recon2_repair"
+    },
+    {
+      "from": "t_recon2_repair",
+      "to": "st_recon3"
+    },
+    {
+      "from": "t_recon2_repair",
+      "to": "h_recon2_repair"
+    },
+    {
+      "from": "st_recon3",
+      "to": "t_recon3_clean"
+    },
+    {
+      "from": "t_recon3_clean",
+      "to": "st_recon4"
+    },
+    {
+      "from": "t_recon3_clean",
+      "to": "h_recon3_clean"
+    },
+    {
+      "from": "st_recon3",
+      "to": "t_recon3_repair"
+    },
+    {
+      "from": "t_recon3_repair",
+      "to": "st_recon4"
+    },
+    {
+      "from": "t_recon3_repair",
+      "to": "h_recon3_repair"
+    },
+    {
+      "from": "st_recon4",
+      "to": "t_recon4_clean"
+    },
+    {
+      "from": "t_recon4_clean",
+      "to": "st_recon5"
+    },
+    {
+      "from": "t_recon4_clean",
+      "to": "h_recon4_clean"
+    },
+    {
+      "from": "st_recon4",
+      "to": "t_recon4_repair"
+    },
+    {
+      "from": "t_recon4_repair",
+      "to": "st_recon5"
+    },
+    {
+      "from": "t_recon4_repair",
+      "to": "h_recon4_repair"
+    },
+    {
+      "from": "st_recon5",
+      "to": "t_recon5_clean"
+    },
+    {
+      "from": "t_recon5_clean",
+      "to": "st_recon6"
+    },
+    {
+      "from": "t_recon5_clean",
+      "to": "h_recon5_clean"
+    },
+    {
+      "from": "st_recon5",
+      "to": "t_recon5_repair"
+    },
+    {
+      "from": "t_recon5_repair",
+      "to": "st_recon6"
+    },
+    {
+      "from": "t_recon5_repair",
+      "to": "h_recon5_repair"
+    },
+    {
+      "from": "st_recon6",
+      "to": "t_recon6_clean"
+    },
+    {
+      "from": "t_recon6_clean",
+      "to": "st_recon7"
+    },
+    {
+      "from": "t_recon6_clean",
+      "to": "h_recon6_clean"
+    },
+    {
+      "from": "st_recon6",
+      "to": "t_recon6_repair"
+    },
+    {
+      "from": "t_recon6_repair",
+      "to": "st_recon7"
+    },
+    {
+      "from": "t_recon6_repair",
+      "to": "h_recon6_repair"
+    },
+    {
+      "from": "st_recon7",
+      "to": "t_recon7_clean"
+    },
+    {
+      "from": "t_recon7_clean",
+      "to": "st_recon8"
+    },
+    {
+      "from": "t_recon7_clean",
+      "to": "h_recon7_clean"
+    },
+    {
+      "from": "st_recon7",
+      "to": "t_recon7_repair"
+    },
+    {
+      "from": "t_recon7_repair",
+      "to": "st_recon8"
+    },
+    {
+      "from": "t_recon7_repair",
+      "to": "h_recon7_repair"
+    },
+    {
+      "from": "st_recon8",
+      "to": "t_recon8_clean"
+    },
+    {
+      "from": "t_recon8_clean",
+      "to": "st_recon9"
+    },
+    {
+      "from": "t_recon8_clean",
+      "to": "h_recon8_clean"
+    },
+    {
+      "from": "st_recon8",
+      "to": "t_recon8_repair"
+    },
+    {
+      "from": "t_recon8_repair",
+      "to": "st_recon9"
+    },
+    {
+      "from": "t_recon8_repair",
+      "to": "h_recon8_repair"
+    },
+    {
+      "from": "st_recon9",
+      "to": "t_recon9_clean"
+    },
+    {
+      "from": "t_recon9_clean",
+      "to": "ack_recon1"
+    },
+    {
+      "from": "t_recon9_clean",
+      "to": "h_recon9_clean"
+    },
+    {
+      "from": "st_recon9",
+      "to": "t_recon9_repair"
+    },
+    {
+      "from": "t_recon9_repair",
+      "to": "ack_recon1"
+    },
+    {
+      "from": "t_recon9_repair",
+      "to": "h_recon9_repair"
+    },
+    {
+      "from": "ack_recon1",
+      "to": "ack_recon1_clean"
+    },
+    {
+      "from": "h_recon1_clean",
+      "to": "ack_recon1_clean"
+    },
+    {
+      "from": "ack_recon1_clean",
+      "to": "ack_recon2"
+    },
+    {
+      "from": "ack_recon1",
+      "to": "ack_recon1_repair"
+    },
+    {
+      "from": "h_recon1_repair",
+      "to": "ack_recon1_repair"
+    },
+    {
+      "from": "ack_recon1_repair",
+      "to": "ack_recon2"
+    },
+    {
+      "from": "ack_recon2",
+      "to": "ack_recon2_clean"
+    },
+    {
+      "from": "h_recon2_clean",
+      "to": "ack_recon2_clean"
+    },
+    {
+      "from": "ack_recon2_clean",
+      "to": "ack_recon3"
+    },
+    {
+      "from": "ack_recon2",
+      "to": "ack_recon2_repair"
+    },
+    {
+      "from": "h_recon2_repair",
+      "to": "ack_recon2_repair"
+    },
+    {
+      "from": "ack_recon2_repair",
+      "to": "ack_recon3"
+    },
+    {
+      "from": "ack_recon3",
+      "to": "ack_recon3_clean"
+    },
+    {
+      "from": "h_recon3_clean",
+      "to": "ack_recon3_clean"
+    },
+    {
+      "from": "ack_recon3_clean",
+      "to": "ack_recon4"
+    },
+    {
+      "from": "ack_recon3",
+      "to": "ack_recon3_repair"
+    },
+    {
+      "from": "h_recon3_repair",
+      "to": "ack_recon3_repair"
+    },
+    {
+      "from": "ack_recon3_repair",
+      "to": "ack_recon4"
+    },
+    {
+      "from": "ack_recon4",
+      "to": "ack_recon4_clean"
+    },
+    {
+      "from": "h_recon4_clean",
+      "to": "ack_recon4_clean"
+    },
+    {
+      "from": "ack_recon4_clean",
+      "to": "ack_recon5"
+    },
+    {
+      "from": "ack_recon4",
+      "to": "ack_recon4_repair"
+    },
+    {
+      "from": "h_recon4_repair",
+      "to": "ack_recon4_repair"
+    },
+    {
+      "from": "ack_recon4_repair",
+      "to": "ack_recon5"
+    },
+    {
+      "from": "ack_recon5",
+      "to": "ack_recon5_clean"
+    },
+    {
+      "from": "h_recon5_clean",
+      "to": "ack_recon5_clean"
+    },
+    {
+      "from": "ack_recon5_clean",
+      "to": "ack_recon6"
+    },
+    {
+      "from": "ack_recon5",
+      "to": "ack_recon5_repair"
+    },
+    {
+      "from": "h_recon5_repair",
+      "to": "ack_recon5_repair"
+    },
+    {
+      "from": "ack_recon5_repair",
+      "to": "ack_recon6"
+    },
+    {
+      "from": "ack_recon6",
+      "to": "ack_recon6_clean"
+    },
+    {
+      "from": "h_recon6_clean",
+      "to": "ack_recon6_clean"
+    },
+    {
+      "from": "ack_recon6_clean",
+      "to": "ack_recon7"
+    },
+    {
+      "from": "ack_recon6",
+      "to": "ack_recon6_repair"
+    },
+    {
+      "from": "h_recon6_repair",
+      "to": "ack_recon6_repair"
+    },
+    {
+      "from": "ack_recon6_repair",
+      "to": "ack_recon7"
+    },
+    {
+      "from": "ack_recon7",
+      "to": "ack_recon7_clean"
+    },
+    {
+      "from": "h_recon7_clean",
+      "to": "ack_recon7_clean"
+    },
+    {
+      "from": "ack_recon7_clean",
+      "to": "ack_recon8"
+    },
+    {
+      "from": "ack_recon7",
+      "to": "ack_recon7_repair"
+    },
+    {
+      "from": "h_recon7_repair",
+      "to": "ack_recon7_repair"
+    },
+    {
+      "from": "ack_recon7_repair",
+      "to": "ack_recon8"
+    },
+    {
+      "from": "ack_recon8",
+      "to": "ack_recon8_clean"
+    },
+    {
+      "from": "h_recon8_clean",
+      "to": "ack_recon8_clean"
+    },
+    {
+      "from": "ack_recon8_clean",
+      "to": "ack_recon9"
+    },
+    {
+      "from": "ack_recon8",
+      "to": "ack_recon8_repair"
+    },
+    {
+      "from": "h_recon8_repair",
+      "to": "ack_recon8_repair"
+    },
+    {
+      "from": "ack_recon8_repair",
+      "to": "ack_recon9"
+    },
+    {
+      "from": "ack_recon9",
+      "to": "ack_recon9_clean"
+    },
+    {
+      "from": "h_recon9_clean",
+      "to": "ack_recon9_clean"
+    },
+    {
+      "from": "ack_recon9_clean",
+      "to": "v2_out"
+    },
+    {
+      "from": "ack_recon9",
+      "to": "ack_recon9_repair"
+    },
+    {
+      "from": "h_recon9_repair",
+      "to": "ack_recon9_repair"
+    },
+    {
+      "from": "ack_recon9_repair",
+      "to": "v2_out"
+    },
+    {
+      "from": "v2_out",
+      "to": "finish_v2"
+    },
+    {
+      "from": "finish_v2",
+      "to": "done"
+    }
+  ],
+  "markings": {
+    "initial": [
+      {
+        "name": "start",
+        "tokens": {
+          "st_ingest": 1
+        }
+      }
+    ],
+    "target": [
+      {
+        "name": "pipeline-complete",
+        "match": "covers",
+        "tokens": {
+          "core_out": 1
+        }
+      },
+      {
+        "name": "deep-scan-complete",
+        "match": "covers",
+        "tokens": {
+          "v1_out": 1
+        }
+      },
+      {
+        "name": "assembled",
+        "match": "covers",
+        "tokens": {
+          "fa": 1
+        }
+      },
+      {
+        "name": "reconcile-complete",
+        "match": "covers",
+        "tokens": {
+          "v2_out": 1
+        }
+      },
+      {
+        "name": "shipped",
+        "match": "covers",
+        "tokens": {
+          "done": 1
+        }
+      }
+    ]
+  }
+}
