@@ -141,6 +141,9 @@ ReplayResult replayEvents(CoverageDb &db, ReachabilityGraph &rg, const Persisted
     }
     tracker.endRun(pr.outcome, pr.detail);
     db.adoptHookRuns(result.run, pr.hooks);  // GLM-5.3-Flash: records travel, commands do not re-run
+    // DeepSeek V4.1 Flash: the attribution travels too, so a report reads the
+    // same crash site from the log as the live run did (doku section 46).
+    db.adoptCrashAttribution(result.run, pr.crashAttribution);
     result.ok = true;
     return result;
 }

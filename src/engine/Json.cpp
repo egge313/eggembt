@@ -58,9 +58,9 @@ const JsonValue *JsonValue::find(const std::string &key) const
 {
     if (!isObject())
         return nullptr;
-    for (const auto &m : members_)
-        if (m.first == key)
-            return &m.second;
+    for (auto it = members_.rbegin(); it != members_.rend(); ++it)
+        if (it->first == key)
+            return &it->second;
     return nullptr;
 }
 
@@ -69,12 +69,33 @@ JsonValue &JsonValue::set(const std::string &key, JsonValue value)
     if (type_ != Type::Object) {
         *this = object();
     }
-    for (auto &m : members_) {
-        if (m.first == key) {
-            m.second = std::move(value);
-            return *this;
+    // Replace the LAST occurrence (the one find() would return) and drop any
+    // earlier duplicates, so set() leaves exactly one member for the key.
+    std::size_t last = members_.size();
+    for (std::size_t i = 0; i < members_.size(); ++i)
+        if (members_[i].first == key)
+            last = i;
+    if (last == members_.size()) {
+        members_.emplace_back(key, std::move(value));
+        return *this;
+    }
+    std::vector<std::pair<std::string, JsonValue>> kept;
+    kept.reserve(members_.size());
+    for (std::size_t i = 0; i < members_.size(); ++i) {
+        if (i == last) {
+            kept.emplace_back(key, std::move(value));
+        } else if (members_[i].first != key) {
+            kept.push_back(std::move(members_[i]));
         }
     }
+    members_ = std::move(kept);
+    return *this;
+}
+
+JsonValue &JsonValue::add(const std::string &key, JsonValue value)
+{
+    if (type_ != Type::Object)
+        *this = object();
     members_.emplace_back(key, std::move(value));
     return *this;
 }
@@ -449,7 +470,7 @@ private:
             JsonValue value;
             if (!parseValue(value, depth + 1))
                 return false;
-            out.set(key, std::move(value));
+            out.add(key, std::move(value));
             skipWs();
             if (pos_ >= s_.size())
                 return err("unterminated object");

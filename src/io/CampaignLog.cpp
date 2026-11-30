@@ -169,6 +169,22 @@ bool CampaignLog::appendRun(const RunReport &run, std::string *error)
     entry.set("stuck", JsonValue::boolean(run.stuck));
     entry.set("errors_reached", stringArray(run.errorsReached));
     entry.set("milestones_reached", stringArray(run.milestonesReached));
+    // DeepSeek V4.1 Flash: the fixed claims a spontaneous crash disproved
+    // (doku section 46). Always present, so the per-run schema is stable.
+    JsonValue disproved = JsonValue::array();
+    for (const FixedDisproof &d : run.fixedDisproved) {
+        JsonValue f = JsonValue::object();
+        f.set("transition", JsonValue::string(d.transition));
+        if (!d.label.empty())
+            f.set("label", JsonValue::string(d.label));
+        f.set("fixed", JsonValue::boolean(d.plain));
+        JsonValue references = JsonValue::array();
+        for (const std::string &reference : d.references)
+            references.push(JsonValue::string(reference));
+        f.set("references", std::move(references));
+        disproved.push(std::move(f));
+    }
+    entry.set("fixed_disproved", std::move(disproved));
     if (!run.goodTarget.empty())
         entry.set("good_target", JsonValue::string(run.goodTarget));
     entry.set("notes", stringArray(run.notes));
@@ -180,7 +196,9 @@ bool CampaignLog::appendCampaign(const CampaignReport &campaign, std::string *er
 {
     std::size_t faults = 0;
     std::size_t crashes = 0;
+    std::size_t fixedDisproved = 0;
     for (const RunReport &run : campaign.runs) {
+        fixedDisproved += run.fixedDisproved.size();
         if (run.outcome == RunOutcome::SutCrashed)
             ++crashes;
         else if (run.outcome == RunOutcome::Deviation || run.outcome == RunOutcome::Deadlock
@@ -200,6 +218,7 @@ bool CampaignLog::appendCampaign(const CampaignReport &campaign, std::string *er
     entry.set("runs", JsonValue::number(static_cast<double>(campaign.runs.size())));
     entry.set("faults", JsonValue::number(static_cast<double>(faults)));
     entry.set("crashes", JsonValue::number(static_cast<double>(crashes)));
+    entry.set("fixed_disproved_count", JsonValue::number(static_cast<double>(fixedDisproved)));
     entry.set("wall_ms", JsonValue::number(static_cast<double>(campaign.wallMs)));
     entry.set("coverage", coverageJson(campaign.summary));
     entry.set("warnings", stringArray(campaign.warnings));

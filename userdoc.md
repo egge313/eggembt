@@ -7,8 +7,12 @@
 This file has been mostly written by two AIs, GLM-5.3-Flash and
 DeepSeek V4.1 Flash. The original draft and a preliminary
 implementation for the eggembt program were written by yet another AI,
-Claude Sonnet 5.5 Medium, and later worked on by GLM and DeepSeek. All
-of the work is based on Egge's ideas and prompts, though. The software
+Claude Sonnet 5.5 Medium, and later worked on by GLM and
+DeepSeek. Some figures were provided with the help of Google Gemini. A
+test example specification was written by Kimi, and its C++ SUT agent
+by Copilot.
+
+All of the work is based on Egge's ideas and prompts, though. The software
 and documentation have been reviewed by Egge.
 
 The first version of this manual was written on 17 November 2026.
@@ -169,6 +173,17 @@ what is worth noting:
   `{"class": "rare", "p": 0.3, "attempts": 7, "crash_dump": "snapshot"}`.
   A predicted crash is a *target* the campaign tries to reproduce until the
   experiment behind it is certain it is deterministic (§6.11).
+- **Fixed claims** — `"fixed": true` records that a known bug at this
+  transition is repaired; `"fixed": "#deadbeef"` adds a reference, normally
+  an ID or a pointer into a bug tracker, and an array or repeated `"fixed"`
+  keys may carry several references. The key is metadata, not a target: it
+  changes no token game, no coverage and no graph fingerprint. A spontaneous
+  SUT crash attributed to the transition disproves the claim, and the
+  campaign, the run JSON and `report` say so (§6.7, §10.1). `"fixed"` and
+  `"crash"` are opposite claims about the same bug and cannot both appear on
+  one transition. When a specification evolves from a crash prediction to a
+  fixed claim (or back), `diff` reports a crash/fixed swap and
+  `--reuse-log` refuses the merge (§8.9, §13.6).
 - **The testing strategy** — a root-level `"strategy"` object says what the
   campaign should weigh more, without changing the SUT: `{"goals":
   "balanced" | "targets" | "coverage", "errors": "balanced" | "seek" |
@@ -305,6 +320,21 @@ post-mortem — its check prints the error marking's options in one line:
   error markings:   card-swallowed
     card-swallowed: until_covered, 1 hits, post-mortem crash (at most 1)
 ```
+
+`examples/pots.json` is the largest asynchronous example: the Plain Old
+Telephone Service split into four processes. The SSI (subscriber signalling,
+incoming) talks to the calling subscriber, the CCI (call control, incoming)
+routes the call into the network, and the SSO and CCO do the same for the
+outgoing side. Their local states are places (`ssi_dialing`,
+`cci_ringing`, ...), and the messages between them are places of their own
+(`msg_setup`, `msg_iam`, `msg_release`, ...). The four inputs
+`pots.off_hook`, `pots.digit`, `pots.answer` and `pots.busy` drive the
+subscriber side; `pots.on_hook`, `pots.timeout_setup` and
+`pots.timeout_answer` release or time it out. Two segments of the model end
+in error markings (`pots_error`, `pots_no_answer`), two target markings name
+the healthy outcomes (`talking`, `busy`), and the transition
+`cci_release_ack` carries the example fixed claim `"#pots-42"`. Its simulated
+campaign covers all 22 transitions and both timeout errors in three runs.
 
 PNML is accepted too: `eggembt check examples/coffee-pnml.pnml` and
 `eggembt run examples/coffee-pnml.pnml --simulate` work beside the JSON files
@@ -574,6 +604,15 @@ way the way in is taught to the colony as a catastrophe (§6.10) — unless the
 crash is still being *reproduced*: a crash is treated as a target until the
 experiment behind it is certain it is deterministic, and while it is, the way
 in is marked attractive instead (§6.11).
+
+A spontaneous death can also refute a repair claim. When the transition's
+`"fixed"` annotation says the bug is repaired, and the death is attributed to
+that transition rather than to a crash prediction or an error marking, the
+run reports `fixed disproved` and the campaign gains a **Fixed claims
+disproved** table. The run's JSON carries `fixed_disproved`, and a `report`
+restored from the run log shows the same table, because the crash attribution
+travels with the run. A clean run does not prove the repair; it only fails to
+refute it (§2.3, §8.9).
 
 ### 6.8 Aborts — `aborted`
 
@@ -1763,6 +1802,24 @@ writes the two sides, the fingerprints, `graph_compatible`, `identical`, the
 list of changes and per-kind counts. `--strict` treats loader warnings as
 errors, as everywhere else.
 
+One annotation change is not an ordinary edit. If a transition carries
+`"crash"` in OLD and `"fixed"` in NEW, or the reverse, the comparison calls
+it a **crash/fixed swap**. The graph fingerprint cannot see it — both keys
+are outside the hash — but the two labels say opposite things about the same
+bug. The comparison says so before the change list:
+
+```
+Crash/fixed swap: a transition changed between "crash" and "fixed".
+  The two labels say opposite things about the same bug. Pheromone from the
+  older campaign must not be merged across this change; --reuse-log refuses.
+```
+
+The JSON diff carries `"crash_fixed_swap": true`, and
+`run NEW --previous OLD --reuse-log LOG` stops with exit code 2 instead of
+merging. This is precisely why the comparison needs the previous
+specification: the run log names the old crash site, but only OLD says that
+the site used to be a crash prediction.
+
 A `run` can take the old specification directly:
 `eggembt run NEW --previous OLD --reuse-log OLD-RUNS.jsonl`.
 
@@ -1958,6 +2015,10 @@ Time  campaign 0.02 s, mean run 24 ms (longest 24 ms), 333.3 events/s
   death was attributed to an implicit entry), this table follows the run
   lines: per crash site its prediction, the status of its experiment, its
   attempts, crashes and dumps (§6.11).
+- **Fixed claims disproved** — when a spontaneous crash refuted a transition's
+  `"fixed"` claim, this table names the run, the transition, the claim and
+  the attribution; a run line repeats the shorter `fixed disproved` note
+  (§6.7).
 - **Command hooks** — when the model declares `command` hooks and a run
   executed one, a table of the executions follows the run lines (§9).
 - **Traces** — with `report --runs` or `--trace N`, the recorded steps follow
@@ -1993,7 +2054,10 @@ short (§8.5). `hunt_rare` is the boolean campaign switch and
 `rare_transitions` is always present (possibly empty), one object per marked
 transition: `{transition, label?, p, attempts, wait_for_ms, seen,
 attempts_used}`. `seen` is definite transition coverage, so an ambiguous
-"may have happened" does not count (§8.5).
+"may have happened" does not count (§8.5). Every run also carries
+`fixed_disproved`, an array (possibly empty) of the claims that run's
+spontaneous crash refuted, each `{transition, label?, fixed, references}`
+(§6.7).
 The two guidance switches of the 17 November batch are always present,
 e.g. `"tsuffix": 0, "restored_pheromones": 50`, and so are the three crash keys
 (§6.11): the credibility level, the implicit give-up budget, and per entry
@@ -2062,6 +2126,10 @@ A long run keeps its last 20 steps and says so (`... > pin.accepted ...
 parentheses. The steps come from the log, so an event run shows its events
 instead of a path. Asking for a run the log does not have prints
 `the log has 4 run(s), no run 99` and is not an error.
+
+`report --json FILE` writes `runs_replayed`, `coverage` and
+`fixed_disproved`: the fixed claims the recorded spontaneous crashes
+refuted, with each run, transition, claim and attribution (§6.7).
 
 **Coverage per element.** `run --coverage-elements --json FILE` or
 `report --coverage-elements --json FILE` add two arrays to the report:
@@ -2230,6 +2298,9 @@ What the number is **not**:
 | **merge channels** | the two independent halves of a rebuild: the good channel (attract: milestones and sought targets) and the bad channel (repel: catastrophe lessons); `--merge-good-only` and `--merge-bad-only` choose one (§7.3, §8.9) |
 | **prelude / interlude** | a transition marked as setup before the actual work / as a passage inside it; it still covers, but it teaches no pheromone and does not price a catastrophe's way in (§2.3, §13.7) |
 | **crash prediction** | a nondeterministic SUT crash declared in the model with its probable class; the campaign reproduces it until it is certain (§6.11) |
+| **fixed claim** | the model's `"fixed"` annotation that a known bug at a transition is repaired, optionally with bug-tracker references; metadata, not a target (§2.3) |
+| **fixed disproved** | a spontaneous crash attributed to a transition whose `"fixed"` claim it refutes; reported per run and per report (§6.7) |
+| **crash/fixed swap** | a transition that had `"crash"` in OLD and `"fixed"` in NEW (or the reverse); `diff` reports it and `--reuse-log` refuses the merge (§8.9, §13.6) |
 | **attempt / crash (of the experiment)** | one definite visit of the predicted place while it seeks / one death attributed to it (§6.11) |
 | **credibility level** | how certainly the experiment may conclude "deterministic" — `--crash-level`, 0.95 (§6.11) |
 | **implicit crash** | a crash nobody predicted: an entry at the run's last credited step, the neutral class (§6.11) |
@@ -2649,6 +2720,13 @@ back to its site; with `--merge-bad-only` that attract is left out, so the
 same run falls through to the catastrophe repel and the bad channel still
 learns to avoid the site. Neither channel is validated by the merge: the
 flags decide what is remembered, not what is true.
+
+There is one edit the merge flags do not rescue: a crash/fixed swap. If OLD
+predicts a crash at a transition and NEW claims the same bug fixed (or the
+reverse), the old pheromone teaches the opposite of the new claim. The
+comparison reports the swap and `--reuse-log` refuses to merge, whatever the
+merge channels say (§8.9). The correct response is to test NEW from its own
+knowledge, or to record a fresh campaign, not to tone the old teaching down.
 
 ### 13.7 Prelude and interlude are claims
 

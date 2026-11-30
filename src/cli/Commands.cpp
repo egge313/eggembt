@@ -1000,6 +1000,7 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
     printCoverage(con, *net, session.coverage());
     printBacktraces(con, *net, session.graph(), session.coverage());  // GLM-5.3-Flash
     printRunsAndFindings(con, session.coverage());
+    printFixedDisproofs(con, *net, session.coverage());  // DeepSeek V4.1 Flash: doku section 46
     printCrashPredictions(con, session.coverage());  // GLM-5.3-Flash
     printHookRuns(con, session.coverage());  // GLM-5.3-Flash
 
@@ -1034,6 +1035,9 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
         j.set("model", JsonValue::string(net->name));
         j.set("runs_replayed", JsonValue::number(static_cast<double>(replayed)));
         j.set("coverage", coverageJson(*net, session.coverage(), args.has("coverage-elements")));
+        // DeepSeek V4.1 Flash: the fixed claims the recorded crashes disproved
+        // (doku section 46), re-derived from the run log's attributions.
+        j.set("fixed_disproved", fixedDisproofsJson(*net, session.coverage()));
         std::ofstream f(args.get("json"));
         f << j.dump() << "\n";
         if (!f) {
@@ -1640,6 +1644,16 @@ int cmdRun(const std::vector<std::string> &argv, std::ostream &stdoutStream, std
         log.out << "\n";
         for (const std::string &n : r.notes)
             log.out << "         " << log.yellow("note") << " " << n << "\n";
+        // DeepSeek V4.1 Flash: a fixed claim the SUT just refuted is a finding,
+        // not a note (doku section 46).
+        for (const FixedDisproof &d : r.fixedDisproved) {
+            FixedClaim claim;
+            claim.plain = d.plain;
+            claim.references = d.references;
+            log.out << "         " << log.red("fixed disproved") << " " << d.transition
+                    << (d.label.empty() ? "" : " (" + d.label + ")") << ": fixed " << fixedText(claim)
+                    << "\n";
+        }
     };
 
     Session session(net, cfg);
@@ -1657,6 +1671,15 @@ int cmdRun(const std::vector<std::string> &argv, std::ostream &stdoutStream, std
         if (!net.specVersion.empty() && oldNet->specVersion == net.specVersion && !log.quiet)
             log.err << log.yellow("warning") << " the specification version did not change (both say \""
                     << net.specVersion << "\"); the comparison is between two edits of the same version\n";
+        // DeepSeek V4.1 Flash: the old campaign taught the opposite of the new
+        // claim at a crash/fixed swap, so its pheromone must not be merged
+        // (doku section 46). The diff above has already named the transition.
+        if (diff.hasCrashFixedSwap() && args.given("reuse-log")) {
+            log.err << log.red("eggembt run: --reuse-log refused:")
+                    << " the specification changed a transition between \"crash\" and \"fixed\";"
+                    << " the older campaign's pheromone teaches the opposite of the new claim and must not be merged\n";
+            return kExitUsage;
+        }
         if (args.given("reuse-log")) {
             const std::string reusePath = args.get("reuse-log");
             const RunLogReadResult oldLog = readRunLog(reusePath);
@@ -1825,6 +1848,7 @@ int cmdRun(const std::vector<std::string> &argv, std::ostream &stdoutStream, std
     log.out << "\n" << log.bold("Campaign") << "  " << report.stopReason << "; " << report.runs.size() << " run(s) this session\n\n";
     printCoverage(log, net, session.coverage());
     printRunsAndFindings(log, session.coverage());
+    printFixedDisproofs(log, net, session.coverage());  // DeepSeek V4.1 Flash: doku section 46
     printCrashPredictions(log, session.coverage());  // GLM-5.3-Flash
     printHookRuns(log, session.coverage());  // GLM-5.3-Flash
 

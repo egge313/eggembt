@@ -1,0 +1,573 @@
+{
+  "version": 1,
+  "name": "pots",
+  "spec_version": "1.0.0",
+  "sut_version": "pots-sim",
+  "places": [
+    {
+      "id": "ssi_idle"
+    },
+    {
+      "id": "ssi_dialing"
+    },
+    {
+      "id": "ssi_waiting"
+    },
+    {
+      "id": "ssi_talking"
+    },
+    {
+      "id": "ssi_releasing"
+    },
+    {
+      "id": "cci_idle"
+    },
+    {
+      "id": "cci_ringing"
+    },
+    {
+      "id": "cci_talking"
+    },
+    {
+      "id": "cci_releasing"
+    },
+    {
+      "id": "sso_idle"
+    },
+    {
+      "id": "sso_ringing"
+    },
+    {
+      "id": "sso_talking"
+    },
+    {
+      "id": "sso_busy"
+    },
+    {
+      "id": "cco_idle"
+    },
+    {
+      "id": "cco_ringing"
+    },
+    {
+      "id": "cco_talking"
+    },
+    {
+      "id": "cco_releasing"
+    },
+    {
+      "id": "msg_setup"
+    },
+    {
+      "id": "msg_iam"
+    },
+    {
+      "id": "msg_seize"
+    },
+    {
+      "id": "msg_answer"
+    },
+    {
+      "id": "msg_answer_cci"
+    },
+    {
+      "id": "msg_talking_ssi"
+    },
+    {
+      "id": "msg_busy"
+    },
+    {
+      "id": "msg_busy_cci"
+    },
+    {
+      "id": "msg_busy_ssi"
+    },
+    {
+      "id": "msg_release"
+    },
+    {
+      "id": "msg_release_cci"
+    },
+    {
+      "id": "msg_release_cco"
+    },
+    {
+      "id": "msg_release_ack"
+    },
+    {
+      "id": "msg_release_done"
+    },
+    {
+      "id": "msg_release_ssi"
+    },
+    {
+      "id": "pots_error"
+    },
+    {
+      "id": "pots_no_answer"
+    }
+  ],
+  "transitions": [
+    {
+      "id": "pots.off_hook",
+      "label": "pots.off_hook",
+      "kind": "controllable"
+    },
+    {
+      "id": "pots.digit",
+      "label": "pots.digit",
+      "kind": "controllable"
+    },
+    {
+      "id": "pots.answer",
+      "label": "pots.answer",
+      "kind": "controllable"
+    },
+    {
+      "id": "pots.busy",
+      "label": "pots.busy",
+      "kind": "controllable"
+    },
+    {
+      "id": "pots.on_hook",
+      "label": "pots.on_hook",
+      "kind": "controllable"
+    },
+    {
+      "id": "pots.timeout_setup",
+      "label": "pots.timeout_setup",
+      "kind": "controllable"
+    },
+    {
+      "id": "pots.timeout_answer",
+      "label": "pots.timeout_answer",
+      "kind": "controllable"
+    },
+    {
+      "id": "cci_route",
+      "label": "pots.cci_route",
+      "kind": "internal"
+    },
+    {
+      "id": "cco_seize",
+      "label": "pots.cco_seize",
+      "kind": "internal"
+    },
+    {
+      "id": "sso_ring",
+      "label": "pots.ringing",
+      "kind": "internal"
+    },
+    {
+      "id": "cco_answer",
+      "label": "pots.cco_answer",
+      "kind": "internal"
+    },
+    {
+      "id": "cci_answer",
+      "label": "pots.cci_answer",
+      "kind": "internal",
+      "milestone": true
+    },
+    {
+      "id": "ssi_connect",
+      "label": "pots.talking",
+      "kind": "observable"
+    },
+    {
+      "id": "cco_busy",
+      "label": "pots.cco_busy",
+      "kind": "internal"
+    },
+    {
+      "id": "cci_busy",
+      "label": "pots.cci_busy",
+      "kind": "internal"
+    },
+    {
+      "id": "ssi_busy",
+      "label": "pots.busy_tone",
+      "kind": "observable"
+    },
+    {
+      "id": "cci_release",
+      "label": "pots.cci_release",
+      "kind": "internal"
+    },
+    {
+      "id": "cco_release",
+      "label": "pots.cco_release",
+      "kind": "internal"
+    },
+    {
+      "id": "sso_release",
+      "label": "pots.sso_release",
+      "kind": "internal"
+    },
+    {
+      "id": "cco_release_ack",
+      "label": "pots.cco_release_ack",
+      "kind": "internal"
+    },
+    {
+      "id": "cci_release_ack",
+      "label": "pots.cci_release_ack",
+      "kind": "internal",
+      "fixed": "#pots-42"
+    },
+    {
+      "id": "ssi_release_ack",
+      "label": "pots.released",
+      "kind": "observable"
+    }
+  ],
+  "arcs": [
+    {
+      "from": "ssi_idle",
+      "to": "pots.off_hook"
+    },
+    {
+      "from": "pots.off_hook",
+      "to": "ssi_dialing"
+    },
+    {
+      "from": "ssi_dialing",
+      "to": "pots.digit"
+    },
+    {
+      "from": "pots.digit",
+      "to": "ssi_waiting"
+    },
+    {
+      "from": "pots.digit",
+      "to": "msg_setup"
+    },
+    {
+      "from": "cci_idle",
+      "to": "cci_route"
+    },
+    {
+      "from": "msg_setup",
+      "to": "cci_route"
+    },
+    {
+      "from": "cci_route",
+      "to": "cci_ringing"
+    },
+    {
+      "from": "cci_route",
+      "to": "msg_iam"
+    },
+    {
+      "from": "cco_idle",
+      "to": "cco_seize"
+    },
+    {
+      "from": "msg_iam",
+      "to": "cco_seize"
+    },
+    {
+      "from": "cco_seize",
+      "to": "cco_ringing"
+    },
+    {
+      "from": "cco_seize",
+      "to": "msg_seize"
+    },
+    {
+      "from": "sso_idle",
+      "to": "sso_ring"
+    },
+    {
+      "from": "msg_seize",
+      "to": "sso_ring"
+    },
+    {
+      "from": "sso_ring",
+      "to": "sso_ringing"
+    },
+    {
+      "from": "sso_ringing",
+      "to": "pots.answer"
+    },
+    {
+      "from": "pots.answer",
+      "to": "sso_talking"
+    },
+    {
+      "from": "pots.answer",
+      "to": "msg_answer"
+    },
+    {
+      "from": "cco_ringing",
+      "to": "cco_answer"
+    },
+    {
+      "from": "msg_answer",
+      "to": "cco_answer"
+    },
+    {
+      "from": "cco_answer",
+      "to": "cco_talking"
+    },
+    {
+      "from": "cco_answer",
+      "to": "msg_answer_cci"
+    },
+    {
+      "from": "cci_ringing",
+      "to": "cci_answer"
+    },
+    {
+      "from": "msg_answer_cci",
+      "to": "cci_answer"
+    },
+    {
+      "from": "cci_answer",
+      "to": "cci_talking"
+    },
+    {
+      "from": "cci_answer",
+      "to": "msg_talking_ssi"
+    },
+    {
+      "from": "ssi_waiting",
+      "to": "ssi_connect"
+    },
+    {
+      "from": "msg_talking_ssi",
+      "to": "ssi_connect"
+    },
+    {
+      "from": "ssi_connect",
+      "to": "ssi_talking"
+    },
+    {
+      "from": "ssi_talking",
+      "to": "pots.on_hook"
+    },
+    {
+      "from": "pots.on_hook",
+      "to": "ssi_releasing"
+    },
+    {
+      "from": "pots.on_hook",
+      "to": "msg_release"
+    },
+    {
+      "from": "cci_talking",
+      "to": "cci_release"
+    },
+    {
+      "from": "msg_release",
+      "to": "cci_release"
+    },
+    {
+      "from": "cci_release",
+      "to": "cci_releasing"
+    },
+    {
+      "from": "cci_release",
+      "to": "msg_release_cci"
+    },
+    {
+      "from": "cco_talking",
+      "to": "cco_release"
+    },
+    {
+      "from": "msg_release_cci",
+      "to": "cco_release"
+    },
+    {
+      "from": "cco_release",
+      "to": "cco_releasing"
+    },
+    {
+      "from": "cco_release",
+      "to": "msg_release_cco"
+    },
+    {
+      "from": "sso_talking",
+      "to": "sso_release"
+    },
+    {
+      "from": "msg_release_cco",
+      "to": "sso_release"
+    },
+    {
+      "from": "sso_release",
+      "to": "sso_idle"
+    },
+    {
+      "from": "sso_release",
+      "to": "msg_release_ack"
+    },
+    {
+      "from": "cco_releasing",
+      "to": "cco_release_ack"
+    },
+    {
+      "from": "msg_release_ack",
+      "to": "cco_release_ack"
+    },
+    {
+      "from": "cco_release_ack",
+      "to": "cco_idle"
+    },
+    {
+      "from": "cco_release_ack",
+      "to": "msg_release_done"
+    },
+    {
+      "from": "cci_releasing",
+      "to": "cci_release_ack"
+    },
+    {
+      "from": "msg_release_done",
+      "to": "cci_release_ack"
+    },
+    {
+      "from": "cci_release_ack",
+      "to": "cci_idle"
+    },
+    {
+      "from": "cci_release_ack",
+      "to": "msg_release_ssi"
+    },
+    {
+      "from": "ssi_releasing",
+      "to": "ssi_release_ack"
+    },
+    {
+      "from": "msg_release_ssi",
+      "to": "ssi_release_ack"
+    },
+    {
+      "from": "ssi_release_ack",
+      "to": "ssi_idle"
+    },
+    {
+      "from": "sso_ringing",
+      "to": "pots.busy"
+    },
+    {
+      "from": "pots.busy",
+      "to": "sso_busy"
+    },
+    {
+      "from": "pots.busy",
+      "to": "msg_busy"
+    },
+    {
+      "from": "cco_ringing",
+      "to": "cco_busy"
+    },
+    {
+      "from": "msg_busy",
+      "to": "cco_busy"
+    },
+    {
+      "from": "cco_busy",
+      "to": "cco_idle"
+    },
+    {
+      "from": "cco_busy",
+      "to": "msg_busy_cci"
+    },
+    {
+      "from": "cci_ringing",
+      "to": "cci_busy"
+    },
+    {
+      "from": "msg_busy_cci",
+      "to": "cci_busy"
+    },
+    {
+      "from": "cci_busy",
+      "to": "cci_idle"
+    },
+    {
+      "from": "cci_busy",
+      "to": "msg_busy_ssi"
+    },
+    {
+      "from": "ssi_waiting",
+      "to": "ssi_busy"
+    },
+    {
+      "from": "msg_busy_ssi",
+      "to": "ssi_busy"
+    },
+    {
+      "from": "ssi_busy",
+      "to": "ssi_idle"
+    },
+    {
+      "from": "cci_ringing",
+      "to": "pots.timeout_setup"
+    },
+    {
+      "from": "pots.timeout_setup",
+      "to": "pots_error"
+    },
+    {
+      "from": "sso_ringing",
+      "to": "pots.timeout_answer"
+    },
+    {
+      "from": "pots.timeout_answer",
+      "to": "pots_no_answer"
+    }
+  ],
+  "markings": {
+    "initial": [
+      {
+        "name": "idle",
+        "tokens": {
+          "ssi_idle": 1,
+          "cci_idle": 1,
+          "sso_idle": 1,
+          "cco_idle": 1
+        }
+      }
+    ],
+    "target": [
+      {
+        "name": "talking",
+        "tokens": {
+          "ssi_talking": 1,
+          "cci_talking": 1,
+          "sso_talking": 1,
+          "cco_talking": 1
+        }
+      },
+      {
+        "name": "busy",
+        "tokens": {
+          "ssi_idle": 1,
+          "cci_idle": 1,
+          "sso_busy": 1,
+          "cco_idle": 1
+        }
+      }
+    ],
+    "error": [
+      {
+        "name": "pots_error",
+        "match": "covers",
+        "tokens": {
+          "pots_error": 1
+        },
+        "policy": "once"
+      },
+      {
+        "name": "pots_no_answer",
+        "match": "covers",
+        "tokens": {
+          "pots_no_answer": 1
+        },
+        "policy": "once"
+      }
+    ]
+  }
+}

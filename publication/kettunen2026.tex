@@ -60,7 +60,7 @@
         \texttt{esa.kettunen@gmx.com}
        }
   
-\date{Draft of 28 November 2026 --- product version \texttt{v0.0.9}}
+\date{Draft of 30 November 2026 --- product version \texttt{v0.1.0}}
 
 \begin{document}
 
@@ -74,7 +74,7 @@ model-based testing, optimized for model coverage.  We define the
 class of nets the tool accepts (basically places with bounds, weighted
 arcs, inhibitor arcs), augmented with types and labels for transitions,
 several named initial markings, as well as target and error markings,
-milestones, rare transitions, and crash predictions. We also define
+milestones, rare transitions, crash predictions, and fixed claims. We also define
 the lazy reachability graph---the state space of the net---which the
 tool builds during testing, the coverage and target machinery that
 turns the graph into a testing plan, and the ant-colony optimisation
@@ -88,7 +88,7 @@ definitions are complemented by pseudo-code for graph generation, ant
 movement, pheromone updates and event selection.  Every definition is
 taken from the implementation, not invented for the paper; the default
 parameters quoted here are the ones in the source at version
-\texttt{v0.0.9}.
+\texttt{v0.1.0}.
 
 The tool is intended merely as a proof of concept but it also has some
 characteristics that show how model-based testing can be integrated into
@@ -340,6 +340,11 @@ The SUT may die while stepping $t$.  The crash class $c$ (always, often,
 sometimes, rare, random), an optional prior mean and a reproduction budget
 calibrate the credibility experiment that turns a probable crash into a
 confirmed one. \\
+$\mathsf{fixed}(t)$ &
+The modeller claims that the bug previously observed at $t$ is repaired; an
+optional reference names a bug-tracker item.  A spontaneous death attributed
+to $t$ refutes the claim and is reported.  The annotation changes no token
+game, no coverage and no graph fingerprint. \\
 $\mathsf{command}(t)$ &
 A shell command executed when a step of $t$ is certain; an optional place
 guard and an execution budget are part of the annotation. \\
@@ -360,6 +365,9 @@ recalls the belief set.  Crash predictions may also be attached to a named
 marking, in which case the markings matching it play the role of the
 predicted place.  A predicted crash is a \emph{target} until the reproduction
 experiment resolves it; only then does the catastrophe channel take over.
+A transition may carry at most one of $\mathsf{crash}$ and $\mathsf{fixed}$:
+the two are opposite claims about the same bug, and the loader refuses a
+specification that asserts both.
 
 \subsection{Belief sets}\label{sec:belief}
 
@@ -1410,6 +1418,19 @@ The examples shipped with the tool form a deliberate ladder.
         traced internal announcement, an unpredictable human step and a
         \texttt{covers} target that requires a real withdrawal.  It is
         discussed below.
+  \item \texttt{examples/pots.json} is the asynchronous example: the Plain
+        Old Telephone Service split into four processes (subscriber
+        signalling incoming and outgoing, call control incoming and
+        outgoing), 34 places and 22 transitions, with messages as places
+        between the processes, two subscriber outcomes (\texttt{talking},
+        \texttt{busy}) and two timeout errors.  Its simulated campaign covers
+        all 22 transitions in three runs; one transition carries a
+        $\mathsf{fixed}$ claim, which is metadata and changes no edge.
+  \item \texttt{contrib/file-server-locks.json} with the agent in
+        \texttt{examples/agents/file-server-agent.cpp} is the contributed
+        lock-contention model: 13 places, 12 transitions, an intentional
+        \texttt{fs-hung} deadlock and the good target \texttt{all-done}.  It
+        is part of the standard test suite, not of the ladder's argument.
   \item the four-machine ring in \texttt{tests/tst\_comm10k.cpp} is the scale
         model: four machines sharing four binary channels, exactly
         $5^4\cdot2^4=10{,}000$ markings and $64{,}000$ edges, with one goal
@@ -1586,7 +1607,7 @@ as useful as the plug-in's ability to realise them: the tracker sends the
 marking's name in \texttt{start\_run}, and a wrapper that ignores it can start
 the SUT in the wrong state while the belief is built from the model's marking.
 The ATM's cassette levels make the rotation observable in the log, but they
-cannot make a wrapper honest.  At version \texttt{v0.0.9} a plug-in can
+cannot make a wrapper honest.  At version \texttt{v0.1.0} a plug-in can
 advertise the names it can realise in its hello, and the tracker filters the
 rotation and refuses an explicit \texttt{--initial} outside the list (journal
 \S41); the capability is a promise, not a proof.  Second, PNML cannot restore
@@ -1709,6 +1730,29 @@ off-target region is derived from the graph, not from the log, so it is
 unaffected by either choice.  Neither channel is validated by the merge: the
 flags decide what is remembered, not what is true.
 
+\subsection{Crash, fixed, and the direction of a merge}
+
+A crash prediction $\mathsf{crash}(t)=c$ says that the SUT may still die at
+$t$; a fixed claim $\mathsf{fixed}(t)$ says that the bug observed there is
+repaired.  The claim is not a proof.  When a run $r$ ends in a spontaneous
+death and its attribution is $\tau(r)=t$, the report marks
+$\mathsf{fixed}(t)$ as disproved.  The refutation is one-sided: a clean run
+never proves a repair, it only fails to refute the claim.  The annotation is
+metadata, so the state space, the coverage counts and the fingerprint
+$\FNV(N)$ are unchanged by adding or removing it.
+
+The normal direction of an evolution is a crash prediction in the old
+specification and a fixed claim in the new one.  Since $\FNV(N)$ ignores both
+annotations, the fingerprint cannot see the change.  The comparison therefore
+inspects the pair of specifications: if $\mathsf{crash}(t)$ becomes
+$\mathsf{fixed}(t)$, or the reverse, it reports a \emph{crash/fixed swap} and
+refuses \texttt{--reuse-log}.  The reason is semantic rather than structural.
+The old pheromone teaches that $t$ leads to a catastrophe, while the new
+claim says it does not; merging the two would put the colony on both sides of
+the same statement.  The previous specification is needed for this decision,
+because the run log names the old crash site but not the annotation the new
+net gives the same transition.
+
 \subsection{Prelude and interlude}
 
 A step that belongs to the setup (a \emph{prelude}) or to a passage inside
@@ -1760,8 +1804,12 @@ campaign log record that it did.
         management record is wanted, \texttt{log\_file}.
   \item Choose a seed, a run limit and a budget for the question, and record
         the phase in the campaign log.
-  \item Before reusing pheromone, run the comparison and read both the
-        fingerprint verdict and the replay count.
+  \item Before reusing pheromone, run the comparison with the previous
+        specification and read the fingerprint verdict, the replay count and
+        any crash/fixed swap.
+  \item Do not merge pheromone across a crash/fixed swap.  The two labels are
+        opposite claims about the same bug; the comparison refuses the merge
+        for that reason.
   \item Treat coverage as necessary, not sufficient.  Every label change is a
         semantic claim; the specification writer and the programmer, not the
         colony, are responsible for it.
@@ -1839,7 +1887,7 @@ post-mortem machinery, the crash-credibility experiment, the temporal-logic
 open item and the command hooks are described in \texttt{journal.md} and
 \texttt{docs/PLUGIN\_PROTOCOL.md}.  The publication is intentionally
 implementation-faithful: the defaults and the edge cases quoted here are the
-ones in the source at \texttt{v0.0.9}.  If a definition here and the code ever
+ones in the source at \texttt{v0.1.0}.  If a definition here and the code ever
 disagree, the code is the ground truth and this document should be corrected.
 
 \section{Conclusion}

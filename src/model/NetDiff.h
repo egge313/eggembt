@@ -35,7 +35,12 @@ struct NetChange {
         MarkingRemoved,
         MarkingChanged,
         StrategyChanged,
-        MetadataChanged
+        MetadataChanged,
+        // DeepSeek V4.1 Flash: a transition changed from "crash" to "fixed"
+        // (or back). This is not an ordinary annotation edit: the two say
+        // opposite things about the same bug, so pheromone must not be merged
+        // across the change (doku section 46).
+        CrashFixedSwap
     };
 
     Kind kind;
@@ -62,6 +67,12 @@ struct NetDiff {
     // recorded run still replays depends on the observations it contains, and
     // the comparison cannot judge what the labels mean.
     bool graphCompatible() const { return oldFingerprint == newFingerprint; }
+
+    // DeepSeek V4.1 Flash: at least one transition swapped a "crash" label
+    // for a "fixed" one (or the other way round). The old campaign taught the
+    // opposite of what the new specification claims, so its pheromone must not
+    // be merged; `run --previous --reuse-log` refuses (doku section 46).
+    bool hasCrashFixedSwap() const { return count(NetChange::Kind::CrashFixedSwap) > 0; }
 
     std::size_t count(NetChange::Kind kind) const;
 };

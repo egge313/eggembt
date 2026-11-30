@@ -331,6 +331,10 @@ public:
     // Remembers which crash entry the open run's spontaneous death was
     // attributed to (written once, before endRun; goes into the run log).
     void recordCrashAttribution(std::string key);
+    // DeepSeek V4.1 Flash: adopts a recorded crash attribution into a
+    // restored run record, so a report can re-derive a disproved fixed claim
+    // from the log alone (doku section 46).
+    void adoptCrashAttribution(RunId id, std::string key);
     // The prediction's crash_dump request with its own max_dumps budget
     // (mirror of dumpAllowed). recordCrashDump counts the taken post-mortem.
     bool crashDumpAllowed(const std::string &key) const;

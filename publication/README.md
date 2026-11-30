@@ -3,7 +3,7 @@
 `kettunen2026.tex` is a self-contained LaTeX article that defines, in mathematical
 terms, the Petri nets, reachability graph, coverage and target machinery, the
 off-target region, the ant-colony equations (including the T-suffix layer) and
-the suggester score used by `eggembt` at version `v0.0.9`.  The definitions
+the suggester score used by `eggembt` at version `v0.1.0`.  The definitions
 follow the implementation; the final correspondence section maps every symbol
 to its source file.
 
@@ -34,7 +34,8 @@ tracked.
 
 - the net `N = (P, T, F, I, w, beta, ell, kappa)`: weighted ordinary and
   inhibitor arcs, place bounds, transition kinds and labels, initial, target
-  and error markings, milestones, rare transitions and crash predictions;
+  and error markings, milestones, rare transitions, crash predictions and
+  fixed claims;
 - the firing and bound-violation rules, and the full and lazily explored
   reachability graph, which is the state space of the net;
 - coverage, saturation and novelty;
@@ -47,9 +48,13 @@ tracked.
 - abstract algorithms for lazy graph generation, one ant's walk and choice,
   pheromone deposition and evaporation, and event selection with and without
   the colony;
-- an application chapter built from the journal's campaigns: the model ladder,
-  the ATM campaign, the fork benchmark, the evaporation and run-length
-  experiments, the rare hunt and the limits of the evidence;
+- an application chapter built from the journal's campaigns: the model ladder
+  (including the four-process POTS and the contributed lock model), the ATM
+  campaign, the fork benchmark, the evaporation and run-length experiments,
+  the rare hunt and the limits of the evidence;
+- a strategy chapter that separates structural from semantic compatibility,
+  states the one-sided refutation of a fixed claim, and explains why a
+  crash/fixed swap refuses a pheromone merge;
 - a table of default parameters and a symbol-to-code table.
 
 The engineering history behind the definitions, including the rename to

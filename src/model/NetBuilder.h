@@ -164,6 +164,34 @@ public:
         return *this;
     }
 
+    // DeepSeek V4.1 Flash: claim the bug at this transition fixed (the
+    // "fixed" annotation). The plain form says only "fixed": true; the other
+    // forms carry one or more bug-tracker references. build() does not check
+    // that "crash" is absent -- the loaders do.
+    NetBuilder &fixed(TransitionIndex t)
+    {
+        FixedClaim claim;
+        claim.plain = true;
+        net_.transitions.at(t).fixed = std::move(claim);
+        return *this;
+    }
+
+    NetBuilder &fixed(TransitionIndex t, std::string reference)
+    {
+        FixedClaim claim;
+        claim.references.push_back(std::move(reference));
+        net_.transitions.at(t).fixed = std::move(claim);
+        return *this;
+    }
+
+    NetBuilder &fixed(TransitionIndex t, std::vector<std::string> references)
+    {
+        FixedClaim claim;
+        claim.references = std::move(references);
+        net_.transitions.at(t).fixed = std::move(claim);
+        return *this;
+    }
+
     // GLM-5.3-Flash: attach a shell command hook to a transition (the
     // "command" key of the JSON). The transition must be visible to the
     // tester -- build() does not check that; the loaders do, mirroring

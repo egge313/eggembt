@@ -1139,6 +1139,26 @@ RunReport Session::runOnce(ISutPlugin &plugin)
             if (!deathAttribution.empty()) {
                 db_.recordCrashAttribution(deathAttribution);
                 db_.noteCrash(deathAttribution);
+                // DeepSeek V4.1 Flash: a spontaneous death at a transition that
+                // claims its bug fixed disproves the claim (doku section 46).
+                // Only an attribution to "t:<id>" counts; a death explained by
+                // a crash prediction or a predicted marking is that prediction's
+                // evidence, not a fixed claim's refutation.
+                if (lastT != kNoTransition
+                    && deathAttribution == "t:" + net_.transitions[lastT].id) {
+                    const Transition &deathTransition = net_.transitions[lastT];
+                    if (deathTransition.fixed) {
+                        FixedDisproof disproof;
+                        disproof.transition = deathTransition.id;
+                        disproof.label = deathTransition.label;
+                        disproof.plain = deathTransition.fixed->plain;
+                        disproof.references = deathTransition.fixed->references;
+                        rep.fixedDisproved.push_back(disproof);
+                        rep.notes.push_back("the crash disproves the fixed claim on '"
+                                            + disproof.transition + "' ("
+                                            + fixedText(*deathTransition.fixed) + ")");
+                    }
+                }
                 const CrashEntry *e = db_.findCrashEntry(deathAttribution);
                 rep.notes.push_back("the crash was attributed to " + deathAttribution
                                     + " (" + std::string(toString(e->status))

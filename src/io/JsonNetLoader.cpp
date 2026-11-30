@@ -287,6 +287,54 @@ void parseRareSpec(const JsonValue &v, const std::string &path, Diag &d, std::op
     out = spec;
 }
 
+// DeepSeek V4.1 Flash: the "fixed" annotation of a transition (doku section
+// 46), one of:
+//   true                       a plain claim that the bug is repaired
+//   "#deadbeef"                one bug-tracker ID or pointer
+//   ["#deadbeef", "#cafe"]     several references
+// Several "fixed" keys on the same transition are allowed and accumulate,
+// which is why the parser preserves duplicate object members (engine/Json.h).
+// Every reference must be a non-empty string. "fixed": false is inert, so a
+// generated specification can switch the annotation off without removing the
+// key.
+void parseFixedClaim(const JsonValue &o, const std::string &path, Diag &d,
+                     std::optional<FixedClaim> &out)
+{
+    FixedClaim claim;
+    bool seen = false;
+    const auto addReference = [&](const JsonValue &v, const std::string &where) {
+        if (!v.isString()) {
+            d.error(where, "must be a non-empty bug-tracker reference string");
+            return;
+        }
+        const std::string reference = v.asString();
+        if (reference.empty()) {
+            d.error(where, "must not be empty");
+            return;
+        }
+        claim.references.push_back(reference);
+    };
+    for (const auto &member : o.members()) {
+        if (member.first != "fixed")
+            continue;
+        seen = true;
+        const JsonValue &v = member.second;
+        if (v.isBool()) {
+            if (v.asBool())
+                claim.plain = true;
+        } else if (v.isString()) {
+            addReference(v, path);
+        } else if (v.isArray()) {
+            for (std::size_t i = 0; i < v.items().size(); ++i)
+                addReference(v.items()[i], at(path, i));
+        } else {
+            d.error(path, "must be true, a non-empty reference string, or an array of such strings");
+        }
+    }
+    if (seen && !claim.empty())
+        out = std::move(claim);
+}
+
 // GLM-5.3-Flash: the value of a transition's "command" key (Egge: "Run a
 // shell command synchronously or asynchronously when a transition fires."),
 // one of:
@@ -435,6 +483,7 @@ void parseTransitions(const JsonValue &root, Net &net, Diag &d)
                             "sync",     // DeepSeek V4.1 Flash: synchronized event
                             "rare",     // DeepSeek V4.1 Flash: the rare hunt
                             "prelude", "interlude",  // DeepSeek V4.1 Flash: doku section 45
+                            "fixed",    // DeepSeek V4.1 Flash: the fixed claim (doku section 46)
                             "policy", "target_hits"},
                         p, d);
 
@@ -634,6 +683,15 @@ void parseTransitions(const JsonValue &root, Net &net, Diag &d)
                     t.crashPrediction = cp;
             }
         }
+
+        // DeepSeek V4.1 Flash: "fixed" claims that a known bug at this
+        // transition has been repaired (doku section 46). It is metadata, not
+        // a target, and it is the opposite of a crash prediction: the loader
+        // refuses both on the same transition.
+        parseFixedClaim(o, sub(p, "fixed"), d, t.fixed);
+        if (t.fixed && t.crashPrediction)
+            d.error(p, "\"fixed\" and \"crash\" cannot both describe the same transition: "
+                      "the former says the bug is gone, the latter predicts it is still there");
 
         // GLM-5.3-Flash: "command" attaches a shell command to the transition
         // (Egge: "We may want invoke e.g. data oriented testing, during a

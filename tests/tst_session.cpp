@@ -2257,6 +2257,64 @@ static void testAnImplicitCrashEntryGrowsToItsBudget()
     CHECK(sameCrashEntry(entries[0], "t:a", CrashStatus::Exhausted, 6, 5, false));
 }
 
+// DeepSeek V4.1 Flash: a spontaneous death attributed to a transition whose
+// bug is claimed fixed disproves the claim (doku section 46). The report names
+// the transition and its bug-tracker references; a run without a death leaves
+// the claim alone.
+static void testASpontaneousCrashDisprovesAFixedClaim()
+{
+    NetBuilder b("fixed-disproof");
+    const auto s0 = b.place("s0");
+    const auto s1 = b.place("s1");
+    const auto go = b.transition("go", TransitionKind::Controllable, "go");
+    b.input(s0, go).output(go, s1);
+    b.fixed(go, "#pots-42");
+    b.initial("start", {{s0, 1}});
+    b.targetMarking("done", {{s1, 1}});
+    const Net net = b.build();
+
+    {
+        FakeSutOptions opt;
+        opt.crashAfterEvents = 1;
+        SessionConfig cfg = quick();
+        cfg.maxRuns = 1;
+        std::vector<PersistedRun> saved;
+        cfg.runSink = [&saved](const PersistedRun &r) { saved.push_back(r); };
+        Session session(net, cfg);
+        FakeSut sut(net, opt);
+        const RunReport r = session.runOnce(sut);
+        CHECK(r.outcome == RunOutcome::SutCrashed);
+        CHECK(r.fixedDisproved.size() == 1);
+        CHECK(r.fixedDisproved[0].transition == "go");
+        CHECK(r.fixedDisproved[0].label == "go");
+        CHECK(!r.fixedDisproved[0].plain);
+        CHECK((r.fixedDisproved[0].references == std::vector<std::string>{"#pots-42"}));
+        bool noted = false;
+        for (const std::string &n : r.notes)
+            noted = noted || contains(n, "disproves the fixed claim on 'go'");
+        CHECK(noted);
+
+        // The attribution travels with the run log, so a restored report
+        // finds the same crash site and the same disproved claim.
+        CHECK(saved.size() == 1);
+        CHECK(saved[0].crashAttribution == "t:go");
+        Session later(net, quick());
+        CHECK(later.restore(saved[0]).ok);
+        const RunRecord &restored = later.coverage().run(0);
+        CHECK(restored.outcome == RunOutcome::SutCrashed);
+        CHECK(restored.crashAttribution == "t:go");
+    }
+    {   // no death: the claim stands
+        SessionConfig cfg = quick();
+        cfg.maxRuns = 1;
+        Session session(net, cfg);
+        FakeSut sut(net, FakeSutOptions{});
+        const RunReport r = session.runOnce(sut);
+        CHECK(r.outcome != RunOutcome::SutCrashed);
+        CHECK(r.fixedDisproved.empty());
+    }
+}
+
 // A prediction with its own budget gives up there: the crashes up to the
 // budget are sought (attractive), the last one resolves the experiment as
 // exhausted (repellent), and the freed campaign walks home to completion.
@@ -3163,6 +3221,7 @@ int main()
         {"theEnvironmentFeedCountsOffersAndTakes", testTheEnvironmentFeedCountsOffersAndTakes},  // GLM-5.3-Flash
         {"aPredictedCrashIsCertainAtFirstHit", testAPredictedCrashIsCertainAtFirstHit},  // GLM-5.3-Flash
         {"anImplicitCrashEntryGrowsToItsBudget", testAnImplicitCrashEntryGrowsToItsBudget},  // GLM-5.3-Flash
+        {"aSpontaneousCrashDisprovesAFixedClaim", testASpontaneousCrashDisprovesAFixedClaim},  // DeepSeek V4.1 Flash
         {"anExhaustedPredictionCatastrophesThenReleases", testAnExhaustedPredictionCatastrophesThenReleases},  // GLM-5.3-Flash
         {"aNeverFiringPredictionResolvesUnobserved", testANeverFiringPredictionResolvesUnobserved},  // GLM-5.3-Flash
         {"aPredictedMarkingCrashIsAttributedToTheMarking", testAPredictedMarkingCrashIsAttributedToTheMarking},  // GLM-5.3-Flash

@@ -12,8 +12,14 @@ ATM=$EXAMPLES/atm.json
 # GLM-5.3-Flash: the PNML import example and the reference agent shim
 # (doku section 12, items 6 and 7). REF_AGENT is set by the CMake test
 # invocation; manual runs without it skip the reference-agent scenario.
+# DeepSeek V4.1 Flash: FILE_SERVER_AGENT is set the same way for the
+# contributed lock model below.
 PNML=$EXAMPLES/coffee-pnml.pnml
 AGENTMODEL=$EXAMPLES/agents/coffee.json
+# DeepSeek V4.1 Flash: the four-process POTS specification (TODO.md item 2)
+# and the contributed lock-contention model (TODO.md item 3).
+POTS=$EXAMPLES/pots.json
+FILE_SERVER=$EXAMPLES/../contrib/file-server-locks.json
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/eggembt-cli-test.XXXXXX") || exit 99
 BG_PIDS=""
@@ -43,7 +49,7 @@ hasnt() { ! grep -q -- "$1" "$TMP/out" || fail "output unexpectedly has \"$1\"";
 
 begin version
 # DeepSeek V4.1 Flash: the version follows the git branch (doku section 20).
-run 0 "$EGGEMBT" version && has "^eggembt v0[.]0[.]9$"
+run 0 "$EGGEMBT" version && has "^eggembt v0[.]1[.]0$"
 
 # GLM-5.3-Flash: the credits, byte for byte as Egge asked for them.
 begin credits
@@ -78,6 +84,24 @@ run 0 "$EGGEMBT" check "$ELEVATOR" --no-explore && hasnt "Reachability graph"
 run 0 "$EGGEMBT" check "$HEARTBEAT" && has "livelocks): 1" && has "initial marking lies inside"
 run 2 "$EGGEMBT" check "$HEARTBEAT" --strict && has "--strict"
 run 2 "$EGGEMBT" check "$TMP/does-not-exist.json" && has "cannot open"
+
+begin pots
+# DeepSeek V4.1 Flash: TODO.md item 2 -- the Plain Old Telephone System. Four
+# asynchronous processes (SSI, CCI, SSO, CCO), their local states and the
+# messages between them; both subscriber outcomes and both timeout errors are
+# reachable, and the one transition marked fixed carries a bug reference.
+run 0 "$EGGEMBT" check "$POTS" --no-color \
+    && has "34 places" && has "22 transitions" && has "deadlocks: 0" \
+    && has "talking, busy" && has "pots_error, pots_no_answer"
+run 0 "$EGGEMBT" run "$POTS" --simulate --sim-seed 5 --max-runs 80 --quiescence 40 --no-color \
+    && has "coverage complete" && has "transitions  22 of 22" \
+    && has "pots_error" && has "pots_no_answer"
+# The fixed claim is metadata: it does not change the reachability graph, and
+# a clean simulated campaign must not pretend to disprove it.
+run 0 "$EGGEMBT" run "$POTS" --simulate --sim-seed 5 --max-runs 80 --quiescence 40 --quiet \
+    --json "$TMP/pots.json"
+grep -qF '"fixed_disproved":[]' "$TMP/pots.json" \
+    || fail "a clean POTS campaign should report no disproved claim"
 
 # GLM-5.3-Flash: PNML import (doku section 12, item 6). The tool recognises
 # the file by its first byte, imports the eggembt toolspecific conventions and
@@ -385,6 +409,33 @@ run 0 "$EGGEMBT" run "$TMP/plain.json" --simulate --sim-seed 5 --sim-crash-after
     && has "the ant colony marked the crash site as repellent" \
     && has "t:back      implicit    exhausted  6         5        -"
 
+begin fixed-claim-disproof
+# DeepSeek V4.1 Flash: TODO.md item 1 -- a spontaneous crash at a transition
+# whose bug is claimed fixed disproves the claim. The finding appears in the
+# campaign, in the run JSON and in a report rebuilt from the run log.
+cat >"$TMP/fixed.json" <<'EOF'
+{"version":1,"name":"fixed-disproof",
+ "places":[{"id":"a"},{"id":"b"}],
+ "transitions":[{"id":"go","label":"go","kind":"controllable","fixed":"#bug-1"},
+                {"id":"done","label":"done","kind":"controllable"}],
+ "arcs":[{"from":"a","to":"go"},{"from":"go","to":"b"},
+         {"from":"b","to":"done"},{"from":"done","to":"a"}],
+ "markings":{"initial":[{"name":"start","tokens":{"a":1}}],
+             "target":[{"name":"visited","tokens":{"b":1}}]}}
+EOF
+rm -f "$TMP/fixed.jsonl"
+run 0 "$EGGEMBT" run "$TMP/fixed.json" --simulate --sim-seed 5 --sim-crash-after 1 \
+    --max-runs 2 --quiescence 40 --log "$TMP/fixed.jsonl" \
+    --json "$TMP/fixed-out.json" --no-color \
+    && has "fixed disproved go (go): fixed #bug-1" \
+    && has "Fixed claims disproved" \
+    && has "the crash disproves the fixed claim on 'go' (#bug-1)"
+grep -qF '"fixed_disproved":[{"transition":"go","label":"go","fixed":false,"references":["#bug-1"]}]' \
+    "$TMP/fixed-out.json" || fail "run json lacks the disproved fixed claim"
+run 0 "$EGGEMBT" report "$TMP/fixed.json" --log "$TMP/fixed.jsonl" --no-color \
+    && has "Fixed claims disproved" \
+    && has "transition 'go' (go)  fixed #bug-1  attributed to t:go"
+
 begin command-hooks
 # GLM-5.3-Flash: the command hooks (doku section 18). A synchronous hook's
 # output is captured into the run record, an asynchronous one is launched and
@@ -544,6 +595,22 @@ if [ -n "$REF_AGENT" ] && [ -x "$REF_AGENT" ]; then
         && has "eggembt-ref-agent" && has "coverage complete" && has "transitions  6 of 6"
 else
     echo "skipped: REF_AGENT not set"
+fi
+
+begin file-server-locks
+# DeepSeek V4.1 Flash: TODO.md item 3 -- the contributed lock-contention
+# model and its C++ SUT agent are exercised by the standard test. The model
+# has an intentional deadlock (fs-hung) and the agent's run must reach the
+# good target 'all-done'. Skipped only when the agent was not built.
+run 0 "$EGGEMBT" check "$FILE_SERVER" --no-color \
+    && has "13 places" && has "12 transitions" && has "deadlocks: 1" \
+    && has "target markings:  all-done" && has "error markings:   fs-hung"
+if [ -n "$FILE_SERVER_AGENT" ] && [ -x "$FILE_SERVER_AGENT" ]; then
+    run 0 "$EGGEMBT" run "$FILE_SERVER" --agent "$FILE_SERVER_AGENT" \
+        --quiescence 40 --max-runs 20 --log-file "$TMP/file-server.jsonl" --no-color \
+        && has "the good target marking 'all-done' was reached"
+else
+    echo "skipped: FILE_SERVER_AGENT not set"
 fi
 
 begin agent-that-cannot-be-started
@@ -834,6 +901,46 @@ run 0 "$EGGEMBT" diff "$TMP/specs/old.json" "$TMP/specs/structural.json" --no-co
     && has "reachability graph: changed" && has "+ place s2" && has "+ transition more"
 run 2 "$EGGEMBT" run "$TMP/specs/new.json" --simulate --reuse-log "$TMP/specs/old-runs.jsonl" \
     && has "--reuse-log needs --previous"
+
+begin crash-fixed-swap
+# DeepSeek V4.1 Flash: TODO.md item 1 -- the normal case is a bug that was
+# predicted to crash in the previous specification and is claimed fixed in the
+# new one. The two labels say opposite things, so the comparison reports the
+# swap prominently and refuses to merge the older pheromone.
+cat >"$TMP/specs/swap-old.json" <<'EOF'
+{"version":1,"name":"swap","spec_version":"1.0","sut_version":"sut-1",
+ "places":[{"id":"ready"},{"id":"over"}],
+ "transitions":[{"id":"go","label":"go","kind":"controllable",
+                 "crash":{"class":"always","crash_dump":"snapshot","max_dumps":1}},
+                {"id":"finish","label":"finish","kind":"controllable"}],
+ "arcs":[{"from":"ready","to":"go"},{"from":"go","to":"ready"},
+         {"from":"ready","to":"finish"},{"from":"finish","to":"over"}],
+ "markings":{"initial":[{"name":"start","tokens":{"ready":1}}],
+             "target":[{"name":"done","tokens":{"over":1}}]}}
+EOF
+cat >"$TMP/specs/swap-new.json" <<'EOF'
+{"version":1,"name":"swap","spec_version":"2.0","sut_version":"sut-2",
+ "places":[{"id":"ready"},{"id":"over"}],
+ "transitions":[{"id":"go","label":"go","kind":"controllable","fixed":"#swap-1"},
+                {"id":"finish","label":"finish","kind":"controllable"}],
+ "arcs":[{"from":"ready","to":"go"},{"from":"go","to":"ready"},
+         {"from":"ready","to":"finish"},{"from":"finish","to":"over"}],
+ "markings":{"initial":[{"name":"start","tokens":{"ready":1}}],
+             "target":[{"name":"done","tokens":{"over":1}}]}}
+EOF
+run 0 "$EGGEMBT" diff "$TMP/specs/swap-old.json" "$TMP/specs/swap-new.json" --no-color \
+    && has "Crash/fixed swap" && has "--reuse-log refuses" \
+    && has 'crash/fixed swap go: crash "class always, dump snapshot, max dumps 1" -> fixed "#swap-1"'
+run 0 "$EGGEMBT" diff "$TMP/specs/swap-old.json" "$TMP/specs/swap-new.json" \
+    --json "$TMP/specs/swap.json" --quiet
+grep -qF '"crash_fixed_swap":true' "$TMP/specs/swap.json" \
+    || fail "diff json lacks the crash/fixed swap flag"
+rm -f "$TMP/specs/swap-runs.jsonl"
+run 0 "$EGGEMBT" run "$TMP/specs/swap-old.json" --simulate --seed 7 --sim-seed 3 \
+    --max-runs 2 --quiescence 40 --log "$TMP/specs/swap-runs.jsonl" --quiet
+run 2 "$EGGEMBT" run "$TMP/specs/swap-new.json" --simulate \
+    --previous "$TMP/specs/swap-old.json" --reuse-log "$TMP/specs/swap-runs.jsonl" \
+    --no-color && has "--reuse-log refused" && has "must not be merged"
 
 begin merge-channels
 # DeepSeek V4.1 Flash: merge only the good or only the bad pheromone channel

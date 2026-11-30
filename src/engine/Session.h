@@ -206,6 +206,19 @@ struct SessionConfig {
     std::function<void(const RunReport &)> progress;
 };
 
+// DeepSeek V4.1 Flash: a "fixed" claim the SUT itself disproved. A
+// spontaneous death is attributed to the transition of the last credited step
+// (or to a crash prediction); when that transition carries a fixed claim, the
+// crash is evidence that the bug is still there, and every report says so
+// (doku section 46). The references are copied from the claim so the report
+// still names the bug tracker entry after the model has moved on.
+struct FixedDisproof {
+    std::string transition;             // transition id
+    std::string label;                  // its label, empty when it has none
+    bool plain = false;                 // the claim was "fixed": true
+    std::vector<std::string> references;  // the bug-tracker references, if any
+};
+
 struct RunReport {
     RunId id = kNoRun;
     RunOutcome outcome = RunOutcome::Aborted;
@@ -214,6 +227,10 @@ struct RunReport {
     std::size_t stimuli = 0;                 // inputs sent
     std::size_t dumps = 0;                   // post-mortems collected
     std::vector<std::string> errorsReached;  // names of error markings the SUT was certainly in
+
+    // DeepSeek V4.1 Flash: fixed claims this run's spontaneous crash disproved
+    // (doku section 46). Empty for every ordinary run.
+    std::vector<FixedDisproof> fixedDisproved;
 
     // GLM-5.3-Flash: labels of milestone transitions the SUT certainly stepped
     // in this run (mirror of errorsReached; a milestone is a success, so the

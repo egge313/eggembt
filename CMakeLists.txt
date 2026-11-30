@@ -124,6 +124,13 @@ target_link_libraries(eggembt PRIVATE mbt_agent mbt_core)
 add_executable(ref-agent examples/agents/ref_agent.cpp)
 target_link_libraries(ref-agent PRIVATE mbt_agent)
 
+# DeepSeek V4.1 Flash: the Kimi/Copilot contribution -- a second, larger SUT
+# agent for the lock-contention model in contrib/file-server-locks.json. It
+# is built and exercised by the cli test, so the contribution is part of the
+# standard suite (TODO.md item 3).
+add_executable(file-server-agent examples/agents/file-server-agent.cpp)
+target_link_libraries(file-server-agent PRIVATE mbt_agent)
+
 # Engine tests (plain C++, no Qt, no network at run time)
 foreach(t tst_engine tst_coverage tst_belief tst_livelock tst_suggest tst_ants tst_async tst_overlap tst_crash)
     # DeepSeek V4.1 Flash: tst_pheromone is added below (it needs a plug-in, hence mbt_engine
@@ -215,4 +222,5 @@ add_test(NAME cli_test
         "EGGEMBT=$<TARGET_FILE:eggembt>"
         "EXAMPLES=${CMAKE_CURRENT_SOURCE_DIR}/examples"
         "REF_AGENT=$<TARGET_FILE:ref-agent>"
+        "FILE_SERVER_AGENT=$<TARGET_FILE:file-server-agent>"
         sh ${CMAKE_CURRENT_SOURCE_DIR}/cli_test.sh)

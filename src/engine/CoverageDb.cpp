@@ -340,6 +340,12 @@ void CoverageDb::recordCrashAttribution(std::string key)
     runs_.back().crashAttribution = std::move(key);
 }
 
+void CoverageDb::adoptCrashAttribution(RunId id, std::string key)
+{
+    if (id < runs_.size())
+        runs_[id].crashAttribution = std::move(key);
+}
+
 // GLM-5.3-Flash: restore/replay adopts the recorded hook executions (see
 // RunLog.h): the evidence travels with the run, the commands are not
 // re-executed.

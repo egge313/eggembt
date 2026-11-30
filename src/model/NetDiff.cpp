@@ -108,6 +108,33 @@ std::string rareText(const std::optional<RareSpec> &rare)
     return out.str();
 }
 
+std::string fixedTextOf(const std::optional<FixedClaim> &claim)
+{
+    return claim ? fixedText(*claim) : std::string("none");
+}
+
+// DeepSeek V4.1 Flash: the crash/fixed swap is the one annotation change
+// that forbids a pheromone merge (doku section 46). It is a swap only when
+// BOTH labels change and each side names one of the two: a crash prediction
+// removed without a fixed claim, or a fixed claim removed without a crash
+// prediction, is an ordinary edit.
+bool crashFixedSwap(const Transition &a, const Transition &b)
+{
+    const bool oldCrash = a.crashPrediction.has_value();
+    const bool newCrash = b.crashPrediction.has_value();
+    const bool oldFixed = a.fixed.has_value();
+    const bool newFixed = b.fixed.has_value();
+    return oldCrash != newCrash && oldFixed != newFixed
+           && (oldCrash || oldFixed) && (newCrash || newFixed);
+}
+
+std::string crashFixedSwapText(const Transition &a, const Transition &b)
+{
+    if (a.crashPrediction && b.fixed)
+        return "crash \"" + crashText(a.crashPrediction) + "\" -> fixed \"" + fixedText(*b.fixed) + "\"";
+    return "fixed \"" + fixedTextOf(a.fixed) + "\" -> crash \"" + crashText(b.crashPrediction) + "\"";
+}
+
 using CanonicalArc = std::pair<std::string, TokenCount>;
 
 std::vector<CanonicalArc> canonicalArcs(const Net &net, const std::vector<WeightedArc> &arcs)
@@ -166,6 +193,10 @@ void compareTransition(const Net &oldNet, const Net &newNet, const Transition &a
     if (crashText(a.crashPrediction) != crashText(b.crashPrediction))
         details.push_back("crash prediction " + crashText(a.crashPrediction) + " -> "
                           + crashText(b.crashPrediction));
+    if ((a.fixed ? fixedText(*a.fixed) : std::string("none"))
+        != (b.fixed ? fixedText(*b.fixed) : std::string("none")))
+        details.push_back("fixed " + (a.fixed ? fixedText(*a.fixed) : std::string("none")) + " -> "
+                          + (b.fixed ? fixedText(*b.fixed) : std::string("none")));
     if (commandText(oldNet, a.command) != commandText(newNet, b.command))
         details.push_back("command " + commandText(oldNet, a.command) + " -> " + commandText(newNet, b.command));
     if (rareText(a.rare) != rareText(b.rare))
@@ -271,6 +302,7 @@ const char *toString(NetChange::Kind kind)
     case NetChange::Kind::MarkingChanged:    return "marking_changed";
     case NetChange::Kind::StrategyChanged:   return "strategy_changed";
     case NetChange::Kind::MetadataChanged:   return "metadata_changed";
+    case NetChange::Kind::CrashFixedSwap:    return "crash_fixed_swap";
     }
     return "metadata_changed";
 }
@@ -329,6 +361,18 @@ NetDiff diffNets(const Net &oldNet, const Net &newNet)
         }
         std::vector<std::string> details;
         compareTransition(oldNet, newNet, *entry.second, *it->second, details);
+        if (crashFixedSwap(*entry.second, *it->second)) {
+            // State the swap once, as its own kind; the generic crash/fixed
+            // detail strings would only repeat it.
+            details.erase(std::remove_if(details.begin(), details.end(),
+                                         [](const std::string &d) {
+                                             return d.rfind("crash prediction ", 0) == 0
+                                                    || d.rfind("fixed ", 0) == 0;
+                                         }),
+                          details.end());
+            diff.changes.push_back({NetChange::Kind::CrashFixedSwap, entry.first,
+                                    crashFixedSwapText(*entry.second, *it->second)});
+        }
         if (!details.empty())
             diff.changes.push_back({NetChange::Kind::TransitionChanged, entry.first, join(details, "; ")});
     }

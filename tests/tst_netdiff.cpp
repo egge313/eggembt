@@ -162,6 +162,81 @@ struct TstNetDiff {
         T_VERIFY(hasChange(diff, NetChange::Kind::TransitionChanged, "t", "pheromone role normal -> prelude"));
     }
 
+    // DeepSeek V4.1 Flash: a crash/fixed swap is the annotation change that
+    // forbids a pheromone merge (doku section 46). It gets its own kind, and
+    // the generic crash/fixed detail is not repeated.
+    void crashToFixedSwapIsReported()
+    {
+        std::string oldDoc = kBase;
+        oldDoc.replace(oldDoc.find("\"kind\": \"controllable\""),
+                       std::string("\"kind\": \"controllable\"").size(),
+                       "\"kind\": \"controllable\", \"crash\": \"always\"");
+        std::string newDoc = kBase;
+        newDoc.replace(newDoc.find("\"kind\": \"controllable\""),
+                       std::string("\"kind\": \"controllable\"").size(),
+                       "\"kind\": \"controllable\", \"fixed\": \"#pots-42\"");
+        const std::optional<Net> oldNet = load(oldDoc);
+        const std::optional<Net> newNet = load(newDoc);
+        T_VERIFY(oldNet.has_value() && newNet.has_value());
+        const NetDiff diff = diffNets(*oldNet, *newNet);
+        T_VERIFY(diff.hasCrashFixedSwap());
+        T_COMPARE(diff.count(NetChange::Kind::CrashFixedSwap), std::size_t(1));
+        T_COMPARE(diff.count(NetChange::Kind::TransitionChanged), std::size_t(0));
+        T_VERIFY(hasChange(diff, NetChange::Kind::CrashFixedSwap, "t", "#pots-42"));
+        T_VERIFY(hasChange(diff, NetChange::Kind::CrashFixedSwap, "t", "crash"));
+    }
+
+    void fixedToCrashSwapIsReported()
+    {
+        std::string oldDoc = kBase;
+        oldDoc.replace(oldDoc.find("\"kind\": \"controllable\""),
+                       std::string("\"kind\": \"controllable\"").size(),
+                       "\"kind\": \"controllable\", \"fixed\": \"#4711\"");
+        std::string newDoc = kBase;
+        newDoc.replace(newDoc.find("\"kind\": \"controllable\""),
+                       std::string("\"kind\": \"controllable\"").size(),
+                       "\"kind\": \"controllable\", \"crash\": \"sometimes\"");
+        const std::optional<Net> oldNet = load(oldDoc);
+        const std::optional<Net> newNet = load(newDoc);
+        T_VERIFY(oldNet.has_value() && newNet.has_value());
+        const NetDiff diff = diffNets(*oldNet, *newNet);
+        T_VERIFY(diff.hasCrashFixedSwap());
+        T_VERIFY(hasChange(diff, NetChange::Kind::CrashFixedSwap, "t", "sometimes"));
+    }
+
+    void ordinaryFixedChangesAreNotSwaps()
+    {
+        std::string oldDoc = kBase;
+        oldDoc.replace(oldDoc.find("\"kind\": \"controllable\""),
+                       std::string("\"kind\": \"controllable\"").size(),
+                       "\"kind\": \"controllable\", \"fixed\": \"#4711\"");
+        std::string newDoc = kBase;
+        newDoc.replace(newDoc.find("\"kind\": \"controllable\""),
+                       std::string("\"kind\": \"controllable\"").size(),
+                       "\"kind\": \"controllable\", \"fixed\": \"#4712\"");
+        const std::optional<Net> oldNet = load(oldDoc);
+        const std::optional<Net> newNet = load(newDoc);
+        T_VERIFY(oldNet.has_value() && newNet.has_value());
+        const NetDiff diff = diffNets(*oldNet, *newNet);
+        T_VERIFY(!diff.hasCrashFixedSwap());
+        T_COMPARE(diff.count(NetChange::Kind::TransitionChanged), std::size_t(1));
+        T_VERIFY(hasChange(diff, NetChange::Kind::TransitionChanged, "t", "fixed #4711 -> #4712"));
+    }
+
+    void removingACrashWithoutAFixedClaimIsNotASwap()
+    {
+        std::string oldDoc = kBase;
+        oldDoc.replace(oldDoc.find("\"kind\": \"controllable\""),
+                       std::string("\"kind\": \"controllable\"").size(),
+                       "\"kind\": \"controllable\", \"crash\": \"always\"");
+        const std::optional<Net> oldNet = load(oldDoc);
+        T_VERIFY(oldNet.has_value());
+        const NetDiff diff = diffNets(*oldNet, base());
+        T_VERIFY(!diff.hasCrashFixedSwap());
+        T_COMPARE(diff.count(NetChange::Kind::TransitionChanged), std::size_t(1));
+        T_VERIFY(hasChange(diff, NetChange::Kind::TransitionChanged, "t", "crash prediction"));
+    }
+
     void strategyChangeIsReportedAndCompatible()
     {
         std::string doc = kBase;
@@ -181,6 +256,8 @@ struct TstNetDiff {
                   std::string("transition_changed"));
         T_COMPARE(std::string(toString(NetChange::Kind::MetadataChanged)),
                   std::string("metadata_changed"));
+        T_COMPARE(std::string(toString(NetChange::Kind::CrashFixedSwap)),
+                  std::string("crash_fixed_swap"));
     }
 };
 
@@ -192,6 +269,10 @@ int main()
     T_RUN(TstNetDiff, structuralChangesBreakCompatibility);
     T_RUN(TstNetDiff, markingChangesAreReported);
     T_RUN(TstNetDiff, pheromoneRoleChangeIsReportedAndCompatible);
+    T_RUN(TstNetDiff, crashToFixedSwapIsReported);  // DeepSeek V4.1 Flash
+    T_RUN(TstNetDiff, fixedToCrashSwapIsReported);  // DeepSeek V4.1 Flash
+    T_RUN(TstNetDiff, ordinaryFixedChangesAreNotSwaps);  // DeepSeek V4.1 Flash
+    T_RUN(TstNetDiff, removingACrashWithoutAFixedClaimIsNotASwap);  // DeepSeek V4.1 Flash
     T_RUN(TstNetDiff, strategyChangeIsReportedAndCompatible);
     T_RUN(TstNetDiff, changeKindNamesAreMachineReadable);
     return T_SUMMARY();

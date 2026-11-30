@@ -1,0 +1,103 @@
+{
+  "version": 1,
+  "name": "file-server-locks",
+  "spec_version": "1.0",
+  "sut_version": "fsd-2.4.1",
+  "log_file": "file-server.campaign.jsonl",
+
+  "strategy": {"goals": "balanced", "errors": "seek"},
+
+  "places": [
+    {"id": "a_idle"},
+    {"id": "b_idle"},
+    {"id": "f1_free", "bound": 1},
+    {"id": "f2_free", "bound": 1},
+    {"id": "a_holds_f1"},
+    {"id": "b_holds_f2"},
+    {"id": "a_waits_f2"},
+    {"id": "b_waits_f1"},
+    {"id": "a_writing"},
+    {"id": "b_writing"},
+    {"id": "a_finished"},
+    {"id": "b_finished"},
+    {"id": "fs_hung", "bound": 1}
+  ],
+
+  "transitions": [
+    {"id": "req_a_f1", "label": "a.request.lock.f1", "kind": "controllable"},
+    {"id": "req_b_f2", "label": "b.request.lock.f2", "kind": "controllable"},
+    {"id": "req_a_f2", "label": "a.request.lock.f2", "kind": "controllable"},
+    {"id": "req_b_f1", "label": "b.request.lock.f1", "kind": "controllable"},
+
+    {"id": "grant_a_f2", "label": "lock.f2.granted.a", "kind": "observable", "milestone": true},
+    {"id": "grant_b_f1", "label": "lock.f1.granted.b", "kind": "observable", "milestone": true},
+
+    {"id": "fs_write_a",     "label": "fs.write.complete.a", "kind": "observable"},
+    {"id": "fs_write_b",     "label": "fs.write.complete.b", "kind": "observable"},
+    {"id": "fs_write_a_1",   "label": "fs.write.f1.complete.a", "kind": "observable"},
+    {"id": "fs_write_b_2",   "label": "fs.write.f2.complete.b", "kind": "observable"},
+
+    {"id": "fs_timeout_a", "label": "fs.write.timeout.a", "kind": "observable",
+     "rare": {"p": 0.02, "attempts": 30, "wait-for": 2000}},
+    {"id": "fs_timeout_b", "label": "fs.write.timeout.b", "kind": "observable",
+     "rare": {"p": 0.02, "attempts": 30, "wait-for": 2000}}
+  ],
+
+  "arcs": [
+    {"from": "a_idle",  "to": "req_a_f1"},  {"from": "f1_free", "to": "req_a_f1"},
+    {"from": "req_a_f1", "to": "a_holds_f1"},
+
+    {"from": "b_idle",  "to": "req_b_f2"},  {"from": "f2_free", "to": "req_b_f2"},
+    {"from": "req_b_f2", "to": "b_holds_f2"},
+
+    {"from": "a_holds_f1", "to": "req_a_f2"},
+    {"from": "req_a_f2", "to": "a_waits_f2"},
+
+    {"from": "b_holds_f2", "to": "req_b_f1"},
+    {"from": "req_b_f1", "to": "b_waits_f1"},
+
+    {"from": "a_waits_f2", "to": "grant_a_f2"}, {"from": "f2_free", "to": "grant_a_f2"},
+    {"from": "grant_a_f2", "to": "a_writing"},
+
+    {"from": "b_waits_f1", "to": "grant_b_f1"}, {"from": "f1_free", "to": "grant_b_f1"},
+    {"from": "grant_b_f1", "to": "b_writing"},
+
+    {"from": "a_writing", "to": "fs_write_a"},
+    {"from": "fs_write_a", "to": "a_finished"},
+    {"from": "fs_write_a", "to": "f1_free"}, {"from": "fs_write_a", "to": "f2_free"},
+
+    {"from": "b_writing", "to": "fs_write_b"},
+    {"from": "fs_write_b", "to": "b_finished"},
+    {"from": "fs_write_b", "to": "f1_free"}, {"from": "fs_write_b", "to": "f2_free"},
+
+    {"from": "a_holds_f1", "to": "fs_write_a_1"},
+    {"from": "fs_write_a_1", "to": "a_finished"},
+    {"from": "fs_write_a_1", "to": "f1_free"},
+
+    {"from": "b_holds_f2", "to": "fs_write_b_2"},
+    {"from": "fs_write_b_2", "to": "b_finished"},
+    {"from": "fs_write_b_2", "to": "f2_free"},
+
+    {"from": "a_writing", "to": "fs_timeout_a"},
+    {"from": "fs_timeout_a", "to": "fs_hung"},
+
+    {"from": "b_writing", "to": "fs_timeout_b"},
+    {"from": "fs_timeout_b", "to": "fs_hung"}
+  ],
+
+  "markings": {
+    "initial": [
+      {"name": "start", "tokens": {"a_idle": 1, "b_idle": 1, "f1_free": 1, "f2_free": 1}}
+    ],
+    "target": [
+      {"name": "all-done", "intentional": true,
+       "tokens": {"a_finished": 1, "b_finished": 1, "f1_free": 1, "f2_free": 1}}
+    ],
+    "error": [
+      {"name": "fs-hung", "match": "covers", "tokens": {"fs_hung": 1},
+       "policy": "until_covered", "target_hits": 1,
+       "crash": {"class": "rare", "p": 0.2, "attempts": 8,
+                 "crash_dump": "snapshot", "max_dumps": 2}}
+    ]
+  }
+}

@@ -40,6 +40,11 @@
 // reuse across versions, one-channel merges, and the prelude/interlude marker
 // (journal §§42--46). The publication gains the test-strategy chapter, and
 // the user manual gains the practical record and evolution sections.
+//
+// v0.1.0 (30 November 2026): the "fixed" transition claim and its disproval
+// by a spontaneous crash, the crash/fixed swap that refuses a pheromone
+// merge, the four-process POTS specification, and the contributed
+// file-server lock model in the standard test suite (journal §48).
 #pragma once
 
-#define EGGEMBT_VERSION "v0.0.9"
+#define EGGEMBT_VERSION "v0.1.0"

@@ -41,11 +41,18 @@ public:
     // Object members in insertion order (empty for non-objects).
     const std::vector<std::pair<std::string, JsonValue>> &members() const { return members_; }
 
-    // Objects: the value for `key`, or nullptr (also for non-objects).
+    // Objects: the value for `key`, or nullptr (also for non-objects). When a
+    // key occurs several times (the parser preserves duplicates, see add()),
+    // the LAST occurrence is returned: that is the member a reader that
+    // collapses duplicates would have kept.
     const JsonValue *find(const std::string &key) const;
 
-    // Building. set() on an object replaces an existing key; push() appends to an array.
+    // Building. set() on an object replaces an existing key and drops any
+    // earlier duplicate of it; add() always appends a member, so a repeated
+    // key survives a parse/write round trip (the "fixed" annotation allows
+    // several occurrences); push() appends to an array.
     JsonValue &set(const std::string &key, JsonValue value);
+    JsonValue &add(const std::string &key, JsonValue value);
     JsonValue &push(JsonValue value);
 
     std::string dump() const;  // compact, single line

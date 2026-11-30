@@ -1107,3 +1107,60 @@ The product version is now `v0.0.9` to match the branch: `src/Version.h`,
 `publication/README.md` all agree. The suite is 20 CTest entries, 19 unit
 suites (320 tests) and 49 CLI scenarios, all green. `journal.md` §§42--47
 record the work.
+
+### DeepSeek V4.1 Flash — v0.1.0: fixed claims, the POTS, and a contributed SUT
+
+A transition can now carry a `"fixed"` claim: `true`, a bug-tracker
+reference such as `"#deadbeef"`, an array of references, or repeated
+`"fixed"` keys. The loader keeps every reference, rejects an empty one and
+refuses `"fixed"` together with `"crash"`, because the two are opposite
+claims about the same bug. The writer round-trips the claim as `true` or as
+repeated keys. `JsonValue` now preserves duplicate object members, so the
+repeated-key form survives parsing; `find` returns the last match and `set`
+collapses duplicates.
+
+A spontaneous SUT death attributed to a transition with a fixed claim
+refutes the claim. The run reports `fixed disproved`, the campaign prints a
+**Fixed claims disproved** table, and the run JSON carries `fixed_disproved`.
+`report` over a run log shows the same table: the crash attribution now
+travels into the restored run record, not only into the crash experiment
+rebuild. A clean run does not prove a repair, it only fails to refute it.
+
+The comparison detects the normal evolution from `"crash"` to `"fixed"` (and
+the reverse) even though the graph fingerprint ignores both annotations. It
+reports a **crash/fixed swap** before the change list and
+`run --previous OLD --reuse-log LOG` exits 2 instead of merging: the old
+pheromone teaches a catastrophe, the new claim says it is gone, and the two
+must not be merged.
+
+`examples/pots.json` is the Plain Old Telephone System test: four
+asynchronous processes (SSI, CCI, SSO, CCO), 34 places, 22 transitions,
+messages as places between the processes, the target markings `talking` and
+`busy`, and the timeout errors `pots_error` and `pots_no_answer`. Its
+simulated campaign reaches 22/22 transitions and both errors in three runs.
+The transition `cci_release_ack` carries `"fixed": "#pots-42"`; the claim is
+metadata and changes no edge.
+
+`contrib/file-server-locks.json` and `examples/agents/file-server-agent.cpp`
+are now part of the standard suite. The model has 13 places, 12 transitions
+and an intentional `fs-hung` deadlock; the agent's campaign reaches the good
+target `all-done`. CMake builds the `file-server-agent` target and the CLI
+test runs both `check` and `run --agent`.
+
+The suite is 20 CTest entries: 19 unit suites (327 tests) and 53 CLI
+scenarios, all green. The new CLI scenarios are `pots`,
+`file-server-locks`, `fixed-claim-disproof` and `crash-fixed-swap`; the
+shipped-model writer round-trip now includes `pots.json`.
+
+The publication is dated 30 November 2026 and names `v0.1.0`. Its annotation
+table gains the fixed claim, the abstract mentions it, the application
+chapter lists the POTS and the contributed model, and the strategy chapter
+gains *Crash, fixed, and the direction of a merge* with the refusal rule and
+the one-sided disproof. The user manual documents the key in §2.3, the POTS
+in §2.4, the disproof in §6.7, the swap and refusal in §8.9, the new report
+and JSON keys in §10.1/§10.2, the merge rule in §13.6 and the glossary. The
+product version is now `v0.1.0` in `src/Version.h`, `cli_test.sh`,
+`INSTALL.md`, `publication/kettunen2026.tex` and `publication/README.md`.
+TeX Live is not installed here, so the PDF was not rebuilt and no successful
+compile is claimed. `journal.md` §48 records the step; `TODO.md~` was not
+touched.

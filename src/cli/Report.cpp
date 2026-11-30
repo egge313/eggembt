@@ -57,6 +57,7 @@ const char *changeKindName(NetChange::Kind kind)
     case NetChange::Kind::MarkingChanged:      return "marking";
     case NetChange::Kind::StrategyChanged:     return "strategy";
     case NetChange::Kind::MetadataChanged:     return "metadata";
+    case NetChange::Kind::CrashFixedSwap:      return "crash/fixed swap";
     }
     return "change";
 }
@@ -71,7 +72,8 @@ char changeMark(NetChange::Kind kind)
     case NetChange::Kind::TransitionChanged:
     case NetChange::Kind::MarkingChanged:
     case NetChange::Kind::StrategyChanged:
-    case NetChange::Kind::MetadataChanged: return '~';
+    case NetChange::Kind::MetadataChanged:
+    case NetChange::Kind::CrashFixedSwap:  return '~';
     case NetChange::Kind::PlaceAdded:
     case NetChange::Kind::TransitionAdded:
     case NetChange::Kind::MarkingAdded:    return '+';
@@ -116,6 +118,15 @@ void printNetDiff(const Console &con, const NetDiff &diff)
         con.out << "\nThe specifications are identical.\n";
         return;
     }
+    // DeepSeek V4.1 Flash: a crash/fixed swap is not an ordinary annotation
+    // edit (doku section 46). Say so before the list, so a reader cannot miss
+    // why the older campaign's pheromone is not merged.
+    if (diff.hasCrashFixedSwap()) {
+        con.out << "\n" << con.red("Crash/fixed swap: a transition changed between \"crash\" and \"fixed\".")
+                << "\n  The two labels say opposite things about the same bug. Pheromone from the"
+                << "\n  older campaign must not be merged across this change; --reuse-log refuses."
+                << "\n";
+    }
     con.out << "\n" << diff.changes.size() << " difference(s):\n";
     for (const NetChange &change : diff.changes) {
         con.out << "  " << changeMark(change.kind) << " " << changeKindName(change.kind) << " " << change.name;
@@ -132,6 +143,9 @@ JsonValue netDiffJson(const NetDiff &diff)
     o.set("new", diffSide(diff.newName, diff.newSpecVersion, diff.newSutVersion, diff.newFingerprint));
     o.set("graph_compatible", JsonValue::boolean(diff.graphCompatible()));
     o.set("identical", JsonValue::boolean(diff.identical()));
+    // DeepSeek V4.1 Flash: a machine-readable flag for the one annotation
+    // change that forbids a pheromone merge (doku section 46).
+    o.set("crash_fixed_swap", JsonValue::boolean(diff.hasCrashFixedSwap()));
 
     JsonValue changes = JsonValue::array();
     for (const NetChange &change : diff.changes) {
@@ -148,7 +162,8 @@ JsonValue netDiffJson(const NetDiff &diff)
         NetChange::Kind::PlaceAdded,      NetChange::Kind::PlaceRemoved,      NetChange::Kind::PlaceChanged,
         NetChange::Kind::TransitionAdded, NetChange::Kind::TransitionRemoved, NetChange::Kind::TransitionChanged,
         NetChange::Kind::MarkingAdded,    NetChange::Kind::MarkingRemoved,    NetChange::Kind::MarkingChanged,
-        NetChange::Kind::StrategyChanged, NetChange::Kind::MetadataChanged};
+        NetChange::Kind::StrategyChanged, NetChange::Kind::MetadataChanged,
+        NetChange::Kind::CrashFixedSwap};
     for (NetChange::Kind kind : kinds)
         counts.set(toString(kind), JsonValue::number(static_cast<double>(diff.count(kind))));
     o.set("counts", std::move(counts));
@@ -252,6 +267,75 @@ void printRunsAndFindings(const Console &con, const CoverageDb &db)
                     << "  " << files << "\n";
         }
     }
+}
+
+// DeepSeek V4.1 Flash: re-derive the fixed claims a recorded run disproved
+// (doku section 46). A spontaneous death is attributed to "t:<transition id>";
+// the log names the crash site, and the specification supplies the claim. The
+// report therefore judges every recorded crash against the current claim: a
+// claim added after the run is checked against that run too, and a claim
+// removed after the run is no longer reported.
+namespace {
+
+struct FixedDisproofRecord {
+    RunId run = kNoRun;
+    const Transition *transition = nullptr;
+    std::string attribution;
+};
+
+std::vector<FixedDisproofRecord> findFixedDisproofs(const Net &net, const CoverageDb &db)
+{
+    std::vector<FixedDisproofRecord> out;
+    const std::string prefix = "t:";
+    for (RunId i = 0; i < db.numRuns(); ++i) {
+        const RunRecord &run = db.run(i);
+        if (run.outcome != RunOutcome::SutCrashed || run.crashAttribution.rfind(prefix, 0) != 0)
+            continue;
+        const std::string id = run.crashAttribution.substr(prefix.size());
+        const std::optional<TransitionIndex> t = net.findTransition(id);
+        if (!t || !net.transitions[*t].fixed)
+            continue;
+        out.push_back({i, &net.transitions[*t], run.crashAttribution});
+    }
+    return out;
+}
+
+}  // namespace
+
+void printFixedDisproofs(const Console &con, const Net &net, const CoverageDb &db)
+{
+    const std::vector<FixedDisproofRecord> found = findFixedDisproofs(net, db);
+    if (found.empty())
+        return;
+    con.out << "\n" << con.bold("Fixed claims disproved")
+            << "  a spontaneous crash refuted the repair the specification claims\n";
+    for (const FixedDisproofRecord &d : found) {
+        con.out << "  " << con.red("run " + std::to_string(d.run + 1)) << "  transition '" << d.transition->id << "'";
+        if (!d.transition->label.empty())
+            con.out << " (" << d.transition->label << ")";
+        con.out << "  fixed " << fixedText(*d.transition->fixed) << "  attributed to " << d.attribution
+                << "\n";
+    }
+}
+
+JsonValue fixedDisproofsJson(const Net &net, const CoverageDb &db)
+{
+    JsonValue out = JsonValue::array();
+    for (const FixedDisproofRecord &d : findFixedDisproofs(net, db)) {
+        JsonValue j = JsonValue::object();
+        j.set("run", JsonValue::number(static_cast<double>(d.run + 1)));
+        j.set("transition", JsonValue::string(d.transition->id));
+        if (!d.transition->label.empty())
+            j.set("label", JsonValue::string(d.transition->label));
+        j.set("fixed", JsonValue::boolean(d.transition->fixed->plain));
+        JsonValue references = JsonValue::array();
+        for (const std::string &reference : d.transition->fixed->references)
+            references.push(JsonValue::string(reference));
+        j.set("references", std::move(references));
+        j.set("attribution", JsonValue::string(d.attribution));
+        out.push(std::move(j));
+    }
+    return out;
 }
 
 // GLM-5.3-Flash: the crash predictions and their reproduction experiments
@@ -696,6 +780,23 @@ JsonValue campaignJson(const Net &net, const Session &session, const CampaignRep
         for (const std::string &m : r.milestonesReached)
             msts.push(JsonValue::string(m));
         j.set("milestones_reached", msts);
+        // DeepSeek V4.1 Flash: the fixed claims this run's spontaneous crash
+        // disproved (doku section 46). Always emitted as an array, so the
+        // schema does not depend on whether a claim was refuted.
+        JsonValue disproved = JsonValue::array();
+        for (const FixedDisproof &d : r.fixedDisproved) {
+            JsonValue f = JsonValue::object();
+            f.set("transition", JsonValue::string(d.transition));
+            if (!d.label.empty())
+                f.set("label", JsonValue::string(d.label));
+            f.set("fixed", JsonValue::boolean(d.plain));
+            JsonValue refs = JsonValue::array();
+            for (const std::string &reference : d.references)
+                refs.push(JsonValue::string(reference));
+            f.set("references", std::move(refs));
+            disproved.push(std::move(f));
+        }
+        j.set("fixed_disproved", std::move(disproved));
         runs.push(j);
     }
     o.set("runs", runs);

@@ -1047,13 +1047,88 @@ struct TstJsonNetLoader {
         }
     }
 
+    // DeepSeek V4.1 Flash: the "fixed" annotation (doku section 46). A plain
+    // claim, a single reference, an array, and repeated keys all accumulate;
+    // false is inert. The loader refuses "fixed" together with "crash",
+    // because the two say opposite things about the same bug.
+    void fixedClaimFormsAreParsed()
+    {
+        {
+            const char *transitions =
+                R"([{"id":"t","label":"go","kind":"controllable","fixed":true,"fixed":"#deadbeef"},)"
+                R"({"id":"u","kind":"internal"}])";
+            const LoadResult r = JsonNetLoader::loadJson(makeDoc(kPlaces, transitions));
+            T_VERIFY2(r.ok(), minitest::cstr(r.report()));
+            const pn::FixedClaim &claim = *r.net->transitions[0].fixed;
+            T_VERIFY(claim.plain);
+            T_COMPARE(claim.references.size(), std::size_t(1));
+            T_COMPARE(claim.references[0], std::string("#deadbeef"));
+        }
+        {
+            const char *transitions =
+                R"([{"id":"t","label":"go","kind":"controllable","fixed":["#a","#b"]},)"
+                R"({"id":"u","kind":"internal"}])";
+            const LoadResult r = JsonNetLoader::loadJson(makeDoc(kPlaces, transitions));
+            T_VERIFY2(r.ok(), minitest::cstr(r.report()));
+            const pn::FixedClaim &claim = *r.net->transitions[0].fixed;
+            T_VERIFY(!claim.plain);
+            T_COMPARE(claim.references.size(), std::size_t(2));
+            T_COMPARE(claim.references[1], std::string("#b"));
+        }
+        {
+            const char *transitions =
+                R"([{"id":"t","label":"go","kind":"controllable","fixed":"#one"},)"
+                R"({"id":"u","kind":"internal","fixed":false}])";
+            const LoadResult r = JsonNetLoader::loadJson(makeDoc(kPlaces, transitions));
+            T_VERIFY2(r.ok(), minitest::cstr(r.report()));
+            T_COMPARE(r.net->transitions[0].fixed->references[0], std::string("#one"));
+            T_VERIFY(!r.net->transitions[1].fixed);
+        }
+    }
+
+    void fixedClaimIsValidated()
+    {
+        {
+            const char *transitions =
+                R"([{"id":"t","label":"go","kind":"controllable","fixed":"#a","crash":"always"},)"
+                R"({"id":"u","kind":"internal"}])";
+            const LoadResult r = JsonNetLoader::loadJson(makeDoc(kPlaces, transitions));
+            T_VERIFY(!r.ok());
+            T_VERIFY(hasIssue(r, LoadIssue::Severity::Error, "$.transitions[0]", "cannot both"));
+        }
+        {
+            const char *transitions =
+                R"([{"id":"t","label":"go","kind":"controllable","fixed":""},)"
+                R"({"id":"u","kind":"internal"}])";
+            const LoadResult r = JsonNetLoader::loadJson(makeDoc(kPlaces, transitions));
+            T_VERIFY(!r.ok());
+            T_VERIFY(hasIssue(r, LoadIssue::Severity::Error, "$.transitions[0].fixed", "empty"));
+        }
+        {
+            const char *transitions =
+                R"([{"id":"t","label":"go","kind":"controllable","fixed":["#a",3]},)"
+                R"({"id":"u","kind":"internal"}])";
+            const LoadResult r = JsonNetLoader::loadJson(makeDoc(kPlaces, transitions));
+            T_VERIFY(!r.ok());
+            T_VERIFY(hasIssue(r, LoadIssue::Severity::Error, "$.transitions[0].fixed[1]", "string"));
+        }
+        {
+            const char *transitions =
+                R"([{"id":"t","label":"go","kind":"controllable","fixed":{}},)"
+                R"({"id":"u","kind":"internal"}])";
+            const LoadResult r = JsonNetLoader::loadJson(makeDoc(kPlaces, transitions));
+            T_VERIFY(!r.ok());
+            T_VERIFY(hasIssue(r, LoadIssue::Severity::Error, "$.transitions[0].fixed", "true"));
+        }
+    }
+
     // DeepSeek V4.1 Flash: the writer is the second half of the PNML import
     // path (doku section 40). Every shipped model survives write + reload with
     // the same meaning, and so does a model that uses every annotation the
     // loader understands.
     void writerRoundTripsTheShippedModels()
     {
-        for (const char *file : {"drink-machine.json", "elevator-door.json", "atm.json"})
+        for (const char *file : {"drink-machine.json", "elevator-door.json", "atm.json", "pots.json"})
             checkWriterRoundTrip(
                 JsonNetLoader::loadFile(std::string(EXAMPLES_DIR "/") + file));
     }
@@ -1078,7 +1153,9 @@ struct TstJsonNetLoader {
     {"id": "cmdout", "kind": "observable", "label": "cmdout",
      "command": {"run": "true", "mode": "async", "times": 2, "when": "p"}},
     {"id": "crashout", "kind": "observable", "label": "crashout", "unpredictable": true,
-     "crash": {"class": "often", "p": 0.4, "attempts": 9, "crash_dump": "crash", "max_dumps": 2}}
+     "crash": {"class": "often", "p": 0.4, "attempts": 9, "crash_dump": "crash", "max_dumps": 2}},
+    {"id": "fixedout", "kind": "observable", "label": "fixedout",
+     "fixed": true, "fixed": "#4711", "fixed": "#4712"}
   ],
   "arcs": [
     {"from": "p", "to": "in"}, {"from": "in", "to": "q"},
@@ -1088,6 +1165,7 @@ struct TstJsonNetLoader {
     {"from": "p", "to": "rareout"}, {"from": "rareout", "to": "q"},
     {"from": "p", "to": "cmdout"}, {"from": "cmdout", "to": "q"},
     {"from": "p", "to": "crashout"}, {"from": "crashout", "to": "q"},
+    {"from": "p", "to": "fixedout"}, {"from": "fixedout", "to": "q"},
     {"from": "r", "to": "in", "type": "inhibitor", "weight": 2}
   ],
   "markings": {
@@ -1245,6 +1323,8 @@ int main()
     T_RUN(TstJsonNetLoader, syncKeyIsRejectedWhereItDoesNotApply);  // DeepSeek V4.1 Flash
     T_RUN(TstJsonNetLoader, rareKeyFormsAreParsed);  // DeepSeek V4.1 Flash
     T_RUN(TstJsonNetLoader, rareKeyIsValidatedAndNeedsVisibility);  // DeepSeek V4.1 Flash
+    T_RUN(TstJsonNetLoader, fixedClaimFormsAreParsed);  // DeepSeek V4.1 Flash
+    T_RUN(TstJsonNetLoader, fixedClaimIsValidated);  // DeepSeek V4.1 Flash
     T_RUN(TstJsonNetLoader, writerRoundTripsTheShippedModels);  // DeepSeek V4.1 Flash
     T_RUN(TstJsonNetLoader, writerRoundTripsEveryAnnotation);  // DeepSeek V4.1 Flash
     T_RUN(TstJsonNetLoader, specificationMetadataIsParsed);  // DeepSeek V4.1 Flash

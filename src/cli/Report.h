@@ -30,6 +30,12 @@ pn::JsonValue netDiffJson(const pn::NetDiff &diff);
 void printCoverage(const Console &con, const pn::Net &net, const pn::CoverageDb &db);
 void printRunsAndFindings(const Console &con, const pn::CoverageDb &db);
 
+// DeepSeek V4.1 Flash: the fixed claims a spontaneous crash disproved (doku
+// section 46). The run records carry the crash attribution, so a report
+// re-derives the disproofs from the log without any extra persistence.
+void printFixedDisproofs(const Console &con, const pn::Net &net, const pn::CoverageDb &db);
+pn::JsonValue fixedDisproofsJson(const pn::Net &net, const pn::CoverageDb &db);
+
 // GLM-5.3-Flash: the crash predictions of the model and their reproduction
 // experiments (engine/CrashCredibility.h) -- one row per entry: the crash
 // site, its prediction, where its experiment stands, and its post-mortem

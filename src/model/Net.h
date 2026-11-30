@@ -246,6 +246,33 @@ struct RareSpec {
     std::uint32_t waitForMs = 0;
 };
 
+// DeepSeek V4.1 Flash: the "fixed" annotation of a transition (doku section
+// 46). It records that a known bug at this step has been repaired -- either
+// as a plain claim ("fixed": true) or with one or more pointers into a bug
+// tracker ("fixed": "#deadbeef", or several "fixed" keys / an array). The
+// annotation is metadata, not a testing target: it changes no coverage and
+// no guidance. Its one active consequence is the report of a DISPROOF: if
+// the SUT dies spontaneously at this transition anyway, the crash is
+// attributed to the transition and every report says that the fixed claim
+// was disproved. A transition cannot carry both "fixed" and "crash": the
+// former says the bug is gone, the latter predicts it is still there.
+struct FixedClaim {
+    bool plain = false;                  // "fixed": true
+    std::vector<std::string> references; // bug-tracker IDs or pointers
+
+    bool empty() const { return !plain && references.empty(); }
+};
+
+// One spelling for every report and comparison: "true", "#123", or
+// "true, #123, #456" for a claim that has both forms.
+inline std::string fixedText(const FixedClaim &claim)
+{
+    std::string out = claim.plain ? "true" : std::string();
+    for (const std::string &reference : claim.references)
+        out += (out.empty() ? "" : ", ") + reference;
+    return out.empty() ? "none" : out;
+}
+
 struct Transition {
     std::string id;
     std::string label;  // maps to a SUT action/event; may be empty for Internal
@@ -319,6 +346,12 @@ struct Transition {
     // "error" cannot carry it either: an error transition is a certain
     // reaction, not a probable crash (the loader rejects that too).
     std::optional<CrashPrediction> crashPrediction;
+
+    // DeepSeek V4.1 Flash: the bug at this transition is claimed fixed (see
+    // FixedClaim). A spontaneous crash attributed to this transition disproves
+    // the claim and is reported; the loader rejects "fixed" together with
+    // "crash", because the two say opposite things.
+    std::optional<FixedClaim> fixed;
 
     // GLM-5.3-Flash: the shell command this transition fires when a step of
     // it is certain (see CommandHook). Untraced internal transitions cannot

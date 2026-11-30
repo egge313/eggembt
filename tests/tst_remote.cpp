@@ -83,8 +83,17 @@ static void testJsonBasics()
     arr.push(JsonValue::boolean(true)).push(JsonValue());
     CHECK(arr.dump() == "[true,null]");
 
-    // Duplicate keys: the last one wins.
-    CHECK(parseOk(R"({"k":1,"k":2})").find("k")->asNumber() == 2.0);
+    // Duplicate keys: the parser preserves every occurrence, find() returns
+    // the last one, and set() collapses them to a single member.
+    const JsonValue dup = parseOk(R"({"k":1,"k":2,"fixed":"#a","fixed":"#b"})");
+    CHECK(dup.members().size() == 4);
+    CHECK(dup.find("k")->asNumber() == 2.0);
+    CHECK(dup.find("fixed")->asString() == "#b");
+    JsonValue added = JsonValue::object();
+    added.add("k", JsonValue::number(1)).add("k", JsonValue::number(2));
+    CHECK(added.members().size() == 2 && added.dump() == R"({"k":1,"k":2})");
+    added.set("k", JsonValue::number(3));
+    CHECK(added.members().size() == 1 && added.dump() == R"({"k":3})");
 }
 
 static void testJsonStringsAndUnicode()

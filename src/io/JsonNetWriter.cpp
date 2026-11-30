@@ -116,6 +116,15 @@ JsonValue transitionJson(const Net &net, const Transition &t)
         o.set("sync", JsonValue::boolean(true));
     if (t.crashPrediction)
         o.set("crash", crashJson(*t.crashPrediction));
+    // DeepSeek V4.1 Flash: the fixed claim survives a write/reload (doku
+    // section 46). A plain claim is one boolean; every reference is its own
+    // repeated "fixed" key, which the parser preserves.
+    if (t.fixed) {
+        if (t.fixed->plain)
+            o.add("fixed", JsonValue::boolean(true));
+        for (const std::string &reference : t.fixed->references)
+            o.add("fixed", JsonValue::string(reference));
+    }
     if (t.command) {
         JsonValue c = JsonValue::object();
         c.set("run", JsonValue::string(t.command->run));

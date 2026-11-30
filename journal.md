@@ -3611,3 +3611,130 @@ The remaining work is Egge's: build the publication with TeX Live, review the
 new chapter, commit and push. `TODO-suggestions-by-AI.md` records the
 machine's suggestions and the caveats that did not become code. `TODO.md~`
 was not touched.
+
+## 48. Update: 30 November 2026 (DeepSeek V4.1 Flash)
+
+### The rewritten TODO and the version
+
+Egge rewrote `TODO.md` on 29 November with three items: the `"fixed"`
+transition annotation, the Plain Old Telephone System as the big
+specification test, and the contributed file-server lock model in the
+standard tests. The branch is `v0.1.0`; `src/Version.h` follows it, and
+`cli_test.sh`, `INSTALL.md`, `publication/kettunen2026.tex` and
+`publication/README.md` agree.
+
+### Fixed claims
+
+`Transition` now carries `std::optional<FixedClaim>`, where a claim is
+either plain (`true`) or a list of references. The loader accepts `true`,
+one string, an array of strings, or several `"fixed"` keys on the same
+transition; it rejects an empty reference and refuses `"fixed"` together
+with `"crash"`, since one says the bug is gone and the other predicts it is
+still there. The writer emits `"fixed": true` for a plain claim and one
+`"fixed": "<ref>"` key per reference.
+
+The repeated-key form needed a JSON change. `JsonValue` now keeps duplicate
+object members: the parser appends with `add()`, `find()` returns the last
+match, and `set()` collapses duplicates. This is a small, local exception to
+the map-like reading of objects, made because the specification format itself
+uses repetition.
+
+A spontaneous death is attributed to `"t:<transition id>"`; if that
+transition has a fixed claim, the run records a `FixedDisproof`. The console
+prints `fixed disproved` under the run and a **Fixed claims disproved** table
+after the coverage; the run JSON always carries `fixed_disproved`, empty when
+nothing was refuted. A predicted crash or an error marking is that
+prediction's evidence, not a refutation of a fixed claim, so only the
+spontaneous attribution counts. A clean run never proves the repair.
+
+The first attempt at the restored report exposed a gap: the crash
+attribution was in the run log and was used to rebuild the crash experiment,
+but it was not adopted into the restored `RunRecord`, so `report` could not
+re-derive the disproof. `CoverageDb::adoptCrashAttribution` now copies it
+during replay, and `tst_session` checks the restored record as well as the
+live one.
+
+### The crash/fixed swap
+
+`NetDiff` gained the change kind `CrashFixedSwap`. It fires only when BOTH
+annotations change and each side names one of the two: a crash prediction
+removed without a fixed claim (or the reverse) remains an ordinary edit. The
+graph fingerprint ignores both annotations, so the fingerprint cannot see the
+swap; the comparison needs the previous specification to know what the
+transition used to predict. The console prints a prominent warning before
+the change list, the JSON carries `"crash_fixed_swap": true`, and
+`run NEW --previous OLD --reuse-log LOG` refuses with exit code 2. Merging
+would put the colony on both sides of the same statement: the old pheromone
+teaches a catastrophe, the new claim says it is gone.
+
+### The POTS specification
+
+`examples/pots.json` models the Plain Old Telephone Service as four
+asynchronous process groups: SSI (subscriber signalling, incoming), CCI
+(call control, incoming), SSO and CCO for the outgoing side. Local states
+are places; the messages between the processes (`msg_setup`, `msg_iam`,
+`msg_release`, ...) are places of their own, so the handshakes are
+asynchronous. The subscriber side is driven by `pots.off_hook`,
+`pots.digit`, `pots.answer` and `pots.busy`; `pots.on_hook`,
+`pots.timeout_setup` and `pots.timeout_answer` release or time it out. The
+target markings are `talking` and `busy`; the timeout segments feed two
+error markings, `pots_error` and `pots_no_answer`. The transition
+`cci_release_ack` carries `"fixed": "#pots-42"` as a worked example of the
+new annotation.
+
+The model has 34 places and 22 transitions. `check` explores 35 states and
+43 edges with no deadlocks and no terminal livelocks. The first version fed
+both timeout paths into one error place, and the campaign could not justify
+both timeout transitions separately; splitting the answer timeout into its
+own place and error marking fixed that, and the simulated campaign then
+covered 22/22 transitions in three runs, reaching `pots_error` in the first
+and `pots_no_answer` in the third. The campaign is in `cli_test.sh` with
+`--sim-seed 5`, together with a JSON check that a clean run reports an empty
+`fixed_disproved`.
+
+### The contributed file-server test
+
+`contrib/file-server-locks.json` is a lock-contention model: two clients,
+two file locks, an intentional `fs-hung` deadlock and the good target
+`all-done`. `examples/agents/file-server-agent.cpp` is its SUT agent. CMake
+now builds `file-server-agent` and passes its path to the CLI test as
+`FILE_SERVER_AGENT`; the `file-server-locks` scenario checks the model
+(13 places, 12 transitions, one deadlock) and runs the agent until the good
+target is reached (two runs in the recorded cases, 7 of 12 transitions and
+both intentions). The agent's `PluginCapabilities{false, false, 10}` produces
+a harmless `-Wmissing-field-initializers` warning; the code is the
+contribution's and was not rewritten.
+
+### Publication and manual
+
+The publication is dated 30 November 2026 and names `v0.1.0`. The
+annotation table gains `fixed(t)`, the abstract mentions fixed claims, the
+application ladder lists the POTS (34 places, 22 transitions, the two
+outcomes and the two timeout errors) and the contributed lock model, and the
+strategy chapter gains *Crash, fixed, and the direction of a merge*. That
+subsection states the one-sided disproof, why the fingerprint cannot see the
+swap, and why the merge is refused. The checklist gains the comparison and
+the refusal rule.
+
+`userdoc.md` documents the key in §2.3, the POTS in §2.4, the disproof in
+§6.7, the swap and the refusal in §8.9, the new console table and JSON keys
+in §10.1 and §10.2, the merge rule in §13.6, and three glossary entries. The
+existing user-written acknowledgement of Gemini, Kimi and Copilot is
+preserved. The manual's historical campaign-log capture still says
+`v0.0.9`; it is real output from that version and was not rewritten.
+
+### The suite
+
+The suite is 20 CTest entries: 19 unit suites with 327 tests and 53 CLI
+scenarios, all green. The new CLI scenarios are `pots`,
+`file-server-locks`, `fixed-claim-disproof` and `crash-fixed-swap`. The unit
+tests cover duplicate JSON members, all fixed forms and their validation, the
+crash/fixed diff kinds and flags, the disproval and its restored record, and
+the writer round-trip of `pots.json`.
+
+### What remains
+
+The work of the rewritten `TODO.md` is implemented and documented. The
+remaining work is Egge's: review the POTS model and the contributed code,
+build the publication with TeX Live, and commit and push. `TODO.md~` and the
+deleted 600 dpi figures were not touched.
