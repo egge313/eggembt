@@ -39,11 +39,6 @@ const char *kindName(TransitionKind kind)
     return "internal";
 }
 
-const char *matchName(MatchMode mode)
-{
-    return mode == MatchMode::Covers ? "covers" : "exact";
-}
-
 const char *dumpName(DumpMode mode)
 {
     switch (mode) {
@@ -161,6 +156,11 @@ std::string arcsText(const Net &net, const std::vector<WeightedArc> &arcs)
 void compareTransition(const Net &oldNet, const Net &newNet, const Transition &a, const Transition &b,
                        std::vector<std::string> &details)
 {
+    // DeepSeek V4.1 Flash: the "added"/"modified" declaration is metadata,
+    // but a change of it is still a difference (doku section 49).
+    if (a.changeMark != b.changeMark)
+        details.push_back(std::string("annotation ") + toString(a.changeMark) + " -> "
+                          + toString(b.changeMark));
     if (a.kind != b.kind)
         details.push_back(std::string("kind ") + kindName(a.kind) + " -> " + kindName(b.kind));
     if (a.label != b.label)
@@ -213,11 +213,14 @@ void compareTransition(const Net &oldNet, const Net &newNet, const Transition &a
 void compareMarking(const Net &oldNet, const Net &newNet, const NamedMarking &a, const NamedMarking &b,
                     bool errorMarking, bool targetMarking, std::vector<std::string> &details)
 {
+    if (a.changeMark != b.changeMark)
+        details.push_back(std::string("annotation ") + toString(a.changeMark) + " -> "
+                          + toString(b.changeMark));
     if (tokensText(oldNet, a.tokens) != tokensText(newNet, b.tokens))
         details.push_back("tokens " + tokensText(oldNet, a.tokens) + " -> " + tokensText(newNet, b.tokens));
     if (errorMarking || targetMarking) {
         if (a.match != b.match)
-            details.push_back(std::string("match ") + matchName(a.match) + " -> " + matchName(b.match));
+            details.push_back(std::string("match ") + toString(a.match) + " -> " + toString(b.match));
     }
     if (targetMarking && a.intentional != b.intentional)
         details.push_back(std::string("intentional ") + (a.intentional ? "true" : "false") + " -> "
@@ -269,8 +272,10 @@ void compareMarkingList(const Net &oldNet, const Net &newNet, const std::vector<
     for (const auto &entry : before) {
         const auto it = after.find(entry.first);
         if (it == after.end()) {
-            changes.push_back({NetChange::Kind::MarkingRemoved, entry.first,
-                               std::string(role) + "; was " + tokensText(oldNet, entry.second->tokens)});
+            std::string detail = std::string(role) + "; was " + tokensText(oldNet, entry.second->tokens);
+            if (entry.second->changeMark != ChangeMark::None)
+                detail += std::string("; declared ") + toString(entry.second->changeMark);
+            changes.push_back({NetChange::Kind::MarkingRemoved, entry.first, detail});
             continue;
         }
         std::vector<std::string> details;
@@ -280,9 +285,12 @@ void compareMarkingList(const Net &oldNet, const Net &newNet, const std::vector<
                                std::string(role) + "; " + join(details, "; ")});
     }
     for (const auto &entry : after) {
-        if (before.find(entry.first) == before.end())
-            changes.push_back({NetChange::Kind::MarkingAdded, entry.first,
-                               std::string(role) + "; " + tokensText(newNet, entry.second->tokens)});
+        if (before.find(entry.first) == before.end()) {
+            std::string detail = std::string(role) + "; " + tokensText(newNet, entry.second->tokens);
+            if (entry.second->changeMark != ChangeMark::None)
+                detail += std::string("; declared ") + toString(entry.second->changeMark);
+            changes.push_back({NetChange::Kind::MarkingAdded, entry.first, detail});
+        }
     }
 }
 
@@ -339,15 +347,26 @@ NetDiff diffNets(const Net &oldNet, const Net &newNet)
         }
         const std::optional<TokenCount> &a = entry.second->bound;
         const std::optional<TokenCount> &b = it->second->bound;
+        std::vector<std::string> details;
         if (a != b) {
             const std::string from = a ? std::to_string(*a) : "unbounded";
             const std::string to = b ? std::to_string(*b) : "unbounded";
-            diff.changes.push_back({NetChange::Kind::PlaceChanged, entry.first, "bound " + from + " -> " + to});
+            details.push_back("bound " + from + " -> " + to);
+        }
+        if (entry.second->changeMark != it->second->changeMark)
+            details.push_back(std::string("annotation ") + toString(entry.second->changeMark) + " -> "
+                              + toString(it->second->changeMark));
+        if (!details.empty())
+            diff.changes.push_back({NetChange::Kind::PlaceChanged, entry.first, join(details, "; ")});
+    }
+    for (const auto &entry : newPlaces) {
+        if (oldPlaces.find(entry.first) == oldPlaces.end()) {
+            std::string detail;
+            if (entry.second->changeMark != ChangeMark::None)
+                detail = std::string("declared ") + toString(entry.second->changeMark);
+            diff.changes.push_back({NetChange::Kind::PlaceAdded, entry.first, detail});
         }
     }
-    for (const auto &entry : newPlaces)
-        if (oldPlaces.find(entry.first) == oldPlaces.end())
-            diff.changes.push_back({NetChange::Kind::PlaceAdded, entry.first, ""});
 
     // --- transitions --------------------------------------------------------------------------
     const auto oldTransitions = transitionsById(oldNet.transitions);
@@ -355,8 +374,10 @@ NetDiff diffNets(const Net &oldNet, const Net &newNet)
     for (const auto &entry : oldTransitions) {
         const auto it = newTransitions.find(entry.first);
         if (it == newTransitions.end()) {
-            diff.changes.push_back({NetChange::Kind::TransitionRemoved, entry.first,
-                                    std::string(kindName(entry.second->kind))});
+            std::string detail = kindName(entry.second->kind);
+            if (entry.second->changeMark != ChangeMark::None)
+                detail += std::string(", declared ") + toString(entry.second->changeMark);
+            diff.changes.push_back({NetChange::Kind::TransitionRemoved, entry.first, detail});
             continue;
         }
         std::vector<std::string> details;
@@ -382,6 +403,8 @@ NetDiff diffNets(const Net &oldNet, const Net &newNet)
             std::string detail = kindName(t.kind);
             if (!t.label.empty())
                 detail += " " + quoted(t.label);
+            if (t.changeMark != ChangeMark::None)
+                detail += std::string(", declared ") + toString(t.changeMark);
             diff.changes.push_back({NetChange::Kind::TransitionAdded, entry.first, detail});
         }
     }

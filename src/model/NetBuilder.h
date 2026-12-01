@@ -264,7 +264,9 @@ private:
         m.name = name;
         m.match = match;
         for (const TokenEntry &e : tokens)
-            if (e.tokens > 0)
+            // DeepSeek V4.1 Flash: an incomplete marking may require a listed
+            // place to be empty; exact and covers need no zero entry.
+            if (e.tokens > 0 || match == MatchMode::Incomplete)
                 m.tokens.push_back(e);
         std::sort(m.tokens.begin(), m.tokens.end(),
                   [](const TokenEntry &a, const TokenEntry &b) { return a.place < b.place; });

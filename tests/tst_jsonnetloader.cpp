@@ -81,6 +81,7 @@ bool sameCrash(const std::optional<pn::CrashPrediction> &a,
 bool sameMarking(const pn::NamedMarking &a, const pn::NamedMarking &b)
 {
     return a.name == b.name && sameTokens(a.tokens, b.tokens) && a.match == b.match
+           && a.changeMark == b.changeMark
            && a.intentional == b.intentional && a.policy == b.policy
            && a.targetHits == b.targetHits && a.crashDump == b.crashDump
            && a.maxDumps == b.maxDumps && sameCrash(a.crash, b.crash);
@@ -89,6 +90,7 @@ bool sameMarking(const pn::NamedMarking &a, const pn::NamedMarking &b)
 bool sameTransition(const pn::Transition &a, const pn::Transition &b)
 {
     if (a.id != b.id || a.label != b.label || a.kind != b.kind || a.traced != b.traced
+        || a.changeMark != b.changeMark
         || a.synchronized != b.synchronized || a.unpredictable != b.unpredictable
         || a.pheromoneRole != b.pheromoneRole  // DeepSeek V4.1 Flash: doku section 45
         || a.error != b.error || a.crashDump != b.crashDump || a.maxDumps != b.maxDumps
@@ -136,6 +138,7 @@ void checkWriterRoundTrip(const LoadResult &first)
     for (std::size_t i = 0; i < a.places.size() && i < b.places.size(); ++i) {
         T_COMPARE(b.places[i].id, a.places[i].id);
         T_COMPARE(b.places[i].bound, a.places[i].bound);
+        T_COMPARE(b.places[i].changeMark, a.places[i].changeMark);
     }
     T_COMPARE(b.transitions.size(), a.transitions.size());
     for (std::size_t i = 0; i < a.transitions.size() && i < b.transitions.size(); ++i)
@@ -366,17 +369,70 @@ struct TstJsonNetLoader {
         T_VERIFY(!r.ok());
         T_VERIFY(hasIssue(r, LoadIssue::Severity::Error, "$.markings.error[2].match"));
 
-        // Without the bad entry the others load, zero entries are dropped.
+        // Without the bad entry the others load. Zero entries are dropped for
+        // exact and covers, but kept for incomplete: there a zero says "this
+        // listed place must be empty" (doku section 49).
         const char *good =
             R"({"initial":[{"name":"s","tokens":{"p":1}}],)"
             R"("target":[{"name":"f","tokens":{"p":1}}],)"
-            R"("error":[{"name":"e1","match":"covers","tokens":{"q":2}},)"
-            R"({"name":"e2","tokens":{"q":0,"p":1}}]})";
+            R"("error":[{"name":"e1","match":"covers","tokens":{"p":0,"q":2}},)"
+            R"({"name":"e2","tokens":{"q":0,"p":1}},)"
+            R"({"name":"e3","match":"incomplete","tokens":{"q":1}},)"
+            R"({"name":"e4","match":"incomplete","tokens":{"p":0,"q":1}}]})";
         const LoadResult g = JsonNetLoader::loadJson(makeDoc(kPlaces, kTransitions, kArcs, good));
         T_VERIFY2(g.ok(), minitest::cstr(g.report()));
         T_COMPARE(g.net->errorMarkings[0].match, pn::MatchMode::Covers);
+        T_COMPARE(g.net->errorMarkings[0].tokens.size(), std::size_t(1));
         T_COMPARE(g.net->errorMarkings[1].match, pn::MatchMode::Exact);
         T_COMPARE(g.net->errorMarkings[1].tokens.size(), std::size_t(1));
+        T_COMPARE(g.net->errorMarkings[2].match, pn::MatchMode::Incomplete);
+        T_COMPARE(g.net->errorMarkings[2].tokens.size(), std::size_t(1));
+        T_COMPARE(g.net->errorMarkings[3].match, pn::MatchMode::Incomplete);
+        T_COMPARE(g.net->errorMarkings[3].tokens.size(), std::size_t(2));
+        T_COMPARE(g.net->errorMarkings[3].tokens[0].place, g.net->findPlace("p").value());
+        T_COMPARE(g.net->errorMarkings[3].tokens[0].tokens, std::uint32_t(0));
+    }
+
+    // DeepSeek V4.1 Flash: the "added"/"modified" declarations of TODO.md
+    // item 1 (doku section 49) are parsed on places, transitions and every
+    // kind of named marking, rejected together, and round-tripped by the
+    // writer (see writerRoundTripsEveryAnnotation).
+    void changeMarksAreParsedAndValidated()
+    {
+        const char *places =
+            R"([{"id":"p","bound":3,"modified":true},{"id":"q","added":true}])";
+        const char *transitions =
+            R"([{"id":"t","label":"go","kind":"controllable","added":true},)"
+            R"({"id":"u","kind":"internal","modified":true}])";
+        const char *markings =
+            R"({"initial":[{"name":"s","tokens":{"p":1},"added":true}],)"
+            R"("target":[{"name":"f","tokens":{"p":1},"modified":true}],)"
+            R"("error":[{"name":"e","tokens":{"q":1},"added":true}]})";
+        const LoadResult r = JsonNetLoader::loadJson(makeDoc(places, transitions, kArcs, markings));
+        T_VERIFY2(r.ok(), minitest::cstr(r.report()));
+        T_COMPARE(r.net->places[0].changeMark, pn::ChangeMark::Modified);
+        T_COMPARE(r.net->places[1].changeMark, pn::ChangeMark::Added);
+        T_COMPARE(r.net->transitions[0].changeMark, pn::ChangeMark::Added);
+        T_COMPARE(r.net->transitions[1].changeMark, pn::ChangeMark::Modified);
+        T_COMPARE(r.net->initialMarkings[0].changeMark, pn::ChangeMark::Added);
+        T_COMPARE(r.net->targetMarkings[0].changeMark, pn::ChangeMark::Modified);
+        T_COMPARE(r.net->errorMarkings[0].changeMark, pn::ChangeMark::Added);
+
+        {
+            const char *both = R"([{"id":"p","added":true,"modified":true},{"id":"q"}])";
+            const LoadResult bad = JsonNetLoader::loadJson(makeDoc(both));
+            T_VERIFY(!bad.ok());
+            T_VERIFY(hasIssue(bad, LoadIssue::Severity::Error, "$.places[0]", "mutually exclusive"));
+        }
+        {
+            const char *badTransition =
+                R"([{"id":"t","label":"go","kind":"controllable","modified":"yes"},)"
+                R"({"id":"u","kind":"internal"}])";
+            const LoadResult bad = JsonNetLoader::loadJson(makeDoc(kPlaces, badTransition));
+            T_VERIFY(!bad.ok());
+            T_VERIFY(hasIssue(bad, LoadIssue::Severity::Error, "$.transitions[0].modified",
+                              "must be true or false"));
+        }
     }
 
     void initialMarkingIsRequired()
@@ -1141,10 +1197,10 @@ struct TstJsonNetLoader {
   "spec_version": "2.3.1",
   "sut_version": "build-4711",
   "log_file": "logs/campaign.jsonl",
-  "places": [{"id": "p", "bound": 5}, {"id": "q"}, {"id": "r"}],
+  "places": [{"id": "p", "bound": 5, "modified": true}, {"id": "q", "added": true}, {"id": "r"}],
   "transitions": [
-    {"id": "in", "kind": "controllable", "label": "in", "prelude": true},
-    {"id": "out", "kind": "observable", "label": "out", "milestone": 2, "sync": true},
+    {"id": "in", "kind": "controllable", "label": "in", "prelude": true, "modified": true},
+    {"id": "out", "kind": "observable", "label": "out", "milestone": 2, "sync": true, "added": true},
     {"id": "work", "kind": "internal", "label": "work", "traced": false, "interlude": true},
     {"id": "bad", "kind": "observable", "label": "bad", "error": true,
      "crash_dump": "snapshot", "max_dumps": 3},
@@ -1169,11 +1225,11 @@ struct TstJsonNetLoader {
     {"from": "r", "to": "in", "type": "inhibitor", "weight": 2}
   ],
   "markings": {
-    "initial": [{"name": "start", "tokens": {"p": 1}}],
-    "target": [{"name": "done", "tokens": {"q": 1}, "match": "covers", "intentional": true,
-                "crash": {"class": "sometimes", "p": 0.5}}],
+    "initial": [{"name": "start", "tokens": {"p": 1}, "added": true}],
+    "target": [{"name": "done", "tokens": {"q": 1, "r": 0}, "match": "incomplete", "intentional": true,
+                "modified": true, "crash": {"class": "sometimes", "p": 0.5}}],
     "error": [
-      {"name": "oops", "tokens": {"r": 1}, "match": "covers", "policy": "once"},
+      {"name": "oops", "tokens": {"r": 1}, "match": "covers", "policy": "once", "added": true},
       {"name": "bad2", "tokens": {"q": 2}, "target_hits": 2, "crash_dump": "crash",
        "max_dumps": 4}
     ]
@@ -1298,6 +1354,7 @@ int main()
     T_RUN(TstJsonNetLoader, initialMarkingMustRespectBounds);
     T_RUN(TstJsonNetLoader, errorMarkingAboveBoundIsOnlyAWarning);
     T_RUN(TstJsonNetLoader, markingMatchModes);
+    T_RUN(TstJsonNetLoader, changeMarksAreParsedAndValidated);  // DeepSeek V4.1 Flash
     T_RUN(TstJsonNetLoader, initialMarkingIsRequired);
     T_RUN(TstJsonNetLoader, missingTargetMarkingsWarns);
     T_RUN(TstJsonNetLoader, strategyIsParsed);  // DeepSeek V4.1 Flash

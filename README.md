@@ -1164,3 +1164,64 @@ product version is now `v0.1.0` in `src/Version.h`, `cli_test.sh`,
 TeX Live is not installed here, so the PDF was not rebuilt and no successful
 compile is claimed. `journal.md` §48 records the step; `TODO.md~` was not
 touched.
+
+### DeepSeek V4.1 Flash — v0.1.1: change declarations, incomplete markings, the net view, and a real PDF
+
+A new specification version can mark a place, a transition or a named marking
+with `"added": true` or `"modified": true`. The two keys are mutually
+exclusive and they are metadata: they change no token game, no coverage and no
+graph fingerprint. `eggembt diff` reports them as ordinary annotation changes,
+including a declaration on an element that is itself new (`declared added`),
+so a reviewer can see what the new version claims to have introduced or
+changed. The JSON writer round-trips every declaration; the PNML writer keeps
+them in its comments and toolspecific block, like the other eggembt-only
+annotations.
+
+A target or error marking can now use `"match": "incomplete"`. The listed
+places must hold exactly the given counts and every unlisted place is ignored
+— “ignore what is in the rest of the places”. It is stricter than `covers` in
+the listed places (the counts are exact, not lower bounds) and freer than
+`exact` elsewhere. Initial markings remain complete and carry no match mode.
+The loader warns about a tokenless incomplete or covers marking, as it already
+did for covers.
+
+The Petri net itself can be drawn, not only the reachability graph.
+`explore MODEL --net-dot FILE` writes the specification before a campaign:
+places as circles (with a declared bound), transitions as boxes (dashed for
+observable, dotted for internal), every arc with its weight, inhibitor arcs
+dashed with the circle arrowhead. `report MODEL --log FILE --net-dot FILE`
+writes the same picture coloured by the campaign: reached places and fired
+transitions are dark green, never-visited ones grey, and the arcs follow their
+transition. The existing `--dot` still draws the reachability graph; the two
+views answer different questions.
+
+The contributed long-running pipeline is now part of the standard suite.
+`contrib/long-running.json` was broken: three duplicate place ids and 30
+`ack_*` places that its arcs already named but the file never declared. The
+repair renames the second copy of each duplicate to the first acknowledgement
+place of its chain and appends the missing acknowledgement places, giving 137
+places, 138 transitions, 408 arcs, 32,252 states and 43,002 edges, with no
+deadlock and no livelock. CMake builds `long-running-agent` from the
+contributed C++ source, and the CLI test checks the static graph, the
+137/138-element net drawing, and the agent's three modes: `both-fixed`
+completes, `both-crashes` dies at `t:enter_v2`, and `v1-fixed` completes
+because only the second gate still crashes. The contribution needed two
+mechanical updates to compile against the current API: `PostMortem::stack`
+became `stackText`, and a self-assignment in `runNumber_` became `++runNumber_`.
+
+TeX Live is present at
+`/usr/local/texlive/2025/bin/x86_64-linux/pdflatex`, and the publication was
+built with it. The PDF is a real compile of the updated source, which now
+defines the incomplete match relation, the `added`/`modified` declarations,
+the colouring rule of both Graphviz views, and the long-running model in the
+application ladder. Earlier rounds correctly said the PDF was not rebuilt in
+their environment; this one was.
+
+The suite is 20 CTest entries: 19 unit suites (331 tests) and 55 CLI
+scenarios, all green. The new CLI scenarios are `change-annotations` and
+`long-running-contribution`; `explore` and `inspection` gained the `--net-dot`
+checks. The product version is now `v0.1.1` in `src/Version.h`,
+`cli_test.sh`, `INSTALL.md`, `publication/kettunen2026.tex` and
+`publication/README.md`. `journal.md` §49 records the step; `TODO.md~`, the
+deleted 600 dpi figures and the untracked `publication/svg-inkscape/` were not
+touched.

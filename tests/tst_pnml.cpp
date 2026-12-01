@@ -476,11 +476,19 @@ struct TstPnml {
         pn::Net net = b.build();
         net.strategy.goals = pn::GoalPriority::Coverage;
         net.strategy.errors = pn::ErrorPriority::Avoid;
+        // DeepSeek V4.1 Flash: the change declarations travel as annotations
+        // (doku section 49), in the comments and in the toolspecific block.
+        net.places[*net.findPlace("idle")].changeMark = pn::ChangeMark::Modified;
+        net.transitions[*net.findTransition("serve")].changeMark = pn::ChangeMark::Added;
+        net.targetMarkings[0].changeMark = pn::ChangeMark::Modified;
 
         const std::string doc = pn::toPnml(net);
         T_VERIFY(doc.rfind("<?xml", 0) == 0);
         T_VERIFY(doc.find("<pnml") != std::string::npos);
-        T_VERIFY(doc.find("target &quot;served&quot;") != std::string::npos);
+        T_VERIFY(doc.find("target modified &quot;served&quot;") != std::string::npos);
+        T_VERIFY(doc.find("place modified &quot;idle&quot;") != std::string::npos);
+        T_VERIFY(doc.find("transition added &quot;serve&quot;") != std::string::npos);
+        T_VERIFY(doc.find("target modified &quot;served&quot;") != std::string::npos);
         T_VERIFY(doc.find("bound 3") != std::string::npos);
         T_VERIFY(doc.find("PNML has one initial marking") != std::string::npos);
 
@@ -533,6 +541,8 @@ struct TstPnml {
         T_COMPARE(strategy->find("errors")->asString(), std::string("avoid"));
         T_COMPARE(ann.find("initial")->items().size(), std::size_t(2));
         T_COMPARE(ann.find("target")->items().size(), std::size_t(1));
+        // DeepSeek V4.1 Flash: the declarations are in the toolspecific block too.
+        T_VERIFY(ann.find("target")->items()[0].find("modified") != nullptr);
         T_COMPARE(ann.find("error")->items().size(), std::size_t(1));
         const JsonValue *error = &ann.find("error")->items()[0];
         T_COMPARE(error->find("name")->asString(), std::string("stuck"));
@@ -541,8 +551,19 @@ struct TstPnml {
         T_COMPARE(error->find("max_dumps")->asNumber(), 2.0);
         const JsonValue *places = ann.find("places");
         T_VERIFY(places != nullptr);
-        T_COMPARE(places->items().size(), std::size_t(1));
-        T_COMPARE(places->items()[0].find("bound")->asNumber(), 3.0);
+        T_COMPARE(places->items().size(), std::size_t(2));  // idle (declared) and busy (bound)
+        bool sawIdle = false, sawBusy = false;
+        for (const JsonValue &p : places->items()) {
+            const JsonValue *id = p.find("id");
+            T_VERIFY(id != nullptr);
+            if (id->asString() == "idle")
+                sawIdle = p.find("modified") != nullptr;
+            else if (id->asString() == "busy") {
+                sawBusy = p.find("bound") != nullptr && p.find("bound")->asNumber() == 3.0;
+            }
+        }
+        T_VERIFY(sawIdle);
+        T_VERIFY(sawBusy);
 
         // DeepSeek V4.1 Flash: the rare hunting contract travels in both the
         // human-readable comment and the machine-readable annotation (doku

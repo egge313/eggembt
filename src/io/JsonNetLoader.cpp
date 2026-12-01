@@ -146,6 +146,36 @@ bool getUInt(const JsonValue &v, const std::string &path, Diag &d, std::uint32_t
     return true;
 }
 
+// DeepSeek V4.1 Flash: the "added"/"modified" declaration of a place,
+// transition or named marking (TODO.md item 1, doku section 49). The two words
+// are mutually exclusive; absent or false means no declaration.
+ChangeMark parseChangeMark(const JsonValue &o, const std::string &path, Diag &d)
+{
+    bool added = false;
+    bool modified = false;
+    if (const JsonValue *v = o.find("added")) {
+        if (!v->isBool())
+            d.error(sub(path, "added"), "must be true or false");
+        else
+            added = v->asBool();
+    }
+    if (const JsonValue *v = o.find("modified")) {
+        if (!v->isBool())
+            d.error(sub(path, "modified"), "must be true or false");
+        else
+            modified = v->asBool();
+    }
+    if (added && modified) {
+        d.error(path, "\"added\" and \"modified\" are mutually exclusive");
+        return ChangeMark::None;
+    }
+    if (added)
+        return ChangeMark::Added;
+    if (modified)
+        return ChangeMark::Modified;
+    return ChangeMark::None;
+}
+
 // GLM-5.3-Flash: the value of a "crash" key (on a transition or on a named
 // marking), one of:
 //   "sometimes"  a class word: the class calibration stands as it is
@@ -433,7 +463,7 @@ void parsePlaces(const JsonValue &root, Net &net, Diag &d)
             d.error(p, "must be an object");
             continue;
         }
-        warnUnknownKeys(o, {"id", "bound"}, p, d);
+        warnUnknownKeys(o, {"id", "bound", "added", "modified"}, p, d);
 
         std::string id;
         if (!getString(o, "id", p, d, true, id))
@@ -449,6 +479,7 @@ void parsePlaces(const JsonValue &root, Net &net, Diag &d)
 
         Place place;
         place.id = id;
+        place.changeMark = parseChangeMark(o, p, d);
         if (const JsonValue *b = o.find("bound")) {
             std::uint32_t bound = 0;
             if (getUInt(*b, sub(p, "bound"), d, 1, bound))
@@ -484,6 +515,7 @@ void parseTransitions(const JsonValue &root, Net &net, Diag &d)
                             "rare",     // DeepSeek V4.1 Flash: the rare hunt
                             "prelude", "interlude",  // DeepSeek V4.1 Flash: doku section 45
                             "fixed",    // DeepSeek V4.1 Flash: the fixed claim (doku section 46)
+                            "added", "modified",  // DeepSeek V4.1 Flash: doku section 49
                             "policy", "target_hits"},
                         p, d);
 
@@ -501,6 +533,7 @@ void parseTransitions(const JsonValue &root, Net &net, Diag &d)
 
         Transition t;
         t.id = id;
+        t.changeMark = parseChangeMark(o, p, d);
 
         std::string kindStr;
         bool haveKind = getString(o, "kind", p, d, true, kindStr);
@@ -882,10 +915,11 @@ void parseMarkingList(const JsonValue &arr, const std::string &base, Role role, 
             continue;
         }
         warnUnknownKeys(o, {"name", "tokens", "match", "policy", "target_hits", "crash_dump", "max_dumps",
-                            "intentional", "crash"},
+                            "intentional", "crash", "added", "modified"},
                         p, d);  // GLM-5.3-Flash: "intentional", "crash"
 
         NamedMarking m;
+        m.changeMark = parseChangeMark(o, p, d);
 
         std::string name;
         if (getString(o, "name", p, d, true, name)) {
@@ -921,8 +955,11 @@ void parseMarkingList(const JsonValue &arr, const std::string &base, Role role, 
                         m.match = MatchMode::Exact;
                     else if (ms == "covers")
                         m.match = MatchMode::Covers;
+                    else if (ms == "incomplete")
+                        m.match = MatchMode::Incomplete;
                     else
-                        d.error(sub(p, "match"), "must be \"exact\" or \"covers\"");
+                        d.error(sub(p, "match"),
+                                "must be \"exact\", \"covers\" or \"incomplete\"");
                 }
             }
         }
@@ -1027,8 +1064,11 @@ void parseMarkingList(const JsonValue &arr, const std::string &base, Role role, 
             std::uint32_t n = 0;
             if (!getUInt(entry.second, tp, d, 0, n))
                 continue;
-            if (n == 0)
-                continue;  // zero entries carry no information in a sparse marking
+            // DeepSeek V4.1 Flash: in an incomplete marking a zero is
+            // information ("this listed place is empty"), so keep it; exact
+            // and covers already treat an unlisted place as zero.
+            if (n == 0 && m.match != MatchMode::Incomplete)
+                continue;
 
             const Place &place = net.places[*pi];
             if (place.bound && n > *place.bound) {
@@ -1042,8 +1082,9 @@ void parseMarkingList(const JsonValue &arr, const std::string &base, Role role, 
             acc[*pi] = n;
         }
 
-        if (role != Role::Initial && m.match == MatchMode::Covers && acc.empty())
-            d.warning(p, "a \"covers\" marking without tokens matches every marking");
+        if (role != Role::Initial && m.match != MatchMode::Exact && acc.empty())
+            d.warning(p, std::string("a \"") + toString(m.match)
+                             + "\" marking without tokens matches every marking");
 
         for (const auto &kv : acc)
             m.tokens.push_back({kv.first, kv.second});

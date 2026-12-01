@@ -3738,3 +3738,127 @@ The work of the rewritten `TODO.md` is implemented and documented. The
 remaining work is Egge's: review the POTS model and the contributed code,
 build the publication with TeX Live, and commit and push. `TODO.md~` and the
 deleted 600 dpi figures were not touched.
+
+## 49. Update: 1 December 2026 (DeepSeek V4.1 Flash)
+
+Egge rewrote `TODO.md` after the `v0.1.0` push and added two items while the
+first four were being implemented. The branch is `v0.1.1`; the six items are
+implemented, tested, documented and published below.
+
+### Change declarations
+
+`Place`, `Transition` and `NamedMarking` now carry a `ChangeMark`
+(`None`, `Added`, `Modified`). The JSON loader accepts `"added": true` and
+`"modified": true`, rejects both on one element with a `mutually exclusive`
+error at the key's JSON path, and warns about unknown keys as before. The
+writer emits the key only when the mark is set, on initial markings as well,
+so a write/reload round-trip keeps the declaration.
+
+The declarations are metadata. They are not in the graph fingerprint and
+change no token game, coverage or pheromone. `NetDiff` reports them as
+ordinary element details: a changed declaration is
+`annotation none -> modified` on the element's `~` line, and a declaration on
+a newly added element is appended to its `+` line as `declared added`.
+`toString(ChangeMark)` gives the stable words `none`, `added` and `modified`
+for both the console and the JSON. The PNML writer keeps the declarations in
+its place/transition comments and in the toolspecific block, like the other
+eggembt-only annotations.
+
+### Incomplete markings
+
+`MatchMode` gained `Incomplete`, accepted as `"match": "incomplete"`. The
+listed places must hold exactly the given counts and every unlisted place is
+ignored. `Semantics::matches` implements it as an equality on the listed
+places; the ordinary exact and covers rules are unchanged. Initial markings
+remain complete and their `match` is still ignored with a warning. The loader
+now warns about any non-exact marking without tokens (`covers` or
+`incomplete`), because both would match every marking.
+
+The distinction matters: `incomplete` is stricter than `covers` on the listed
+places (counts are exact, not lower bounds) and freer than `exact` elsewhere.
+The CLI scenario `change-annotations` proves both sides on a small net whose
+target names one place while a spare place still holds a token; adding a
+second token to the named place stops the match.
+
+### The Petri net view
+
+`explore MODEL --net-dot FILE` writes the specification as Graphviz: places
+are circles (with a declared bound), transitions are boxes (dashed for
+observable, dotted for internal), arcs carry their weight, and inhibitor arcs
+are dashed with the circle arrowhead. `report MODEL --log FILE --net-dot
+FILE` writes the same net with the campaign's coverage database: a place is
+dark green when at least one visited marking held a token, a transition is
+dark green when its definite hit count is positive, arcs follow their
+transition, and never-visited elements are grey. `explore` leaves the net
+white. The existing `--dot` remains the reachability-graph view.
+
+`writeNetDot` builds one attribute list per arc; the first draft emitted
+`color` twice and contained a `seekp(-1)` no-op, both removed before the
+build. The CLI tests check the element counts on the long-running net
+(137 circles, 138 boxes) and the green/grey colouring on the ATM campaign.
+
+### The long-running contribution
+
+`contrib/long-running.json` did not load. Three place ids occurred twice
+(`st_ingest`, `st_scan1`, `st_recon1`) and 30 `ack_*` places that the arcs
+already named were missing. The repair renames the second copy of each
+duplicate to the first acknowledgement place of its chain
+(`ack_ingest`, `ack_scan1`, `ack_recon1`) and appends the 30 missing places.
+The file now has 137 places, 138 transitions and 408 arcs; `check` explores
+32,252 states and 43,002 edges with no deadlock and no terminal livelock.
+
+`examples/agents/long-running-agent.cpp` is built as `long-running-agent`
+and its path reaches the CLI test as `LONG_RUNNING_AGENT`. The agent needed
+two mechanical updates for the current API: `PostMortem::stack` became
+`stackText`, and `runNumber_ = ++runNumber_` became `++runNumber_`. Its
+`PluginCapabilities` aggregate became explicit field assignments, removing
+the missing-initializer warning. The three modes behave as the model's two
+crash gates say: `both-fixed` completes, `both-crashes` dies at
+`t:enter_v2`, and `v1-fixed` completes because only the second gate still
+crashes.
+
+The standard scenario checks the static graph, the net drawing, and one run
+per mode. A 20-run `both-fixed` campaign was also run by hand: it covered
+138/138 transitions and 137/137 places but only 2 % of the 32,252 states in
+20 runs, in about 50 seconds. That result is recorded here, not asserted in
+CTest; the static graph and the one-run modes are the regression guard.
+
+### Publication
+
+TeX Live is installed at
+`/usr/local/texlive/2025/bin/x86_64-linux/pdflatex`. The earlier rounds were
+wrong to say it was absent on this machine; it was simply not on `PATH` and
+was not searched for. The publication was rebuilt with that binary (pdflatex,
+bibtex, pdflatex twice) and the PDF is a real compile: 33 pages, dated
+1 December 2026, product version `v0.1.1`.
+
+The source now defines the incomplete match relation
+$M\models_{\mathsf{incomplete}}A \iff \forall p\in\operatorname{dom}(A):
+M(p)=A(p)$, adds `added`/`modified` to the annotation discussion, states the
+colouring rule of both Graphviz views, and lists the long-running model in
+the application ladder (137 places, 138 transitions, 32,252 states, 43,002
+edges). The symbol table maps the new declarations and drawings to their
+source. Two overfull boxes from the long file paths were removed with the
+`url` package and `\emergencystretch=1em`; the final log has no overfull box.
+
+### Tests and documentation
+
+The suite is 20 CTest entries: 19 unit suites with 331 tests and 55 CLI
+scenarios, all green. The new CLI scenarios are `change-annotations` and
+`long-running-contribution`; `explore` and `inspection` gained `--net-dot`
+checks. The unit tests cover the change marks in the loader, writer, diff and
+PNML paths, and the incomplete match relation in the engine.
+
+`userdoc.md` documents `incomplete` and the declarations in §2.3, the diff
+details in §8.9, the two drawings in §3.2 and §10.5, the `--net-dot` option
+in §8.3 and the long-running net in the exploration note. `README.md` has
+the v0.1.1 section; `TODO-suggestions-by-AI.md` has the appended round with
+the important advice marked. The product version is `v0.1.1` in
+`src/Version.h`, `cli_test.sh`, `INSTALL.md`, `publication/kettunen2026.tex`
+and `publication/README.md`.
+
+### What remains
+
+Egge's review, commit and push. The untracked `publication/svg-inkscape/`,
+`TODO.md~`, the deleted 600 dpi figures and the user's modified `TODO.md`
+were not touched. The duplicate `sdf` file was not touched either.

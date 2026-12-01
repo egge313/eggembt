@@ -86,9 +86,45 @@ inline LifecycleAction lifecycleOf(const std::string &label)
 }
 
 enum class MatchMode {
-    Exact,   // marking must equal the given tokens (unlisted places hold 0)
-    Covers   // marking must hold at least the given tokens; other places are free
+    Exact,       // marking must equal the given tokens (unlisted places hold 0)
+    Covers,      // marking must hold at least the given tokens; other places are free
+    // DeepSeek V4.1 Flash: an incomplete marking fixes only the listed places;
+    // every other place is ignored ("ignore what is in the rest of the
+    // places").  Unlike "covers", a listed place must hold exactly the given
+    // count, so an incomplete marking is an exact partial assignment.
+    Incomplete
 };
+
+inline const char *toString(MatchMode mode)
+{
+    switch (mode) {
+    case MatchMode::Exact:      return "exact";
+    case MatchMode::Covers:     return "covers";
+    case MatchMode::Incomplete: return "incomplete";
+    }
+    return "exact";
+}
+
+// DeepSeek V4.1 Flash: TODO.md item 1 (doku section 49). A new specification
+// version may declare that an element is new or changed relative to the
+// previous version. The declaration is metadata: it changes no token game and
+// no graph fingerprint, but eggembt diff reports it, and a change of the
+// declaration is itself a difference.
+enum class ChangeMark {
+    None,
+    Added,
+    Modified
+};
+
+inline const char *toString(ChangeMark mark)
+{
+    switch (mark) {
+    case ChangeMark::None:     return "none";
+    case ChangeMark::Added:    return "added";
+    case ChangeMark::Modified: return "modified";
+    }
+    return "none";
+}
 
 // DeepSeek V4.1 Flash: a transition's role in the pheromone history (doku
 // section 45). A PRELUDE step belongs to the sequence that leads into the
@@ -122,6 +158,8 @@ inline bool suppressesPheromone(PheromoneRole role)
 struct Place {
     std::string id;
     std::optional<TokenCount> bound;  // optional per-place token limit
+    // DeepSeek V4.1 Flash: "added"/"modified" declaration (doku section 49).
+    ChangeMark changeMark = ChangeMark::None;
 };
 
 struct WeightedArc {
@@ -365,6 +403,9 @@ struct Transition {
     // chases it with --hunt-rare; without that switch the marker is inert.
     std::optional<RareSpec> rare;
 
+    // DeepSeek V4.1 Flash: "added"/"modified" declaration (doku section 49).
+    ChangeMark changeMark = ChangeMark::None;
+
     // All three lists are sorted by place index.
     std::vector<WeightedArc> pre;      // normal input arcs: need m(p) >= w, consume w
     std::vector<WeightedArc> post;     // output arcs: produce w
@@ -403,6 +444,8 @@ struct NamedMarking {
     std::string name;
     SparseMarking tokens;
     MatchMode match = MatchMode::Exact;  // only meaningful for target/error markings
+    // DeepSeek V4.1 Flash: "added"/"modified" declaration (doku section 49).
+    ChangeMark changeMark = ChangeMark::None;
 
     // Error markings only (ignored for initial and target markings):
     TargetPolicy policy = TargetPolicy::UntilCovered;

@@ -13,7 +13,7 @@
       "id": "st_ingest"
     },
     {
-      "id": "st_ingest"
+      "id": "ack_ingest"
     },
     {
       "id": "h_ingest_clean"
@@ -142,7 +142,7 @@
       "id": "st_scan1"
     },
     {
-      "id": "st_scan1"
+      "id": "ack_scan1"
     },
     {
       "id": "h_scan1_clean"
@@ -247,7 +247,7 @@
       "id": "st_recon1"
     },
     {
-      "id": "st_recon1"
+      "id": "ack_recon1"
     },
     {
       "id": "h_recon1_clean"
@@ -329,6 +329,96 @@
     },
     {
       "id": "v2_out"
+    },
+    {
+      "id": "ack_archive"
+    },
+    {
+      "id": "ack_compact"
+    },
+    {
+      "id": "ack_dedup"
+    },
+    {
+      "id": "ack_enrich"
+    },
+    {
+      "id": "ack_index"
+    },
+    {
+      "id": "ack_normalize"
+    },
+    {
+      "id": "ack_notify"
+    },
+    {
+      "id": "ack_publish"
+    },
+    {
+      "id": "ack_recon2"
+    },
+    {
+      "id": "ack_recon3"
+    },
+    {
+      "id": "ack_recon4"
+    },
+    {
+      "id": "ack_recon5"
+    },
+    {
+      "id": "ack_recon6"
+    },
+    {
+      "id": "ack_recon7"
+    },
+    {
+      "id": "ack_recon8"
+    },
+    {
+      "id": "ack_recon9"
+    },
+    {
+      "id": "ack_resolve"
+    },
+    {
+      "id": "ack_scan10"
+    },
+    {
+      "id": "ack_scan11"
+    },
+    {
+      "id": "ack_scan2"
+    },
+    {
+      "id": "ack_scan3"
+    },
+    {
+      "id": "ack_scan4"
+    },
+    {
+      "id": "ack_scan5"
+    },
+    {
+      "id": "ack_scan6"
+    },
+    {
+      "id": "ack_scan7"
+    },
+    {
+      "id": "ack_scan8"
+    },
+    {
+      "id": "ack_scan9"
+    },
+    {
+      "id": "ack_score"
+    },
+    {
+      "id": "ack_seal"
+    },
+    {
+      "id": "ack_summarize"
     }
   ],
   "transitions": [

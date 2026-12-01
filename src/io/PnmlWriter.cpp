@@ -61,7 +61,7 @@ const char *kindName(TransitionKind kind)
 
 const char *matchName(MatchMode match)
 {
-    return match == MatchMode::Covers ? "covers" : "exact";
+    return toString(match);
 }
 
 const char *dumpName(DumpMode mode)
@@ -133,9 +133,20 @@ JsonValue tokensJson(const Net &net, const SparseMarking &tokens)
     return o;
 }
 
+void setChangeMark(JsonValue &o, ChangeMark mark)
+{
+    if (mark == ChangeMark::Added)
+        o.set("added", JsonValue::boolean(true));
+    else if (mark == ChangeMark::Modified)
+        o.set("modified", JsonValue::boolean(true));
+}
+
 std::string markingComment(const Net &net, const NamedMarking &m, const char *role)
 {
-    std::string out = std::string(role) + " \"" + m.name + "\" (";
+    std::string out = role;
+    if (m.changeMark != ChangeMark::None)
+        out += std::string(" ") + toString(m.changeMark);
+    out += " \"" + m.name + "\" (";
     out += matchName(m.match);
     if (std::string(role) == "target" && m.intentional)
         out += ", intentional";
@@ -163,6 +174,7 @@ JsonValue markingJson(const Net &net, const NamedMarking &m, bool initial)
     JsonValue o = JsonValue::object();
     o.set("name", JsonValue::string(m.name));
     o.set("tokens", tokensJson(net, m.tokens));
+    setChangeMark(o, m.changeMark);
     if (!initial) {
         o.set("match", JsonValue::string(matchName(m.match)));
         if (m.intentional)
@@ -194,7 +206,10 @@ JsonValue markingJson(const Net &net, const NamedMarking &m, bool initial)
 
 std::string transitionComment(const Net &net, const Transition &t)
 {
-    std::string out = "transition \"" + t.id + "\": " + kindName(t.kind);
+    std::string out = "transition";
+    if (t.changeMark != ChangeMark::None)
+        out += std::string(" ") + toString(t.changeMark);
+    out += " \"" + t.id + "\": " + kindName(t.kind);
     if (!t.label.empty())
         out += ", label \"" + t.label + "\"";
     if (t.traced)
@@ -241,6 +256,7 @@ JsonValue transitionJson(const Net &net, const Transition &t)
     JsonValue o = JsonValue::object();
     o.set("id", JsonValue::string(t.id));
     o.set("kind", JsonValue::string(kindName(t.kind)));
+    setChangeMark(o, t.changeMark);
     if (!t.label.empty())
         o.set("label", JsonValue::string(t.label));
     if (t.traced)
@@ -321,11 +337,13 @@ std::string toPnml(const Net &net)
     }
     JsonValue places = JsonValue::array();
     for (const Place &p : net.places) {
-        if (!p.bound)
+        if (!p.bound && p.changeMark == ChangeMark::None)
             continue;
         JsonValue o = JsonValue::object();
         o.set("id", JsonValue::string(p.id));
-        o.set("bound", JsonValue::number(static_cast<double>(*p.bound)));
+        if (p.bound)
+            o.set("bound", JsonValue::number(static_cast<double>(*p.bound)));
+        setChangeMark(o, p.changeMark);
         places.push(std::move(o));
     }
     if (!places.items().empty())
@@ -372,10 +390,15 @@ std::string toPnml(const Net &net)
 
     for (std::size_t i = 0; i < net.places.size(); ++i) {
         const Place &p = net.places[i];
-        if (p.bound)
-            out << "      <!-- " << escapeXml(commentSafe("place \"" + p.id + "\": bound " +
-                                                           std::to_string(*p.bound)))
-                << " -->\n";
+        if (p.bound || p.changeMark != ChangeMark::None) {
+            std::string note = "place";
+            if (p.changeMark != ChangeMark::None)
+                note += " " + std::string(toString(p.changeMark));
+            note += " \"" + p.id + "\"";
+            if (p.bound)
+                note += ": bound " + std::to_string(*p.bound);
+            out << "      <!-- " << escapeXml(commentSafe(note)) << " -->\n";
+        }
         out << "      <place id=\"" << escapeXml(placeId[i]) << "\">\n"
             << "        <name><text>" << escapeXml(p.id) << "</text></name>\n";
         // The standard PNML initial marking: the FIRST named initial marking,

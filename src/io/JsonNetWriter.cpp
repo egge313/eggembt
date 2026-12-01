@@ -19,11 +19,6 @@ const char *kindName(TransitionKind kind)
     return "internal";
 }
 
-const char *matchName(MatchMode match)
-{
-    return match == MatchMode::Covers ? "covers" : "exact";
-}
-
 const char *dumpName(DumpMode mode)
 {
     switch (mode) {
@@ -58,14 +53,25 @@ JsonValue crashJson(const CrashPrediction &crash)
     return c;
 }
 
+void setChangeMark(JsonValue &o, ChangeMark mark)
+{
+    if (mark == ChangeMark::Added)
+        o.set("added", JsonValue::boolean(true));
+    else if (mark == ChangeMark::Modified)
+        o.set("modified", JsonValue::boolean(true));
+}
+
 JsonValue markingJson(const Net &net, const NamedMarking &m, bool initial)
 {
     JsonValue o = JsonValue::object();
     o.set("name", JsonValue::string(m.name));
     o.set("tokens", tokensJson(net, m.tokens));
+    // DeepSeek V4.1 Flash: the version declaration survives a write/reload
+    // (doku section 49), on initial markings as well.
+    setChangeMark(o, m.changeMark);
     if (!initial) {
-        if (m.match == MatchMode::Covers)
-            o.set("match", JsonValue::string(matchName(m.match)));
+        if (m.match != MatchMode::Exact)
+            o.set("match", JsonValue::string(toString(m.match)));
         if (m.intentional)
             o.set("intentional", JsonValue::boolean(true));
         if (m.policy != TargetPolicy::UntilCovered)
@@ -142,6 +148,8 @@ JsonValue transitionJson(const Net &net, const Transition &t)
         r.set("wait-for", JsonValue::number(static_cast<double>(t.rare->waitForMs)));
         o.set("rare", std::move(r));
     }
+    // DeepSeek V4.1 Flash: the "added"/"modified" declaration (doku section 49).
+    setChangeMark(o, t.changeMark);
     return o;
 }
 
@@ -213,6 +221,8 @@ std::string toJsonModel(const Net &net)
         o.set("id", JsonValue::string(p.id));
         if (p.bound)
             o.set("bound", JsonValue::number(static_cast<double>(*p.bound)));
+        // DeepSeek V4.1 Flash: the "added"/"modified" declaration (doku section 49).
+        setChangeMark(o, p.changeMark);
         places.push(std::move(o));
     }
     root.set("places", std::move(places));

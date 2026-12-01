@@ -377,13 +377,16 @@ static void printCommandHelp(std::ostream &out, const std::string &command)
             << "  --strict       treat warnings as errors (exit 2)\n"
             << "  --no-explore   only validate\n";
     } else if (command == "explore") {
-        out << "eggembt explore MODEL [--max-states N] [--list N] [--internal-cycles] [--dot FILE] [--no-color]\n\n"
+        out << "eggembt explore MODEL [--max-states N] [--list N] [--internal-cycles] [--dot FILE]\n"
+            << "                 [--net-dot FILE] [--no-color]\n\n"
             << "Explores the reachability graph and reports its size, deadlocks, terminal cycles (livelocks)\n"
             << "and error markings.\n\n"
             << "  --max-states N      stop creating states beyond N (default 1000000)\n"
             << "  --list N            show at most N states per kind of finding (default 10)\n"
             << "  --internal-cycles   also report cycles of internal transitions only (divergence)\n"
-            << "  --dot FILE          write the graph for Graphviz (at most 5000 states)\n";
+            << "  --dot FILE          write the reachability graph for Graphviz (at most 5000 states)\n"
+            // DeepSeek V4.1 Flash: the Petri net itself (doku section 50).
+            << "  --net-dot FILE      write the Petri net itself for Graphviz: places, transitions and arcs\n";
     } else if (command == "export") {
         // DeepSeek V4.1 Flash: PNML export (doku section 27).
         out << "eggembt export MODEL [--output FILE] [--strict] [--no-color]\n\n"
@@ -520,14 +523,17 @@ static void printCommandHelp(std::ostream &out, const std::string &command)
             << kSimHelp;
     } else if (command == "report") {
         out << "eggembt report MODEL --log FILE [--json FILE] [--runs | --trace N] [--no-color]\n"
-            << "              [--dot FILE] [--coverage-elements] [--dump-pheromone FILE]\n"
-            << "              [--tsuffix N]\n\n"
+            << "              [--dot FILE] [--net-dot FILE] [--coverage-elements]\n"
+            << "              [--dump-pheromone FILE] [--tsuffix N]\n\n"
             << "Replays the run log into the model and shows the coverage reached, what is still uncovered,\n"
             << "the error markings with their budgets, and the findings of the recorded runs.\n\n"
             // DeepSeek V4.1 Flash: the inspection views (doku section 21).
             << "  --runs               print every run's recorded steps (a long one keeps its last 20)\n"
             << "  --trace N            print run N's recorded steps in full\n"
-            << "  --dot FILE           write the graph for Graphviz, coloured by the coverage reached\n"
+            << "  --dot FILE           write the reachability graph for Graphviz, coloured by coverage\n"
+            // DeepSeek V4.1 Flash: the Petri net itself (doku section 50).
+            << "  --net-dot FILE       write the Petri net itself for Graphviz, coloured by which places\n"
+            << "                       and transitions the campaign reached\n"
             << "  --coverage-elements  add every known state and edge with its hits to --json FILE\n"
             << "  --dump-pheromone FILE  write the colony's pheromone (per edge and T-suffix pair) as JSON\n"
             << "  --tsuffix N            rebuild the (marking, T-suffix) pairs at length N; give the campaign's --tsuffix\n";
@@ -762,12 +768,105 @@ static bool writeDot(const std::string &path, const Net &net, const Reachability
     return static_cast<bool>(f);
 }
 
+// DeepSeek V4.1 Flash: TODO.md item 5 (doku section 50). The reachability
+// graph drawing answers "which states did the campaign reach?"; this one draws
+// the Petri net itself, so a reader can see which places and transitions the
+// campaign touched and which stayed untouched. With a coverage database the
+// nodes are coloured (green = reached, grey = never visited); without one
+// (explore) they stay white. Edges carry their weight; inhibitor arcs are
+// dashed with the circle arrowhead of PNML.
+static bool writeNetDot(const std::string &path, const Net &net, const CoverageDb *db, std::string *error)
+{
+    std::ofstream f(path);
+    if (!f) {
+        *error = "cannot write " + path;
+        return false;
+    }
+    f << "digraph \"" << dotEscape(net.name.empty() ? "model" : net.name) << "\" {\n"
+      << "  rankdir=LR;\n"
+      << "  node [fontname=monospace, fontsize=10, style=filled];\n"
+      << "  edge [fontname=monospace, fontsize=9];\n";
+    if (db) {
+        f << "  label=\"model coverage: green = reached, grey = never visited; "
+             "dashed border = observable, dotted = internal\";\n"
+          << "  labelloc=\"t\";\n";
+    }
+    for (std::size_t i = 0; i < net.places.size(); ++i) {
+        const Place &p = net.places[i];
+        // Escape the pieces, not the whole label: the "\\n" line breaks must
+        // stay single Graphviz escapes.
+        std::string label = dotEscape(p.id);
+        if (p.bound)
+            label += "\\n<= " + std::to_string(*p.bound);
+        if (p.changeMark != ChangeMark::None)
+            label += std::string("\\n(") + toString(p.changeMark) + ")";
+        std::string attrs = ", shape=circle";
+        if (db) {
+            const std::uint64_t visits = db->placeVisits(static_cast<PlaceIndex>(i));
+            attrs += visits > 0 ? ", fillcolor=\"#2e7d32\", fontcolor=white, penwidth=2"
+                                : ", fillcolor=\"#9e9e9e\"";
+            attrs += ", tooltip=\"" + std::to_string(visits) + " visited marking(s) held a token\"";
+        } else {
+            attrs += ", fillcolor=white";
+        }
+        f << "  p" << i << " [label=\"" << label << "\"" << attrs << "];\n";
+    }
+    for (std::size_t i = 0; i < net.transitions.size(); ++i) {
+        const Transition &t = net.transitions[i];
+        std::string label = dotEscape(t.id);
+        if (!t.label.empty() && t.label != t.id)
+            label += "\\n" + dotEscape(t.label);
+        if (t.changeMark != ChangeMark::None)
+            label += std::string("\\n(") + toString(t.changeMark) + ")";
+        const char *border = t.kind == TransitionKind::Observable   ? "dashed"
+                             : t.kind == TransitionKind::Internal   ? "dotted"
+                                                                    : "solid";
+        std::string attrs = std::string(", shape=box, style=\"filled,") + border + "\"";
+        if (db) {
+            const std::uint64_t hits = db->transitionHits(static_cast<TransitionIndex>(i));
+            attrs += hits > 0 ? ", fillcolor=\"#2e7d32\", fontcolor=white, penwidth=2"
+                              : ", fillcolor=\"#9e9e9e\"";
+            attrs += ", tooltip=\"" + std::to_string(hits) + " definite step(s)\"";
+        } else {
+            attrs += ", fillcolor=white";
+        }
+        f << "  t" << i << " [label=\"" << label << "\"" << attrs << "];\n";
+    }
+    const auto arcColour = [&](TransitionIndex ti) {
+        if (!db)
+            return std::string("#455a64");
+        return db->transitionHits(ti) > 0 ? std::string("#2e7d32") : std::string("#9e9e9e");
+    };
+    const auto writeArc = [&](const std::string &from, const std::string &to, const WeightedArc &a,
+                              TransitionIndex ti, bool inhibitor) {
+        f << "  " << from << " -> " << to << " [";
+        if (a.weight != 1)
+            f << "label=\"" << a.weight << "\", ";
+        f << "color=\"" << arcColour(ti) << "\"";
+        if (inhibitor)
+            f << ", style=dashed, arrowhead=odot";
+        f << "];\n";
+    };
+    for (std::size_t i = 0; i < net.transitions.size(); ++i) {
+        const TransitionIndex ti = static_cast<TransitionIndex>(i);
+        const Transition &t = net.transitions[i];
+        for (const WeightedArc &a : t.pre)
+            writeArc("p" + std::to_string(a.place), "t" + std::to_string(ti), a, ti, false);
+        for (const WeightedArc &a : t.post)
+            writeArc("t" + std::to_string(ti), "p" + std::to_string(a.place), a, ti, false);
+        for (const WeightedArc &a : t.inhibit)
+            writeArc("p" + std::to_string(a.place), "t" + std::to_string(ti), a, ti, true);
+    }
+    f << "}\n";
+    return static_cast<bool>(f);
+}
+
 int cmdExplore(const std::vector<std::string> &argv, std::ostream &out, std::ostream &err)
 {
     ArgSpec spec;
     addCommonSpec(spec);
     spec.flags.insert("internal-cycles");
-    spec.valued.insert({"max-states", "list", "dot"});
+    spec.valued.insert({"max-states", "list", "dot", "net-dot"});
     Args args;
     std::string error;
     Console plain{out, err};
@@ -837,6 +936,13 @@ int cmdExplore(const std::vector<std::string> &argv, std::ostream &out, std::ost
             return kExitUsage;
         }
         out << "\nGraph written to " << args.get("dot") << "\n";
+    }
+    if (args.given("net-dot")) {
+        if (!writeNetDot(args.get("net-dot"), *net, nullptr, &error)) {
+            err << "eggembt explore: " << error << "\n";
+            return kExitUsage;
+        }
+        out << "\nPetri net written to " << args.get("net-dot") << "\n";
     }
     return kExitOk;
 }
@@ -947,7 +1053,7 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
     addCommonSpec(spec);
     // DeepSeek V4.1 Flash: the inspection views (doku section 21).
     spec.flags.insert({"runs", "coverage-elements"});
-    spec.valued.insert({"log", "json", "trace", "dot", "dump-pheromone", "tsuffix"});
+    spec.valued.insert({"log", "json", "trace", "dot", "net-dot", "dump-pheromone", "tsuffix"});
     Args args;
     std::string error;
     Console plain{out, err};
@@ -1020,6 +1126,13 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
             return kExitUsage;
         }
         out << "\nGraph written to " << args.get("dot") << "\n";
+    }
+    if (args.given("net-dot")) {
+        if (!writeNetDot(args.get("net-dot"), *net, &session.coverage(), &error)) {
+            err << "eggembt report: " << error << "\n";
+            return kExitUsage;
+        }
+        out << "\nPetri net written to " << args.get("net-dot") << "\n";
     }
     if (args.given("dump-pheromone")) {
         std::ofstream f(args.get("dump-pheromone"));

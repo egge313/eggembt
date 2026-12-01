@@ -3,7 +3,7 @@
 `kettunen2026.tex` is a self-contained LaTeX article that defines, in mathematical
 terms, the Petri nets, reachability graph, coverage and target machinery, the
 off-target region, the ant-colony equations (including the T-suffix layer) and
-the suggester score used by `eggembt` at version `v0.1.0`.  The definitions
+the suggester score used by `eggembt` at version `v0.1.1`.  The definitions
 follow the implementation; the final correspondence section maps every symbol
 to its source file.
 
@@ -18,6 +18,18 @@ bibtex kettunen2026
 pdflatex kettunen2026.tex
 pdflatex kettunen2026.tex
 ```
+
+On this machine TeX Live 2025 is installed at
+`/usr/local/texlive/2025/bin/x86_64-linux`; when `pdflatex` is not on `PATH`,
+put that directory first:
+
+```sh
+PATH=/usr/local/texlive/2025/bin/x86_64-linux:$PATH \
+    pdflatex kettunen2026.tex
+```
+
+The checked-in PDF was built this way on 1 December 2026 for version
+`v0.1.1` (33 pages).
 
 The result is `kettunen2026.pdf`.  With `latexmk` installed, one command does the same:
 
@@ -34,11 +46,14 @@ tracked.
 
 - the net `N = (P, T, F, I, w, beta, ell, kappa)`: weighted ordinary and
   inhibitor arcs, place bounds, transition kinds and labels, initial, target
-  and error markings, milestones, rare transitions, crash predictions and
-  fixed claims;
+  and error markings with exact, covering and incomplete match modes,
+  milestones, rare transitions, crash predictions, fixed claims and the
+  `added`/`modified` change declarations;
 - the firing and bound-violation rules, and the full and lazily explored
   reachability graph, which is the state space of the net;
-- coverage, saturation and novelty;
+- coverage, saturation and novelty, and the colouring rules of the two
+  Graphviz drawings (`--dot` for the reachability graph and `--net-dot` for
+  the Petri net itself);
 - target phases, board classes and the off-target region, including the proof
   that the region is reward-inaccessible and closed under successors;
 - the ant colony: attract, repel and off-target channels, the choice weight,
@@ -49,7 +64,8 @@ tracked.
   pheromone deposition and evaporation, and event selection with and without
   the colony;
 - an application chapter built from the journal's campaigns: the model ladder
-  (including the four-process POTS and the contributed lock model), the ATM
+  (including the four-process POTS, the contributed lock model and the
+  32,252-state long-running pipeline), the ATM
   campaign, the fork benchmark, the evaporation and run-length experiments,
   the rare hunt and the limits of the evidence;
 - a strategy chapter that separates structural from semantic compatibility,

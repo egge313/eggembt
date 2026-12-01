@@ -131,6 +131,12 @@ target_link_libraries(ref-agent PRIVATE mbt_agent)
 add_executable(file-server-agent examples/agents/file-server-agent.cpp)
 target_link_libraries(file-server-agent PRIVATE mbt_agent)
 
+# DeepSeek V4.1 Flash: the long-running contribution (TODO.md item 6): a
+# 32,252-state pipeline model with two crash gates and one agent whose mode
+# fixes either gate. Built and exercised by the cli test.
+add_executable(long-running-agent examples/agents/long-running-agent.cpp)
+target_link_libraries(long-running-agent PRIVATE mbt_agent)
+
 # Engine tests (plain C++, no Qt, no network at run time)
 foreach(t tst_engine tst_coverage tst_belief tst_livelock tst_suggest tst_ants tst_async tst_overlap tst_crash)
     # DeepSeek V4.1 Flash: tst_pheromone is added below (it needs a plug-in, hence mbt_engine
@@ -223,4 +229,5 @@ add_test(NAME cli_test
         "EXAMPLES=${CMAKE_CURRENT_SOURCE_DIR}/examples"
         "REF_AGENT=$<TARGET_FILE:ref-agent>"
         "FILE_SERVER_AGENT=$<TARGET_FILE:file-server-agent>"
+        "LONG_RUNNING_AGENT=$<TARGET_FILE:long-running-agent>"
         sh ${CMAKE_CURRENT_SOURCE_DIR}/cli_test.sh)

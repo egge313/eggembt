@@ -237,6 +237,48 @@ struct TstNetDiff {
         T_VERIFY(hasChange(diff, NetChange::Kind::TransitionChanged, "t", "crash prediction"));
     }
 
+    // DeepSeek V4.1 Flash: the "added"/"modified" declarations of TODO.md
+    // item 1 (doku section 49) are reported as element changes, and they keep
+    // the graph fingerprint intact because they change no behaviour.
+    void changeMarksAreReportedAndCompatible()
+    {
+        std::string doc = kBase;
+        doc.replace(doc.find("\"places\": [{\"id\": \"p\", \"bound\": 3}"),
+                    std::string("\"places\": [{\"id\": \"p\", \"bound\": 3}").size(),
+                    "\"places\": [{\"id\": \"p\", \"bound\": 3, \"modified\": true}");
+        doc.replace(doc.find("\"id\": \"t\", \"label\": \"go\""),
+                    std::string("\"id\": \"t\", \"label\": \"go\"").size(),
+                    "\"id\": \"t\", \"label\": \"go\", \"added\": true");
+        doc.replace(doc.find("\"name\": \"f\", \"tokens\": {\"q\": 1}"),
+                    std::string("\"name\": \"f\", \"tokens\": {\"q\": 1}").size(),
+                    "\"name\": \"f\", \"tokens\": {\"q\": 1}, \"added\": true");
+        const std::optional<Net> changed = load(doc);
+        T_VERIFY(changed.has_value());
+        const NetDiff diff = diffNets(base(), *changed);
+        T_VERIFY(diff.graphCompatible());
+        T_COMPARE(diff.count(NetChange::Kind::PlaceChanged), std::size_t(1));
+        T_COMPARE(diff.count(NetChange::Kind::TransitionChanged), std::size_t(1));
+        T_COMPARE(diff.count(NetChange::Kind::MarkingChanged), std::size_t(1));
+        T_VERIFY(hasChange(diff, NetChange::Kind::PlaceChanged, "p", "annotation none -> modified"));
+        T_VERIFY(hasChange(diff, NetChange::Kind::TransitionChanged, "t", "annotation none -> added"));
+        T_VERIFY(hasChange(diff, NetChange::Kind::MarkingChanged, "f", "annotation none -> added"));
+    }
+
+    // DeepSeek V4.1 Flash: an incomplete marking is a target/error match mode
+    // (TODO.md item 2, doku section 49), so the comparison reports it.
+    void incompleteMatchIsReportedAndCompatible()
+    {
+        std::string doc = kBase;
+        doc.replace(doc.find("\"tokens\": {\"q\": 1}"), std::string("\"tokens\": {\"q\": 1}").size(),
+                    "\"tokens\": {\"q\": 1}, \"match\": \"incomplete\"");
+        const std::optional<Net> changed = load(doc);
+        T_VERIFY(changed.has_value());
+        const NetDiff diff = diffNets(base(), *changed);
+        T_VERIFY(diff.graphCompatible());
+        T_COMPARE(diff.count(NetChange::Kind::MarkingChanged), std::size_t(1));
+        T_VERIFY(hasChange(diff, NetChange::Kind::MarkingChanged, "f", "match exact -> incomplete"));
+    }
+
     void strategyChangeIsReportedAndCompatible()
     {
         std::string doc = kBase;
@@ -273,6 +315,8 @@ int main()
     T_RUN(TstNetDiff, fixedToCrashSwapIsReported);  // DeepSeek V4.1 Flash
     T_RUN(TstNetDiff, ordinaryFixedChangesAreNotSwaps);  // DeepSeek V4.1 Flash
     T_RUN(TstNetDiff, removingACrashWithoutAFixedClaimIsNotASwap);  // DeepSeek V4.1 Flash
+    T_RUN(TstNetDiff, changeMarksAreReportedAndCompatible);  // DeepSeek V4.1 Flash
+    T_RUN(TstNetDiff, incompleteMatchIsReportedAndCompatible);  // DeepSeek V4.1 Flash
     T_RUN(TstNetDiff, strategyChangeIsReportedAndCompatible);
     T_RUN(TstNetDiff, changeKindNamesAreMachineReadable);
     return T_SUMMARY();

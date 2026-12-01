@@ -115,6 +115,30 @@ static void testMatchModes()
     CHECK(classify(net, Marking{0, 1}.data()).markingIndex == 0);
 }
 
+// DeepSeek V4.1 Flash: an incomplete marking fixes the named places exactly
+// and ignores every other place (doku section 49). It is stricter than
+// "covers" in the named places and freer than "exact" elsewhere.
+static void testIncompleteMatch()
+{
+    NetBuilder b;
+    const auto p = b.place("p");
+    const auto q = b.place("q");
+    const auto r = b.place("r");
+    b.initial("s", {{p, 1}});
+    b.targetMarking("f", {{q, 1}}, MatchMode::Incomplete);
+    // A zero-valued place is listed on purpose: it must be empty.
+    b.targetMarking("empty-r", {{r, 0}}, MatchMode::Incomplete);
+
+    const Net net = b.build();
+    CHECK(classify(net, Marking{0, 1, 0}.data()).kind == StateKind::Target);
+    CHECK(classify(net, Marking{9, 1, 7}.data()).kind == StateKind::Target);  // p and r ignored
+    CHECK(classify(net, Marking{9, 2, 7}.data()).kind == StateKind::Normal);  // q is exact, not a bound
+    CHECK(classify(net, Marking{9, 0, 7}.data()).kind == StateKind::Normal);
+    // empty-r matches only when the listed r is empty; p and q are ignored.
+    CHECK(classify(net, Marking{5, 0, 0}.data()).kind == StateKind::Target);
+    CHECK(classify(net, Marking{5, 0, 1}.data()).kind == StateKind::Normal);
+}
+
 static void testBoundViolationIsRecordedNotExplored()
 {
     NetBuilder b;
@@ -340,6 +364,7 @@ int main()
         {"defaultInhibitorWeightMeansEmpty", testDefaultInhibitorWeightMeansEmpty},
         {"selfLoopTransition", testSelfLoopTransition},
         {"matchModes", testMatchModes},
+        {"incompleteMatch", testIncompleteMatch},  // DeepSeek V4.1 Flash
         {"boundViolationIsRecordedNotExplored", testBoundViolationIsRecordedNotExplored},
         {"stateLimitTruncatesHonestly", testStateLimitTruncatesHonestly},
         {"lazyExpansion", testLazyExpansion},

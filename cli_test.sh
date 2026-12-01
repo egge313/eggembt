@@ -20,6 +20,8 @@ AGENTMODEL=$EXAMPLES/agents/coffee.json
 # and the contributed lock-contention model (TODO.md item 3).
 POTS=$EXAMPLES/pots.json
 FILE_SERVER=$EXAMPLES/../contrib/file-server-locks.json
+# DeepSeek V4.1 Flash: the long-running contributed pipeline (TODO.md item 6).
+LONG_RUNNING=$EXAMPLES/../contrib/long-running.json
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/eggembt-cli-test.XXXXXX") || exit 99
 BG_PIDS=""
@@ -49,7 +51,7 @@ hasnt() { ! grep -q -- "$1" "$TMP/out" || fail "output unexpectedly has \"$1\"";
 
 begin version
 # DeepSeek V4.1 Flash: the version follows the git branch (doku section 20).
-run 0 "$EGGEMBT" version && has "^eggembt v0[.]1[.]0$"
+run 0 "$EGGEMBT" version && has "^eggembt v0[.]1[.]1$"
 
 # GLM-5.3-Flash: the credits, byte for byte as Egge asked for them.
 begin credits
@@ -187,6 +189,14 @@ run 0 "$EGGEMBT" check "$TMP/traced-good.json" && has "1 traced and 1 silent int
 begin explore
 run 0 "$EGGEMBT" explore "$ELEVATOR" --dot "$TMP/e.dot" && has "6 states, 7 edges" && has "Deadlocks  none"
 grep -q "^digraph" "$TMP/e.dot" && grep -q "open_cmd" "$TMP/e.dot" || fail "dot file is wrong"
+# DeepSeek V4.1 Flash: the Petri net itself, not the reachability graph (doku
+# section 50). Without a campaign it is uncoloured.
+run 0 "$EGGEMBT" explore "$ELEVATOR" --net-dot "$TMP/e-net.dot" \
+    && has "Petri net written to"
+grep -q "^digraph" "$TMP/e-net.dot" && grep -q 'shape=circle' "$TMP/e-net.dot" \
+    || fail "the net drawing has no places"
+grep -q 'fillcolor=white' "$TMP/e-net.dot" || fail "the uncoloured net drawing is coloured"
+grep -q 'color="#455a64"' "$TMP/e-net.dot" || fail "the net drawing has no arcs"
 run 0 "$EGGEMBT" explore "$ELEVATOR" --internal-cycles && has "internal cycle"
 run 0 "$EGGEMBT" explore "$HEARTBEAT" && has "terminal cycle" && has "tick:1"
 run 2 "$EGGEMBT" explore "$ELEVATOR" --list x && has "whole number"
@@ -613,6 +623,36 @@ else
     echo "skipped: FILE_SERVER_AGENT not set"
 fi
 
+begin long-running-contribution
+# DeepSeek V4.1 Flash: TODO.md item 6 -- the contributed long-running pipeline
+# (13 stages plus two crash-gated sweeps, 32,252 states) and its SUT agent.
+# The repaired model has every audit-trail place the arcs name.
+run 0 "$EGGEMBT" check "$LONG_RUNNING" --no-color \
+    && has "137 places, 138 transitions" \
+    && has "32252 states, 43002 edges" \
+    && has "deadlocks: 0" \
+    && has "terminal cycles without a target marking (livelocks): 0"
+run 0 "$EGGEMBT" explore "$LONG_RUNNING" --max-states 1 --net-dot "$TMP/long-running-net.dot" \
+    && has "Petri net written to"
+[ "$(grep -c 'shape=circle' "$TMP/long-running-net.dot")" -eq 137 ] \
+    || fail "the long-running net drawing does not have 137 places"
+[ "$(grep -c 'shape=box' "$TMP/long-running-net.dot")" -eq 138 ] \
+    || fail "the long-running net drawing does not have 138 transitions"
+if [ -n "$LONG_RUNNING_AGENT" ] && [ -x "$LONG_RUNNING_AGENT" ]; then
+    run 0 "$EGGEMBT" run "$LONG_RUNNING" --agent "$LONG_RUNNING_AGENT both-fixed" \
+        --quiescence 40 --max-runs 1 --log-file "$TMP/long-both-fixed.jsonl" --no-color \
+        && has "run 1    completed" && hasnt "sut_crashed"
+    run 0 "$EGGEMBT" run "$LONG_RUNNING" --agent "$LONG_RUNNING_AGENT both-crashes" \
+        --quiescence 40 --max-runs 1 --log-file "$TMP/long-both-crashes.jsonl" --no-color \
+        && has "run 1    sut_crashed" && has "the SUT died: v2 crash" \
+        && has "attributed to t:enter_v2"
+    run 0 "$EGGEMBT" run "$LONG_RUNNING" --agent "$LONG_RUNNING_AGENT v1-fixed" \
+        --quiescence 40 --max-runs 1 --log-file "$TMP/long-v1-fixed.jsonl" --no-color \
+        && has "run 1    completed" && hasnt "sut_crashed"
+else
+    echo "skipped: LONG_RUNNING_AGENT not set"
+fi
+
 begin agent-that-cannot-be-started
 run 3 "$EGGEMBT" run "$DRINKS" --agent "/no/such/agent" && has "cannot run"
 
@@ -780,12 +820,21 @@ run 2 "$EGGEMBT" report "$ATM" --log "$TMP/inspect.log" --trace banana && has "w
 # The same log drawn and dumped again: the graph coloured by the coverage and
 # the pair store rebuilt at the campaign's --tsuffix.
 run 0 "$EGGEMBT" report "$ATM" --log "$TMP/inspect.log" --dot "$TMP/inspect.dot" \
+    --net-dot "$TMP/inspect-net.dot" \
     --coverage-elements --tsuffix 4 --dump-pheromone "$TMP/inspect-pheromone2.json" \
     --json "$TMP/inspect-report.json" \
-    && has "Graph written" && has "Pheromone written"
+    && has "Graph written" && has "Petri net written" && has "Pheromone written"
 grep -q 'penwidth=3' "$TMP/inspect.dot" || fail "the coverage drawing has no threshold-reached element"
 grep -q 'color="#2e7d32"' "$TMP/inspect.dot" || fail "the coverage drawing has no green element"
 grep -q 'coverage: green = visited' "$TMP/inspect.dot" || fail "the coverage drawing lacks its legend"
+# DeepSeek V4.1 Flash: the Petri net drawn with its places and transitions
+# coloured by coverage (doku section 50): reached = green, never visited = grey.
+grep -q 'model coverage: green = reached' "$TMP/inspect-net.dot" \
+    || fail "the net coverage drawing lacks its legend"
+grep -q 'fillcolor="#2e7d32"' "$TMP/inspect-net.dot" \
+    || fail "the net coverage drawing has no reached element"
+grep -q 'fillcolor="#9e9e9e"' "$TMP/inspect-net.dot" \
+    || fail "the net coverage drawing has no never-visited element"
 grep -q '"states":\[' "$TMP/inspect-report.json" || fail "report --coverage-elements lacks the states"
 grep -q '"pairs":\[{' "$TMP/inspect-pheromone2.json" || fail "the rebuilt pair store is empty"
 
@@ -901,6 +950,50 @@ run 0 "$EGGEMBT" diff "$TMP/specs/old.json" "$TMP/specs/structural.json" --no-co
     && has "reachability graph: changed" && has "+ place s2" && has "+ transition more"
 run 2 "$EGGEMBT" run "$TMP/specs/new.json" --simulate --reuse-log "$TMP/specs/old-runs.jsonl" \
     && has "--reuse-log needs --previous"
+
+begin change-annotations
+# DeepSeek V4.1 Flash: TODO.md items 1 and 2 (doku section 49). The
+# "added"/"modified" declarations are metadata for the specification versions,
+# and "match": "incomplete" fixes only the named places.
+cat >"$TMP/specs/marks-old.json" <<'EOF'
+{"version":1,"name":"marks","places":[{"id":"s0"},{"id":"s1"}],
+ "transitions":[{"id":"go","kind":"controllable","label":"go"}],
+ "arcs":[{"from":"s0","to":"go"},{"from":"go","to":"s1"}],
+ "markings":{"initial":[{"name":"start","tokens":{"s0":1}}],
+             "target":[{"name":"done","tokens":{"s1":1}}]}}
+EOF
+cat >"$TMP/specs/marks-new.json" <<'EOF'
+{"version":1,"name":"marks","places":[{"id":"s0","modified":true},{"id":"s1","added":true},{"id":"s2"}],
+ "transitions":[{"id":"go","kind":"controllable","label":"go","modified":true},
+                {"id":"halt","kind":"controllable","label":"halt","added":true}],
+ "arcs":[{"from":"s0","to":"go"},{"from":"go","to":"s1"},
+         {"from":"s1","to":"halt"},{"from":"halt","to":"s2"}],
+ "markings":{"initial":[{"name":"start","tokens":{"s0":1},"modified":true}],
+             "target":[{"name":"done","tokens":{"s1":1},"match":"incomplete"}]}}
+EOF
+run 0 "$EGGEMBT" diff "$TMP/specs/marks-old.json" "$TMP/specs/marks-new.json" --no-color \
+    && has "~ place s0: annotation none -> modified" \
+    && has "~ place s1: annotation none -> added" \
+    && has "~ transition go: annotation none -> modified" \
+    && has "declared added" \
+    && has "~ marking start: initial; annotation none -> modified" \
+    && has "~ marking done: target; match exact -> incomplete"
+# An incomplete target matches although the spare place still holds a token.
+cat >"$TMP/specs/incomplete.json" <<'EOF'
+{"version":1,"name":"incomplete","places":[{"id":"s0"},{"id":"s1"},{"id":"spare"}],
+ "transitions":[{"id":"move","kind":"controllable","label":"move"}],
+ "arcs":[{"from":"s0","to":"move"},{"from":"move","to":"s1"}],
+ "markings":{"initial":[{"name":"start","tokens":{"s0":1,"spare":1}}],
+             "target":[{"name":"done","tokens":{"s1":1},"match":"incomplete"}]}}
+EOF
+run 0 "$EGGEMBT" explore "$TMP/specs/incomplete.json" --no-color && has "1 target, 0 error states"
+# The two declarations contradict each other on one element.
+cat >"$TMP/specs/marks-both.json" <<'EOF'
+{"version":1,"name":"both","places":[{"id":"s0","added":true,"modified":true}],
+ "transitions":[],"arcs":[],
+ "markings":{"initial":[{"name":"start","tokens":{"s0":1}}]}}
+EOF
+run 2 "$EGGEMBT" check "$TMP/specs/marks-both.json" --no-color && has "mutually exclusive"
 
 begin crash-fixed-swap
 # DeepSeek V4.1 Flash: TODO.md item 1 -- the normal case is a bug that was

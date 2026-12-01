@@ -243,3 +243,202 @@ prelude/interlude marker and a TeX Live build of the publication. Neither is
 blocked by the code.
 
 `TODO.md~` was not touched.
+
+---
+
+# Update: DeepSeek V4.1 Flash, 1 December 2026 --- the `v0.1.1` round
+
+*Appended to the `v0.0.9` round above. The `v0.1.0` work was committed without
+an entry here; this section covers the six items of the rewritten `TODO.md`
+and the state they leave behind.*
+
+## What the six items produced
+
+1. **`added` and `modified`** are now parsed on places, transitions and every
+   named marking, are mutually exclusive, and round-trip through the JSON
+   writer. `diff` reports an annotation that changed from nothing to
+   `added`/`modified`, between the two, or disappeared, and it reports a
+   declaration on a newly added element as `declared added`. The keys are
+   metadata: the graph fingerprint, the token game and coverage are unchanged.
+
+2. **Incomplete markings** exist as `"match": "incomplete"`: the listed places
+   must hold exactly the given counts, every unlisted place is ignored. This
+   is stricter than `covers` in the listed places and freer than `exact`
+   elsewhere. Initial markings stay complete and carry no match mode.
+
+3. **This file** is appended in the same style as the earlier round.
+
+4. **TeX Live was found** at
+   `/usr/local/texlive/2025/bin/x86_64-linux/pdflatex` and the publication is
+   built with it. The earlier claim "TeX Live is not installed here" was
+   wrong for this machine, and the new PDF is a real compile, not a source-only
+   update.
+
+5. **The Petri net itself can be drawn** with `explore --net-dot FILE` and
+   `report --net-dot FILE`. The second colours reached places/transitions dark
+   green and never-visited ones grey, using the campaign's coverage database;
+   the first draws the same net white before a campaign. The reachability graph
+   keeps its own `--dot` view.
+
+6. **The contributed long-running model is repaired and exercised.** Three
+   duplicate place ids were renamed to the acknowledgement places their own
+   arcs already named, and 30 missing `ack_*` places were added. The model now
+   has 137 places, 138 transitions, 408 arcs, 32,252 states and 43,002 edges,
+   with no deadlock and no livelock. Its agent is built by CMake and the CLI
+   suite exercises `both-fixed`, `both-crashes` and `v1-fixed`.
+
+## IMPORTANT: what I would not defer
+
+**IMPORTANT --- validate the change declarations against the diff.** The keys
+are trusted metadata, so nothing stops a writer from declaring an element
+`modified` when it is byte-for-byte unchanged, or omitting the declaration on
+an element that really changed. `diff` can see the structural change and the
+declaration side by side, but it does not compare the two stories. A
+`--strict-annotations` mode, or a warning such as *“declared modified but no
+corresponding change was found”*, would make the feature useful for review
+instead of merely decorative. This is the first thing I would add.
+
+**IMPORTANT --- give the long-running test a slower tier.** The standard CLI
+scenario checks the 32,252-state graph statically and runs one campaign run in
+each mode, because 20 runs against the full pipeline took about 50 seconds on
+this machine. The graph is therefore exercised, but the campaign never comes
+close to covering it: the recorded 20-run campaign reached 100 % of
+transitions and places but only 2 % of states and edges. If “long-running”
+means a campaign that keeps exploring for a long time, it needs a nightly
+target (or a `slow` CTest label) with a real run budget. The static 32k check
+and the one-run modes are a good regression guard, not a scale experiment.
+
+**IMPORTANT --- keep the paper build reproducible.** The PDF now compiles with
+TeX Live 2025, but nothing in the suite checks that. The `pdflatex` invocation
+belongs in a small script (or a CTest entry) so a future version bump cannot
+silently leave the PDF behind again. The previous round's “not built here”
+sentence survived one whole release; a build check is cheaper than noticing it
+in review.
+
+## Caveats that are now part of the design
+
+### Incomplete is not “at least”
+
+`incomplete` was tempting to implement as another spelling of `covers`, and
+that would have been wrong. It fixes the listed counts exactly and ignores the
+rest, so a marking with an extra token on a listed place does **not** match.
+The CLI scenario makes this visible: a target on one place matches although a
+spare place still holds a token, but it stops matching when the target place
+holds two. The mode is a modelling statement (“the rest of the places are
+irrelevant to this observation”), not a bound.
+
+### The declarations do not travel through PNML as semantics
+
+The JSON writer round-trips them; the PNML writer preserves them in comments
+and in the toolspecific block, like the rest of the eggembt-only annotations.
+PNML has no standard spelling for “this element is new in this version”, so a
+round-trip through a foreign PNML tool will lose the declaration even when it
+keeps the net. That is the same limitation as targets, error policies and
+crash predictions; the JSON model remains the complete specification.
+
+### The net drawing colours elements, not arcs independently
+
+The Petri-net view colours an arc by the transition that owns it. This is
+honest but coarse: an arc into a transition may have carried the token while
+another input arc did not, and the drawing cannot say which. A per-arc
+coverage counter would be a larger database change; the current view answers
+the question it was asked (“which parts of the net were never touched?”)
+without pretending to more.
+
+### A “repaired” contributed model is still a contributed model
+
+The three duplicate place ids and the 30 missing `ack_*` places were plainly
+wrong, and repairing them was necessary to run the file at all. The repair
+follows the model's own arc names, not a redesign: each duplicate's second
+copy became the first acknowledgement place of its chain, and the missing
+acknowledgement places were appended with their existing arcs. The structure
+now matches the ODT's claimed counts, but the contribution's intent is Egge's
+to confirm. The CMake target compiles the contributed agent after renaming its
+`PostMortem::stack` field to the current `stackText` and replacing a
+self-assignment in `runNumber_`; those were API drift, not design changes.
+
+## Suggestions for the next round
+
+1. **Structured diff details in JSON.** The console detail strings
+   (`annotation none -> modified`, `match exact -> incomplete`) are readable
+   but not machine-friendly. Add fields such as `from_annotation`,
+   `to_annotation`, `from_match`, `to_match` to the change objects so a review
+   tool does not parse prose.
+
+2. **A coverage JSON for the net view.** `--net-dot` colours the picture, but
+   a `--net-coverage FILE` (or a section of `report --json`) naming every
+   place with its visit count and every transition with its hit count would
+   let other tools draw the same picture and let the suite assert the numbers
+   without parsing DOT.
+
+3. **Show the match mode in `check` and `explore`.** The summary lists target
+   and error names only. A reader cannot see from the console that a target is
+   `incomplete` rather than `exact`; the information is in the source and in
+   `diff`, but the first command a user runs should show it too.
+
+4. **Decide whether `added`/`modified` belong on arcs.** The TODO names
+   places, transitions and markings. Arcs can still only be reported as
+   added/removed/changed structurally. If a review workflow needs to say “this
+   arc is new”, the same two keys should be accepted on arcs; if not, document
+   the omission as deliberate.
+
+5. **Add a mixed-version round-trip test for PNML.** The PNML writer now keeps
+   the new declarations, match mode and fixed claims in comments/toolspecific
+   data. A test that exports such a model and checks the comments (the import
+   does not restore them) would pin the promise “the annotations survive as
+   documentation even when they do not survive as semantics”.
+
+6. **Mark the slow scenarios.** The full cli test now takes roughly half a
+   minute on this machine, mostly the long-running campaign. That is still
+   fine for every commit, but a `slow` label would let a nightly job run the
+   20-run long campaign without making the local loop slower.
+
+7. **Document the exact TeX command.** `publication/README.md` says
+   `pdflatex` is enough, but this machine's binary is not on `PATH`. Record the
+   full path or a `TEXLIVE` variable, and make the build script fail loudly if
+   the version in the PDF and `src/Version.h` disagree.
+
+## Open questions for Egge
+
+- Should an `incomplete` target be allowed to match the initial marking? The
+  current implementation applies it to target and error markings only, because
+  initial markings are complete by definition. If “ignore the rest” is also
+  wanted at start-up, the engine would need a different initial-state rule.
+- Should `added`/`modified` be allowed to be `false`? The parser accepts
+  `false` as the absence of a declaration, which makes generated JSON easier,
+  but it also means a typo (`"modified": "true"`) is an error while
+  `"modified": false` is silently nothing.
+- Should `diff` exit non-zero when an element is declared changed but no
+  structural change is found? I would keep the current “differences are not
+  failures” rule and make the inconsistency a warning, but that is a policy
+  choice.
+- Should the long-running model's 20-run campaign be part of the release
+  evidence, or is the static graph plus one run per mode enough? It is the
+  largest model in the repository and the only one where the campaign's
+  coverage is visibly smaller than the graph.
+
+## What was not verified
+
+- **A full long campaign.** The 20-run `both-fixed` campaign was run by hand
+  (about 50 seconds) and is not part of CTest; the standard suite uses one run
+  per mode. The static `check` is part of the suite.
+- **A foreign PNML tool.** The round-trip keeps the standard net but not the
+  eggembt-only declarations; no third-party PNML editor was used.
+- **Graphviz itself.** The DOT files are checked for their structure and
+  colours, not rendered. A malformed attribute would be caught only by
+  Graphviz.
+- **The repaired contribution's intent.** The structure matches the ODT's
+  counts and the arcs' own names, but only Egge can confirm that the
+  acknowledgement chain is the intended one.
+- **The PDF's typography.** The compile is real and the version matches; a
+  human proofread of the new paragraphs is still worthwhile.
+
+## Bottom line
+
+The six items are implemented, tested and documented. The largest risks are
+now consistency risks, not missing features: declarations that do not match
+the diff, a long-running model whose campaign is not long, and a paper build
+that is real today but not checked tomorrow. The fixes are small and belong
+in the next round; none of them blocks this release.
+
+`TODO.md~` was not touched.

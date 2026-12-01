@@ -138,8 +138,11 @@ what is worth noting:
   ```
 
   `match` is `"exact"` (default: the marking must be *exactly* these tokens;
-  unlisted places hold 0) or `"covers"` (at least these tokens; other places
-  are free). `policy` is `"until_covered"` (default: an error until it has
+  unlisted places hold 0), `"covers"` (at least these tokens; other places
+  are free) or `"incomplete"` (the listed places hold *exactly* these counts;
+  every unlisted place is ignored — “ignore what is in the rest of the
+  places”). An initial marking is always complete and has no `match`.
+  `policy` is `"until_covered"` (default: an error until it has
   been covered `target_hits` times) or `"once"` (an error on every arrival).
   `crash_dump` collects a post-mortem: `"none"` (default), `"snapshot"` (ask
   the SUT's agent for a state dump) or `"crash"` (crash the SUT on purpose
@@ -189,6 +192,13 @@ what is worth noting:
   "balanced" | "targets" | "coverage", "errors": "balanced" | "seek" |
   "avoid"}`. It is advice, not part of the system; the command line can
   override each half (§8.5).
+- **Change declarations** — a place, a transition or a named marking can
+  carry `"added": true` or `"modified": true` in a new specification version.
+  The two keys are mutually exclusive. They are metadata: they change no
+  token game, no coverage and no graph fingerprint, but `diff` reports them
+  on the element, including an annotation that changed from nothing to
+  `added`/`modified` or between the two (§8.9). They are useful when a
+  reviewed specification is diffed against the one the tester already has.
 - **Specification and SUT metadata** — root-level strings `"spec_version"`
   and `"sut_version"` name the revision the model belongs to and the product
   it was written for. Both are free-form (`"1.4"`, `"2026-11-28"`,
@@ -412,8 +422,11 @@ answer in it.
   the missing output. §6.12 explains how these static findings relate to the
   run outcomes `deadlock` and `livelock`.
 
-`eggembt explore MODEL --dot` writes the graph for Graphviz, so you can look at
-it.
+`eggembt explore MODEL --dot` writes the reachability graph for Graphviz, so
+you can look at it. `eggembt explore MODEL --net-dot FILE` instead draws the
+Petri net itself — places, transitions, arcs — before any campaign; `report
+--net-dot FILE` draws the same picture coloured by what the campaign reached
+(§10.5).
 
 ### 3.3 How the graph is built during a campaign
 
@@ -1454,7 +1467,8 @@ Inspection (`report` only; §10.5):
 |--------|---------|
 | `--runs` | print every run's recorded steps (a long run keeps its last 20) |
 | `--trace N` | print run N's recorded steps in full; N counts from 1 |
-| `--dot FILE` | write the graph for Graphviz, coloured by the coverage reached |
+| `--dot FILE` | write the reachability graph for Graphviz, coloured by the coverage reached |
+| `--net-dot FILE` | write the Petri net itself for Graphviz, coloured by which places and transitions the campaign reached |
 | `--tsuffix N` | rebuild the pair store at the campaign's `--tsuffix`, so `--dump-pheromone` can show it |
 
 `report` also accepts `--coverage-elements` and `--dump-pheromone` from the
@@ -1801,6 +1815,21 @@ Differences are a result, not a failure: the exit code is 0. `--json FILE`
 writes the two sides, the fingerprints, `graph_compatible`, `identical`, the
 list of changes and per-kind counts. `--strict` treats loader warnings as
 errors, as everywhere else.
+
+The change declarations of §2.3 are ordinary diff details, not structural
+changes:
+
+```
+  ~ place s0: annotation none -> modified
+  ~ transition go: annotation none -> added
+  ~ marking done: target; match exact -> incomplete
+```
+
+The first two lines report `"modified": true` and `"added": true` on the new
+elements. The third line reports the incomplete match mode; the graph hash
+does not move for any of them, because none changes the token game. A
+declaration on a newly added element is shown on its `+` line (`declared
+added`), and a declaration that disappears is reported the same way.
 
 One annotation change is not an ordinary edit. If a transition carries
 `"crash"` in OLD and `"fixed"` in NEW, or the reverse, the comparison calls
@@ -2150,11 +2179,23 @@ from an ambiguous stretch (§4); the run numbers are 1-based, matching
 `--runs`. Leave the switch off for a compact report — a large graph makes
 this big.
 
-**The drawing.** `report --dot FILE` writes the graph for Graphviz, coloured
-by coverage: dark green and thick for covered (`definite >= threshold`), light
-green for visited below the threshold, orange for possibly visited only, grey
-for known but never visited. The drawing includes the legend.
-`explore --dot` stays plain: it runs before any campaign.
+**The drawing.** `report --dot FILE` writes the reachability graph for
+Graphviz, coloured by coverage: dark green and thick for covered (`definite >=
+threshold`), light green for visited below the threshold, orange for possibly
+visited only, grey for known but never visited. The drawing includes the
+legend. `explore --dot` stays plain: it runs before any campaign.
+
+**The Petri net itself.** `report --net-dot FILE` draws the specification,
+not the reachability graph: places are circles (with their bound when one is
+declared), transitions are boxes (dashed for observable, dotted for internal),
+and every arc carries its weight; inhibitor arcs are dashed with the circle
+arrowhead. With the campaign's coverage database the reached places and
+fired transitions are dark green and the never visited ones grey, and the
+reached arcs are green; the legend says so. `explore --net-dot FILE` writes
+the same drawing before any campaign, with all nodes white. This answers
+“which parts of the Petri net did the campaign touch, and which were never
+visited?” without reading the state graph. The change declarations of §2.3
+appear in the labels, so a reviewer can see them in the picture as well.
 
 **The pheromone.** `--dump-pheromone FILE` (on `run`, or on `report`) writes
 what steered the ants:

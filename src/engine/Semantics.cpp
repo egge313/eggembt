@@ -49,8 +49,18 @@ FireResult fire(const Net &net, const Transition &t, const TokenCount *from, Tok
 
 bool matches(const NamedMarking &spec, const TokenCount *marking, std::size_t numPlaces)
 {
-    // Both the dense marking and the sparse spec are sorted by place, so walk
-    // them in lockstep: O(places).
+    // DeepSeek V4.1 Flash: an incomplete marking ignores every place it does
+    // not name (doku section 49).  The listed places must hold exactly the
+    // given counts, so walk only the sparse spec.
+    if (spec.match == MatchMode::Incomplete) {
+        for (const TokenEntry &e : spec.tokens)
+            if (marking[e.place] != e.tokens)
+                return false;
+        return true;
+    }
+
+    // Exact and covers walk the dense marking and the sparse spec in lockstep,
+    // both sorted by place: O(places).
     const bool exact = spec.match == MatchMode::Exact;
     std::size_t k = 0;
     for (std::size_t p = 0; p < numPlaces; ++p) {

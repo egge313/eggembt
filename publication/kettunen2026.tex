@@ -4,6 +4,7 @@
 \usepackage[utf8]{inputenc}
 \usepackage{lmodern}
 \usepackage[margin=2.7cm]{geometry}
+\setlength{\emergencystretch}{1em}
 \usepackage{amsmath}
 \usepackage{amssymb}
 \usepackage{amsthm}
@@ -14,6 +15,7 @@
 \usepackage{float}
 \usepackage{microtype}
 \usepackage[hidelinks]{hyperref}
+\usepackage{url}
 \usepackage{graphicx} %% egge: PNG picture inclusion
 
 \newtheorem{definition}{Definition}[section]
@@ -60,7 +62,7 @@
         \texttt{esa.kettunen@gmx.com}
        }
   
-\date{Draft of 30 November 2026 --- product version \texttt{v0.1.0}}
+\date{Draft of 1 December 2026 --- product version \texttt{v0.1.1}}
 
 \begin{document}
 
@@ -73,8 +75,10 @@ exploration heuristic used by \texttt{eggembt}, a Petri-net tool for
 model-based testing, optimized for model coverage.  We define the
 class of nets the tool accepts (basically places with bounds, weighted
 arcs, inhibitor arcs), augmented with types and labels for transitions,
-several named initial markings, as well as target and error markings,
-milestones, rare transitions, crash predictions, and fixed claims. We also define
+several named initial markings, as well as target and error markings with
+exact, covering and incomplete match modes, milestones, rare transitions,
+crash predictions, fixed claims, and the per-element change declarations of a
+new specification version. We also define
 the lazy reachability graph---the state space of the net---which the
 tool builds during testing, the coverage and target machinery that
 turns the graph into a testing plan, and the ant-colony optimisation
@@ -88,7 +92,7 @@ definitions are complemented by pseudo-code for graph generation, ant
 movement, pheromone updates and event selection.  Every definition is
 taken from the implementation, not invented for the paper; the default
 parameters quoted here are the ones in the source at version
-\texttt{v0.1.0}.
+\texttt{v0.1.1}.
 
 The tool is intended merely as a proof of concept but it also has some
 characteristics that show how model-based testing can be integrated into
@@ -277,7 +281,7 @@ The model distinguishes three roles for named markings.
 \begin{definition}[Named markings]\label{def:named}
 An \emph{initial marking} is a marking $M_0$.  A \emph{target marking} is a
 pair $(A,\mu)$ with $A\in\Pow_{\mathrm{fin}}(P\times\Npos)$ and a match mode
-$\mu\in\{\mathsf{exact},\mathsf{covers}\}$.  An \emph{error marking} is a
+$\mu\in\{\mathsf{exact},\mathsf{covers},\mathsf{incomplete}\}$.  An \emph{error marking} is a
 target marking equipped with a policy
 $\pi\in\{\mathsf{until\_covered},\mathsf{once},\mathsf{avoid}\}$, an optional
 hit count, a dump mode and a dump budget.  The model supplies finite families
@@ -289,13 +293,23 @@ hit count, a dump mode and a dump budget.  The model supplies finite families
 where $\iota_j\in\bool$ marks a target marking as \emph{intentional}.
 \end{definition}
 
-A finite marking $A$ is read as the marking that puts $A(p)$ tokens on each
-listed place and zero tokens everywhere else.  The match relation is
+For the first two modes a finite marking $A$ is read as the marking that puts
+$A(p)$ tokens on each listed place and zero tokens everywhere else, so that
 \[
   M\models_{\mathsf{exact}} A \iff M=A,
   \qquad
   M\models_{\mathsf{covers}} A \iff \forall p\in P:\; M(p)\ge A(p).
 \]
+The third mode treats $A$ as a \emph{partial} marking and ignores every
+unlisted place:
+\[
+  M\models_{\mathsf{incomplete}} A
+  \iff \forall p\in\operatorname{dom}(A):\; M(p)=A(p).
+\]
+It is therefore stricter than $\mathsf{covers}$ in the listed places (the
+counts must be exact, not lower bounds) and freer than $\mathsf{exact}$
+elsewhere; it expresses the modeller's ``ignore what is in the rest of the
+places''.  Initial markings are always complete and carry no match mode.
 Error markings are tested before target markings.  The classification of a
 marking is
 \[
@@ -368,6 +382,18 @@ experiment resolves it; only then does the catastrophe channel take over.
 A transition may carry at most one of $\mathsf{crash}$ and $\mathsf{fixed}$:
 the two are opposite claims about the same bug, and the loader refuses a
 specification that asserts both.
+
+A second family of annotations describes the specification's own evolution.
+A place, a transition or a named marking may carry
+$\mathsf{added}\in\bool$ or $\mathsf{modified}\in\bool$ (not both).  These are
+declarations about the version, not about the behaviour: like
+$\mathsf{fixed}$, they change no token game, no coverage and no graph
+fingerprint.  The comparison of two specifications reports a declaration on
+the element it annotates, including a change from nothing to
+$\mathsf{added}$ or $\mathsf{modified}$, and the same holds for the match mode
+of a named marking.  Their purpose is review: a reader of a diff can see which
+elements the new specification version claims to have introduced or changed
+without inferring it from the structural difference alone.
 
 \subsection{Belief sets}\label{sec:belief}
 
@@ -473,6 +499,19 @@ $0.01$ is deliberately tiny but nonzero: a saturated edge is not absolutely
 forbidden, it merely stops competing with unexplored ones.  At the coverage
 level, saturation also wipes an edge's attractive pheromone during
 evaporation.
+
+\paragraph{Drawings.}
+Two Graphviz renderings expose the same database.  The reachability-graph
+view maps a state $s$ or edge $e$ to dark green and width three when its
+definite count reaches $\theta$, light green when it is positive below
+$\theta$, orange when only the ambiguous count is positive, and grey when it
+is zero.  The Petri-net view instead colours the net's own elements: a place
+$p$ is green when at least one visited marking puts a token on it, a
+transition $t$ is green when $d(t)>0$, and both are grey otherwise; arcs
+follow the colour of their transition.  In the implementation the first is
+\texttt{report --dot} and the second \texttt{report --net-dot}, while
+\texttt{explore} writes the same two drawings uncoloured because it runs
+before any campaign.
 
 \subsection{Target phases and board classes}\label{sec:targets}
 
@@ -1426,11 +1465,22 @@ The examples shipped with the tool form a deliberate ladder.
         \texttt{busy}) and two timeout errors.  Its simulated campaign covers
         all 22 transitions in three runs; one transition carries a
         $\mathsf{fixed}$ claim, which is metadata and changes no edge.
-  \item \texttt{contrib/file-server-locks.json} with the agent in
-        \texttt{examples/agents/file-server-agent.cpp} is the contributed
-        lock-contention model: 13 places, 12 transitions, an intentional
+  \item The contributed lock-contention model is
+        \path{contrib/file-server-locks.json}; its agent is
+        \path{examples/agents/file-server-agent.cpp}.  It has 13 places,
+        12 transitions, an intentional
         \texttt{fs-hung} deadlock and the good target \texttt{all-done}.  It
         is part of the standard test suite, not of the ladder's argument.
+  \item The long-running pipeline is
+        \path{contrib/long-running.json}; its agent is
+        \path{examples/agents/long-running-agent.cpp}.  It has
+        13 stages, each with a clean and a repair variant, an audit
+        trail acknowledged at finalisation, and two optional deep-verification
+        sweeps behind crash gates.  It has 137 places, 138 transitions,
+        $32{,}252$ reachable markings and $43{,}002$ edges, no deadlock and no
+        livelock.  The agent can leave neither gate crashing, only the first,
+        or both; the standard suite exercises all three modes and the repaired
+        model is part of the shipped contribution.
   \item the four-machine ring in \texttt{tests/tst\_comm10k.cpp} is the scale
         model: four machines sharing four binary channels, exactly
         $5^4\cdot2^4=10{,}000$ markings and $64{,}000$ edges, with one goal
@@ -1607,7 +1657,7 @@ as useful as the plug-in's ability to realise them: the tracker sends the
 marking's name in \texttt{start\_run}, and a wrapper that ignores it can start
 the SUT in the wrong state while the belief is built from the model's marking.
 The ATM's cassette levels make the rotation observable in the log, but they
-cannot make a wrapper honest.  At version \texttt{v0.1.0} a plug-in can
+cannot make a wrapper honest.  At version \texttt{v0.1.1} a plug-in can
 advertise the names it can realise in its hello, and the tracker filters the
 rotation and refuses an explicit \texttt{--initial} outside the list (journal
 \S41); the capability is a promise, not a proof.  Second, PNML cannot restore
@@ -1859,8 +1909,11 @@ Mathematics & Implementation (\texttt{src/}) \\
 \midrule
 $N=(P,T,F,I,w,\beta,\ell,\kappa)$ & \texttt{model/Net.h}, \texttt{NetBuilder} \\
 $M\fir{t}M'$ & \texttt{engine/Semantics.cpp}: \texttt{isEnabled}, \texttt{fire} \\
-$\kind(M)$, $\models_{\mathsf{exact}}$, $\models_{\mathsf{covers}}$ &
+$\kind(M)$, $\models_{\mathsf{exact}}$, $\models_{\mathsf{covers}}$,
+$\models_{\mathsf{incomplete}}$ &
 \texttt{engine/Semantics.cpp}: \texttt{classify}, \texttt{matches} \\
+$\mathsf{added}$, $\mathsf{modified}$ & \texttt{model/Net.h}:
+\texttt{ChangeMark}, \texttt{model/NetDiff.cpp} \\
 $G_{\mathrm{exp}}$, frontier, incomplete &
 \texttt{engine/ReachabilityGraph.h} \\
 $d(e)$, $\theta$, $\nu(e)$ & \texttt{engine/CoverageDb.h},
@@ -1875,6 +1928,8 @@ deposits and back-propagation & \texttt{AntColony::deposit},
 T-suffix, $\mix$, pair store & \texttt{engine/TSuffix.h},
 \texttt{AntColony::pairAttract} \\
 $\mathrm{eff}(t)$ & \texttt{engine/Suggester.cpp}, \texttt{Suggester::suggest} \\
+the two drawings & \texttt{cli/Commands.cpp}: \texttt{writeDot},
+\texttt{writeNetDot} \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -1887,7 +1942,7 @@ post-mortem machinery, the crash-credibility experiment, the temporal-logic
 open item and the command hooks are described in \texttt{journal.md} and
 \texttt{docs/PLUGIN\_PROTOCOL.md}.  The publication is intentionally
 implementation-faithful: the defaults and the edge cases quoted here are the
-ones in the source at \texttt{v0.1.0}.  If a definition here and the code ever
+ones in the source at \texttt{v0.1.1}.  If a definition here and the code ever
 disagree, the code is the ground truth and this document should be corrected.
 
 \section{Conclusion}

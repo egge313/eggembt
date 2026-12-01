@@ -45,6 +45,12 @@
 // by a spontaneous crash, the crash/fixed swap that refuses a pheromone
 // merge, the four-process POTS specification, and the contributed
 // file-server lock model in the standard test suite (journal §48).
+//
+// v0.1.1 (1 December 2026): the "added"/"modified" change declarations and
+// their diff report, incomplete markings ("ignore the other places"), the
+// Petri-net graph view with coverage (--net-dot), the repaired and exercised
+// contributed long-running pipeline, and a real TeX Live build of the
+// publication (journal §49).
 #pragma once
 
-#define EGGEMBT_VERSION "v0.1.0"
+#define EGGEMBT_VERSION "v0.1.1"
