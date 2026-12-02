@@ -1412,11 +1412,11 @@ static void testTheCampaignMeasuresItsTime()
     const CampaignReport rep = session.runCampaign(sut);
     CHECK(rep.complete);
     CHECK(!rep.runs.empty());
-    CHECK(rep.wallMs > 0);
-    std::int64_t longest = 0;
-    std::int64_t total = 0;
+    CHECK(rep.wallMs > 0.0);
+    double longest = 0.0;
+    double total = 0.0;
     for (const RunReport &r : rep.runs) {
-        CHECK(r.durationMs > 0);
+        CHECK(r.durationMs > 0.0);  // DeepSeek V4.1 Flash: sub-ms runs stay positive
         longest = std::max(longest, r.durationMs);
         total += r.durationMs;
     }

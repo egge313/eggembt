@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "name": "gdb-coffee",
+  "spec_version": "1.0",
+  "sut_version": "uninstrumented -O2 build",
+
+  "places": [
+    {"id": "idle"},
+    {"id": "paid"},
+    {"id": "brewing"},
+    {"id": "crashing"}
+  ],
+
+  "transitions": [
+    {"id": "crash", "label": "crash",          "kind": "controllable",
+     "crash": {"class": "always", "crash_dump": "crash", "max_dumps": 1}},
+    {"id": "coin",  "label": "coin",           "kind": "controllable"},
+    {"id": "brew",  "label": "brew",           "kind": "controllable"},
+    {"id": "serve", "label": "coffee.served",  "kind": "observable"},
+    {"id": "boom",  "label": "machine.boom",   "kind": "observable"}
+  ],
+
+  "arcs": [
+    {"from": "idle",    "to": "crash"},    {"from": "crash",   "to": "crashing"},
+    {"from": "crashing","to": "boom"},     {"from": "boom",    "to": "idle"},
+    {"from": "idle",    "to": "coin"},     {"from": "coin",    "to": "paid"},
+    {"from": "paid",    "to": "brew"},     {"from": "brew",    "to": "brewing"},
+    {"from": "brewing", "to": "serve"},    {"from": "serve",   "to": "idle"}
+  ],
+
+  "markings": {
+    "initial": [
+      {"name": "start", "tokens": {"idle": 1}}
+    ],
+    "target": [
+      {"name": "brewing", "tokens": {"brewing": 1}}
+    ]
+  }
+}

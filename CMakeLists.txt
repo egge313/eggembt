@@ -87,6 +87,10 @@ add_library(mbt_core STATIC
     src/io/CampaignLog.cpp
     src/io/RunLogIO.h
     src/io/RunLogIO.cpp
+    src/io/RunLogUrl.h
+    src/io/RunLogUrl.cpp
+    src/io/MariaDb.h
+    src/io/MariaDb.cpp
 )
 target_include_directories(mbt_core PUBLIC src)
 target_link_libraries(mbt_core PUBLIC mbt_engine)
@@ -136,6 +140,41 @@ target_link_libraries(file-server-agent PRIVATE mbt_agent)
 # fixes either gate. Built and exercised by the cli test.
 add_executable(long-running-agent examples/agents/long-running-agent.cpp)
 target_link_libraries(long-running-agent PRIVATE mbt_agent)
+
+# DeepSeek V4.1 Flash: the debugger agent (v0.1.2 item 2). It drives a SUT
+# under gdb, using breakpoints as the instrumentation and gdb's signal stop as
+# the crash detector. The demo SUT is compiled optimised on purpose: the
+# breakpoints, not source annotations, produce the events. The cli test skips
+# the scenario when gdb is not installed.
+if(UNIX)
+    add_executable(gdb-agent examples/agents/gdb_agent.cpp)
+    target_link_libraries(gdb-agent PRIVATE mbt_agent)
+
+    add_executable(gdb-demo-sut examples/gdb/coffee-machine.cpp)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(gdb-demo-sut PRIVATE -O2 -g)
+    endif()
+endif()
+find_program(GDB_EXECUTABLE NAMES gdb)
+
+# DeepSeek V4.1 Flash: the MariaDB backend is optional (v0.1.2 item 3). When
+# libmariadb is present, `--log mariadb://...` stores the run log in a
+# database; otherwise the URL is refused with a clear message and files work
+# exactly as before.
+find_package(PkgConfig QUIET)
+if(PkgConfig_FOUND)
+    pkg_check_modules(MARIADB QUIET libmariadb)
+endif()
+if(MARIADB_FOUND)
+    target_compile_definitions(mbt_core PRIVATE MBT_HAVE_MARIADB=1)
+    target_include_directories(mbt_core PRIVATE ${MARIADB_INCLUDE_DIRS})
+    target_link_directories(mbt_core PRIVATE ${MARIADB_LIBRARY_DIRS})
+    target_link_libraries(mbt_core PRIVATE ${MARIADB_LIBRARIES})
+    target_compile_options(mbt_core PRIVATE ${MARIADB_CFLAGS_OTHER})
+    message(STATUS "MariaDB run-log backend: libmariadb found")
+else()
+    message(STATUS "MariaDB run-log backend: libmariadb not found (files only)")
+endif()
 
 # Engine tests (plain C++, no Qt, no network at run time)
 foreach(t tst_engine tst_coverage tst_belief tst_livelock tst_suggest tst_ants tst_async tst_overlap tst_crash)
@@ -215,19 +254,52 @@ target_compile_definitions(tst_pnml PRIVATE
     EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/examples")
 add_test(NAME tst_pnml COMMAND tst_pnml)
 
-# DeepSeek V4.1 Flash: installing the two programs (INSTALL.md). The product is the
+# DeepSeek V4.1 Flash: installing the programs (INSTALL.md). The product is the
 # command-line tool; ref-agent is the reference agent shim, useful to check a
-# fresh install against a SUT without writing one. The internal static
-# libraries are not installed -- nothing outside links against them.
+# fresh install against a SUT without writing one. On POSIX, gdb-agent is
+# installed too (v0.1.2 item 2): it is a working agent, not just a demo. The
+# internal static libraries are not installed -- nothing outside links against
+# them.
 include(GNUInstallDirs)
 install(TARGETS eggembt ref-agent RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+if(TARGET gdb-agent)
+    install(TARGETS gdb-agent RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+endif()
 
 # End-to-end tests of the tool: real processes, pipes and sockets.
+set(EGGEMBT_CLI_ENV
+    "EGGEMBT=$<TARGET_FILE:eggembt>"
+    "EXAMPLES=${CMAKE_CURRENT_SOURCE_DIR}/examples"
+    "REF_AGENT=$<TARGET_FILE:ref-agent>"
+    "FILE_SERVER_AGENT=$<TARGET_FILE:file-server-agent>"
+    "LONG_RUNNING_AGENT=$<TARGET_FILE:long-running-agent>")
+if(TARGET gdb-agent)
+    list(APPEND EGGEMBT_CLI_ENV
+        "GDB_AGENT=$<TARGET_FILE:gdb-agent>"
+        "GDB_DEMO_SUT=$<TARGET_FILE:gdb-demo-sut>"
+        "GDB_EXECUTABLE=${GDB_EXECUTABLE}")
+endif()
 add_test(NAME cli_test
-    COMMAND ${CMAKE_COMMAND} -E env
-        "EGGEMBT=$<TARGET_FILE:eggembt>"
-        "EXAMPLES=${CMAKE_CURRENT_SOURCE_DIR}/examples"
-        "REF_AGENT=$<TARGET_FILE:ref-agent>"
-        "FILE_SERVER_AGENT=$<TARGET_FILE:file-server-agent>"
-        "LONG_RUNNING_AGENT=$<TARGET_FILE:long-running-agent>"
+    COMMAND ${CMAKE_COMMAND} -E env ${EGGEMBT_CLI_ENV}
         sh ${CMAKE_CURRENT_SOURCE_DIR}/cli_test.sh)
+
+# DeepSeek V4.1 Flash: the MariaDB backend test starts a private server in a
+# temporary directory (v0.1.2 item 3). It is registered only when the client
+# library and the server tools are all present, so a normal build without a
+# database server runs the file tests unchanged.
+find_program(MARIADB_SERVER NAMES mariadbd)
+find_program(MARIADB_INSTALL_DB NAMES mariadb-install-db)
+find_program(MARIADB_CLIENT NAMES mariadb)
+if(MARIADB_FOUND AND MARIADB_SERVER AND MARIADB_INSTALL_DB AND MARIADB_CLIENT)
+    add_test(NAME mariadb_backend
+        COMMAND ${CMAKE_COMMAND} -E env
+            "EGGEMBT=$<TARGET_FILE:eggembt>"
+            "EXAMPLES=${CMAKE_CURRENT_SOURCE_DIR}/examples"
+            "MARIADBD=${MARIADB_SERVER}"
+            "MARIADB_INSTALL_DB=${MARIADB_INSTALL_DB}"
+            "MARIADB_CLIENT=${MARIADB_CLIENT}"
+            sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/mariadb_test.sh)
+    set_tests_properties(mariadb_backend PROPERTIES TIMEOUT 180)
+else()
+    message(STATUS "MariaDB backend test: server tools not found (skipped)")
+endif()

@@ -3862,3 +3862,136 @@ and `publication/README.md`.
 Egge's review, commit and push. The untracked `publication/svg-inkscape/`,
 `TODO.md~`, the deleted 600 dpi figures and the user's modified `TODO.md`
 were not touched. The duplicate `sdf` file was not touched either.
+
+## 50. Update: 2 December 2026 (DeepSeek V4.1 Flash)
+
+The branch is `v0.1.2`; Egge's five items are implemented, tested,
+documented, and published below. The previous release was `935aaaf`
+("Incomplete markings and zero-entry support.").
+
+### Millisecond timing
+
+`RunReport::durationMs` and `CampaignReport::wallMs` are now fractional
+milliseconds measured from `std::chrono::steady_clock`, not tenths of a
+second. The console passes every duration through `formatMillis`: three
+decimals below 1 ms, two below 10 ms, one below 1000 ms, and whole
+milliseconds above that. The `Time` block, the per-run lines, and the test
+expectations use the same helper, so a fast run reads `0.421 ms` or `25.4 ms`
+and never `0.0 s`. The JSON report and the campaign log keep the fractional
+`duration_ms` and `wall_ms`; the change is in precision, not in the clock's
+meaning, and the event-rate figure is derived from the same measurements.
+
+### The debugger agent
+
+`examples/agents/gdb_agent.cpp` is a working agent that runs an unmodified,
+possibly optimised SUT under gdb. It speaks the ordinary plug-in protocol on
+stdin/stdout, so `eggembt run --agent "gdb-agent ..."` needs no new transport.
+The model's labels map to breakpoints (`--observe coffee.served=brew_coffee`)
+and to terminal input lines (`--input coin=coin`); each breakpoint stop is an
+`Observed` event, and gdb's signal stop is a `Died` event.
+
+Three details were necessary, and each is recorded in a comment:
+
+- `-gdb-set mi-async on` is mandatory. Without it, gdb stops reading its
+  machine interface while the inferior runs, and `-exec-interrupt` is never
+  processed.
+- A breakpoint does not `continue` inside gdb's breakpoint commands: that
+  blocks the MI loop. The stop is pushed as an event, and a dedicated driver
+  thread issues the resume.
+- The SUT's stdin is a pty, because a debugged program that waits for input
+  must see a terminal, not a closed pipe. Inputs are written when the
+  tracker's `stimulate` arrives.
+
+A crash post-mortem uses `-stack-list-frames` for the textual stack and
+`gcore` for a real core file. The core is a genuine file that gdb can reopen;
+it is not a snapshot pretending to be one. The demo in `examples/gdb` is
+built with `-O2 -g` on purpose: the breakpoints, not source annotations,
+produce the events. The limits are stated with the agent: function-entry
+breakpoints survive optimisation best, a fully inlined function may have no
+breakpoint location, gdb must be installed and allowed to trace its own
+child, and a debugger-driven run is slower than instrumentation. The
+`debugger-agent` CLI scenario covers the events, a SIGSEGV, crash
+attribution, the stack text, and a core that gdb reopens; it is skipped with
+a message when gdb is absent.
+
+### MariaDB run logs
+
+The run log is no longer necessarily a file. `--log`, `report --log`,
+`compare`, and `--reuse-log` accept
+
+    mariadb://[user[:password]@]host[:port]/database[/log][?socket=PATH]
+
+The database is required and the log name defaults to `default`; `?socket=`
+selects a Unix socket. `src/io/RunLogUrl.{h,cpp}` parses the grammar
+(percent-decoding, IPv6 hosts, a strict port range, an unknown-parameter
+error) and builds a display name with the password removed.
+`src/io/MariaDb.{h,cpp}` is a small client around libmariadb, compiled to a
+stub when the library is absent; files then work exactly as before.
+
+`RunLogIO` dispatches on the scheme, so one reader and one writer serve both
+backends. The writer creates two tables on first use: `eggembt_logs` (name,
+format, format version, graph fingerprint, creation time) and
+`eggembt_runs` (log name, sequence, initial marking, outcome, detail, note,
+crash attribution, the full `run_json`, and a timestamp). The queryable
+columns answer the real-world questions in SQL, while the reader still
+replays exactly the JSON the file backend stores; the two backends cannot
+drift. A different model fingerprint is refused, as with a file. A log that
+does not exist yet is distinguished from a read error by
+`RunLogReadResult::missing`, so `run --log` creates a fresh database log while
+`report` says clearly that the named log does not exist. Passwords are
+redacted from every message, including the `EGGEMBT_LOG` a command hook sees.
+
+`tests/mariadb_test.sh` starts a private `mariadbd` in a temporary directory,
+so it needs no system database and leaves nothing behind. It runs only when
+CMake found libmariadb and the server tools. Its ten checks cover the schema
+and queryable rows, valid stored JSON, continuation, `report`, `compare`,
+`--reuse-log`, password redaction, a fresh log, a wrong model, and the error
+paths. The unit suite gained `mariaDbUrlParsing` for the pure parser and the
+redaction.
+
+### The Oxford comma
+
+The living documents now use the Oxford comma: `README.md`, `userdoc.md`,
+`INSTALL.md`, `docs/PLUGIN_PROTOCOL.md`, `publication/README.md`, and
+`publication/kettunen2026.tex`. Lists of three or more items take the comma
+before the coordinating conjunction; pairs do not. Egge's blockquotes are
+untouched, because they are his text verbatim. The new writing in this
+journal and in `TODO-suggestions-by-AI.md` follows the same rule.
+
+### The publication's stochastic claim
+
+The old sentence presented the heuristic as a stochastic process "on the
+graph" without saying what was random. The introduction now says plainly
+that the heuristic is a randomised search over walks, and a new paragraph
+after the choice rule defines the objects: a walk `X_0,...,X_L` with a start
+distribution and a transition kernel `Pr(.|s)` modulated by the pheromone
+field, and the field process `F_n` updated by arrival, deposits, and
+evaporation. The joint process `(F_n,X_0,...,X_L)` is the Markov chain; the
+field alone is Markov; the visited markings alone are generally not, because
+the accumulated field modulates them. That is the precise sense in which the
+heuristic is stochastic. The PDF was rebuilt with TeX Live 2025 (pdflatex,
+bibtex, pdflatex twice) and is now 34 pages.
+
+### Tests and documentation
+
+The suite is 21 CTest entries when the MariaDB tools are present: 19 unit
+suites with 332 tests, `cli_test.sh` with 56 scenarios, and the MariaDB
+backend test with 10 checks. All 21 entries passed; the full run took 93.7
+seconds on this machine, with the pheromone benchmark at 42.7 seconds and the
+CLI suite at 38.7. `cmake --install` now installs `gdb-agent` on POSIX beside
+`eggembt` and `ref-agent`.
+
+`README.md` has the v0.1.2 section. `userdoc.md` documents the millisecond
+format, the debugger agent in §6.7 and §8.2, the MariaDB URL in §4, §8.3,
+§10.5, and the glossary, and its §10.1 output block is a fresh real run.
+`INSTALL.md` names the optional libmariadb and gdb, the three installed
+programs on POSIX, the 21 test entries, and the MariaDB troubleshooting.
+`docs/PLUGIN_PROTOCOL.md` points agent authors to the debugger agent. The
+product version is `v0.1.2` in `src/Version.h`, `cli_test.sh`, `INSTALL.md`,
+`publication/kettunen2026.tex`, and `publication/README.md`.
+
+### What remains
+
+Egge's review, commit, and push. `TODO.md~`, `SIGNATURE-AND-TIMESTAMP.md~`,
+the deleted 600 dpi figures, the untracked `publication/svg-inkscape/`, and
+the duplicate `sdf` were not touched.

@@ -3,6 +3,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cstdio>
 #include <ostream>
 #include <string>
 #include <vector>
@@ -86,6 +87,23 @@ inline std::string percent(std::size_t part, std::size_t whole)
     if (whole == 0)
         return "n/a";
     return std::to_string(static_cast<int>(100.0 * static_cast<double>(part) / static_cast<double>(whole) + 0.5)) + "%";
+}
+
+// DeepSeek V4.1 Flash: a duration is always shown in milliseconds, never in
+// seconds, and the precision grows as the value shrinks (v0.1.2 item 1). A
+// sub-millisecond run reads "0.421 ms" instead of the old "0.0 s".
+inline std::string formatMillis(double ms)
+{
+    char buf[40];
+    if (ms < 1.0)
+        std::snprintf(buf, sizeof buf, "%.3f ms", ms);
+    else if (ms < 10.0)
+        std::snprintf(buf, sizeof buf, "%.2f ms", ms);
+    else if (ms < 1000.0)
+        std::snprintf(buf, sizeof buf, "%.1f ms", ms);
+    else
+        std::snprintf(buf, sizeof buf, "%.0f ms", ms);
+    return std::string(buf);
 }
 
 }  // namespace cli

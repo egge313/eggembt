@@ -1,7 +1,10 @@
 #include "io/RunLogIO.h"
 
 #include "engine/Json.h"
+#include "io/MariaDb.h"
+#include "io/RunLogUrl.h"
 
+#include <cstdlib>
 #include <filesystem>
 #include <sstream>
 #include <system_error>
@@ -230,14 +233,134 @@ bool readWhole(const std::string &path, std::string &out)
     return true;
 }
 
+// --- the optional database backend (v0.1.2 item 3) --------------------------
+
+// The two tables store one row per named log and one row per run. The run's
+// full JSON is kept beside the queryable columns, so the database and the file
+// backend feed the same reader and neither can drift from the other.
+constexpr const char *kSchema[] = {
+    "CREATE TABLE IF NOT EXISTS eggembt_logs ("
+    " name VARCHAR(191) NOT NULL,"
+    " format VARCHAR(32) NOT NULL,"
+    " format_version INT NOT NULL,"
+    " graph VARCHAR(191) NOT NULL,"
+    " created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,"
+    " PRIMARY KEY (name)"
+    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+
+    "CREATE TABLE IF NOT EXISTS eggembt_runs ("
+    " log_name VARCHAR(191) NOT NULL,"
+    " seq BIGINT UNSIGNED NOT NULL,"
+    " initial_marking VARCHAR(255) NOT NULL,"
+    " outcome VARCHAR(32) NOT NULL,"
+    " detail TEXT NOT NULL,"
+    " note TEXT NOT NULL,"
+    " crash_attribution VARCHAR(255) NOT NULL,"
+    " run_json LONGTEXT NOT NULL,"
+    " recorded_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,"
+    " PRIMARY KEY (log_name, seq),"
+    " CONSTRAINT eggembt_runs_log FOREIGN KEY (log_name)"
+    "   REFERENCES eggembt_logs(name) ON DELETE CASCADE"
+    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"};
+
+bool connectLog(const std::string &path, RunLogUrl *url, MariaDb *db, std::string *error)
+{
+    *url = parseRunLogUrl(path);
+    if (!url->valid) {
+        *error = "invalid run log URL: " + url->error;
+        return false;
+    }
+    MariaDbConfig config;
+    config.user = url->user;
+    config.password = url->password;
+    config.host = url->host;
+    config.port = url->port;
+    config.database = url->database;
+    config.socket = url->socket;
+    if (!db->open(config, error)) {
+        *error = url->display + ": " + *error;
+        return false;
+    }
+    return true;
+}
+
+RunLogReadResult readDatabase(const std::string &path)
+{
+    RunLogReadResult result;
+    RunLogUrl url;
+    MariaDb db;
+    std::string error;
+    if (!connectLog(path, &url, &db, &error)) {
+        result.error = error;
+        return result;
+    }
+    const std::string logName = db.literal(url.log);
+
+    std::vector<std::vector<std::string>> rows;
+    if (!db.select("SELECT format, format_version, graph FROM eggembt_logs WHERE name=" + logName,
+                   &rows, &error)) {
+        if (db.lastErrorWasMissingTable()) {
+            result.missing = true;
+            result.error = "no run log named \"" + url.log + "\" in " + url.display;
+        } else {
+            result.error = url.display + ": " + error;
+        }
+        return result;
+    }
+    if (rows.empty() || rows[0].size() < 3) {
+        result.missing = true;
+        result.error = "no run log named \"" + url.log + "\" in " + url.display;
+        return result;
+    }
+    if (rows[0][0] != "eggembt-runlog") {
+        result.error = url.display + " is not an eggembt run log";
+        return result;
+    }
+    if (std::atoi(rows[0][1].c_str()) != kFormatVersion) {
+        result.error = url.display + " has an unsupported run log version";
+        return result;
+    }
+    result.contents.fingerprint = rows[0][2];
+
+    if (!db.select("SELECT run_json FROM eggembt_runs WHERE log_name=" + logName + " ORDER BY seq",
+                   &rows, &error)) {
+        result.error = url.display + ": " + error;
+        return result;
+    }
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        JsonValue o;
+        if (rows[i].empty() || !JsonValue::parse(rows[i][0], o) || !o.isObject()) {
+            result.error = url.display + ": run " + std::to_string(i + 1) + " is not valid JSON";
+            return result;
+        }
+        PersistedRun run;
+        std::string err;
+        if (!runFromJson(o, run, &err)) {
+            result.error = url.display + ": run " + std::to_string(i + 1) + ": " + err;
+            return result;
+        }
+        result.contents.runs.push_back(std::move(run));
+    }
+    result.ok = true;
+    return result;
+}
+
 }  // namespace
 
 RunLogReadResult readRunLog(const std::string &path)
 {
+    if (isRunLogUrl(path))
+        return readDatabase(path);
+
     RunLogReadResult result;
     std::string data;
     if (!readWhole(path, data)) {
         result.error = "cannot open " + path;
+        std::error_code ec;
+        // A path that is not there is a log the writer may create; a path that
+        // exists but cannot be read is a real error.
+        if (!std::filesystem::exists(path, ec))
+            result.missing = true;
         return result;
     }
 
@@ -261,6 +384,7 @@ RunLogReadResult readRunLog(const std::string &path)
         if (!isBlank(lines[static_cast<std::size_t>(i)]))
             last = i;
     if (last < 0) {
+        result.missing = true;  // an empty file has not been started yet
         result.error = path + " is empty";
         return result;
     }
@@ -308,9 +432,30 @@ RunLogReadResult readRunLog(const std::string &path)
     return result;
 }
 
+RunLogWriter::RunLogWriter() = default;
+
+RunLogWriter::~RunLogWriter()
+{
+    close();
+}
+
+bool RunLogWriter::isOpen() const
+{
+    return file_.is_open() || db_ != nullptr;
+}
+
 bool RunLogWriter::open(const std::string &path, const std::string &fingerprint, std::string *error)
 {
     close();
+    // DeepSeek V4.1 Flash: one switch, two backends (v0.1.2 item 3).
+    if (isRunLogUrl(path))
+        return openDatabase(path, fingerprint, error);
+    return openFile(path, fingerprint, error);
+}
+
+bool RunLogWriter::openFile(const std::string &path, const std::string &fingerprint,
+                            std::string *error)
+{
     std::error_code ec;
     const bool existing = std::filesystem::exists(path, ec) && std::filesystem::file_size(path, ec) > 0;
     bool needsNewline = false;
@@ -373,8 +518,110 @@ bool RunLogWriter::open(const std::string &path, const std::string &fingerprint,
     return true;
 }
 
+bool RunLogWriter::openDatabase(const std::string &path, const std::string &fingerprint,
+                                std::string *error)
+{
+    RunLogUrl url;
+    auto db = std::make_unique<MariaDb>();
+    std::string err;
+    if (!connectLog(path, &url, db.get(), &err)) {
+        if (error)
+            *error = err;
+        return false;
+    }
+    for (const char *statement : kSchema) {
+        if (!db->exec(statement, &err)) {
+            if (error)
+                *error = url.display + ": " + err;
+            return false;
+        }
+    }
+
+    const std::string logName = db->literal(url.log);
+    std::vector<std::vector<std::string>> rows;
+    if (!db->select("SELECT format, format_version, graph FROM eggembt_logs WHERE name=" + logName,
+                    &rows, &err)) {
+        if (error)
+            *error = url.display + ": " + err;
+        return false;
+    }
+    if (!rows.empty()) {
+        if (rows[0].size() < 3 || rows[0][0] != "eggembt-runlog") {
+            if (error)
+                *error = url.display + " is not an eggembt run log";
+            return false;
+        }
+        if (std::atoi(rows[0][1].c_str()) != kFormatVersion) {
+            if (error)
+                *error = url.display + " has an unsupported run log version";
+            return false;
+        }
+        if (rows[0][2] != fingerprint) {
+            if (error)
+                *error = url.display + " belongs to a different model; refusing to append";
+            return false;
+        }
+    } else {
+        const std::string insert =
+            "INSERT INTO eggembt_logs (name, format, format_version, graph) VALUES (" + logName
+            + ", " + db->literal("eggembt-runlog") + ", " + std::to_string(kFormatVersion) + ", "
+            + db->literal(fingerprint) + ")";
+        if (!db->exec(insert, &err)) {
+            if (error)
+                *error = url.display + ": " + err;
+            return false;
+        }
+    }
+
+    if (!db->select("SELECT COALESCE(MAX(seq) + 1, 0) FROM eggembt_runs WHERE log_name=" + logName,
+                    &rows, &err)) {
+        if (error)
+            *error = url.display + ": " + err;
+        return false;
+    }
+    unsigned long long next = 0;
+    if (!rows.empty() && !rows[0].empty())
+        next = std::strtoull(rows[0][0].c_str(), nullptr, 10);
+
+    db_ = std::move(db);
+    dbLogName_ = url.log;
+    dbDisplay_ = url.display;
+    dbNextSeq_ = next;
+    return true;
+}
+
 bool RunLogWriter::append(const PersistedRun &run, std::string *error)
 {
+    if (db_) {
+        // The whole run goes in as one row; the columns beside run_json make
+        // the real-world questions ("which runs crashed?") answerable in SQL.
+        const std::string line = runLine(run);
+        const std::string payload = line.substr(0, line.size() - 1);  // no line end in a row
+        for (const std::string *text : {&run.initialMarking, &run.detail, &run.note,
+                                        &run.crashAttribution, &payload}) {
+            if (!MariaDb::storable(*text)) {
+                if (error)
+                    *error = dbDisplay_ + ": a run value contains a NUL byte and cannot be stored";
+                return false;
+            }
+        }
+        const std::string sql =
+            "INSERT INTO eggembt_runs"
+            " (log_name, seq, initial_marking, outcome, detail, note, crash_attribution, run_json)"
+            " VALUES (" + db_->literal(dbLogName_) + ", " + std::to_string(dbNextSeq_) + ", "
+            + db_->literal(run.initialMarking) + ", " + db_->literal(toString(run.outcome)) + ", "
+            + db_->literal(run.detail) + ", " + db_->literal(run.note) + ", "
+            + db_->literal(run.crashAttribution) + ", " + db_->literal(payload) + ")";
+        std::string err;
+        if (!db_->exec(sql, &err)) {
+            if (error)
+                *error = dbDisplay_ + ": " + err;
+            return false;
+        }
+        ++dbNextSeq_;
+        return true;
+    }
+
     if (!file_.is_open()) {
         if (error)
             *error = "run log is not open";
@@ -395,6 +642,10 @@ void RunLogWriter::close()
     if (file_.is_open())
         file_.close();
     file_.clear();
+    db_.reset();
+    dbLogName_.clear();
+    dbDisplay_.clear();
+    dbNextSeq_ = 0;
 }
 
 }  // namespace pn

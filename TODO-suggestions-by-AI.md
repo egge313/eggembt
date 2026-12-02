@@ -442,3 +442,155 @@ that is real today but not checked tomorrow. The fixes are small and belong
 in the next round; none of them blocks this release.
 
 `TODO.md~` was not touched.
+
+---
+
+# Update: DeepSeek V4.1 Flash, 2 December 2026 --- the `v0.1.2` round
+
+*Appended to the earlier rounds. This section covers the five items of
+Egge's rewritten `TODO.md` and the state they leave behind.*
+
+## What the five items produced
+
+1. **Millisecond timing.** `RunReport::durationMs` and
+   `CampaignReport::wallMs` are fractional milliseconds from a
+   `steady_clock`; `formatMillis` chooses the precision, and the console,
+   the JSON report, and the campaign log agree. No result can read
+   `0.0 s` again.
+
+2. **The debugger agent.** `gdb-agent` drives an unmodified, optimised SUT
+   under gdb. Breakpoints are observations, inputs go through a pty, and a
+   signal stop becomes a real crash with a gdb stack and a `gcore` core file.
+   The demo is built with `-O2 -g` to prove that source instrumentation is
+   not required.
+
+3. **MariaDB run logs.** `--log`, `report`, `compare`, and `--reuse-log`
+   accept `mariadb://[user[:password]@]host[:port]/database[/log][?socket=PATH]`.
+   The schema has `eggembt_logs` and `eggembt_runs`, the full run JSON sits
+   beside queryable columns, passwords are redacted, and files still work
+   without libmariadb. A guarded test starts a private server.
+
+4. **The Oxford comma.** The living documents and the publication were
+   swept for lists of three or more items; pairs were left alone, and Egge's
+   blockquotes were not edited.
+
+5. **The stochastic claim.** The publication now defines the walk, the
+   transition kernel, the pheromone field process, and the joint Markov
+   chain, instead of asserting a vague "stochastic process on the graph".
+
+## IMPORTANT: what I would not defer
+
+**IMPORTANT --- test the database with real authentication and TLS.** The
+private test server runs with `--skip-grant-tables`, so it exercises the
+schema, the queries, the redaction, and the error paths, but it does not
+verify a real account, a password handshake, or an encrypted connection.
+Before the database backend is called "real-world", run the same suite
+against a server with a normal account and, ideally, TLS. The URL parser
+already accepts the password; the remaining question is whether the client
+settings and the server's authentication plugin agree.
+
+**IMPORTANT --- put the publication build in the suite.** The PDF now has 34
+pages and `v0.1.2`, but nothing checks that it matches `src/Version.h` or
+that it still compiles. The earlier "TeX Live is not installed" sentence
+survived a whole release; a small script or a CTest entry that runs
+`pdflatex`, `bibtex`, and two more passes would catch the next drift. It can
+skip when `pdflatex` is absent, exactly as the MariaDB and gdb tests do.
+
+**IMPORTANT --- give the database schema a version.** The log format version
+is stored, but the table layout is not. A future column, index, or constraint
+change would need a migration and an explicit compatibility rule. Either add
+a `schema_version` row or column, or state in `userdoc.md` that the tables are
+recreated rather than migrated. The current code is safe for a fresh log; it
+is not yet a promise to an existing database.
+
+**IMPORTANT --- report unresolvable breakpoints.** `gdb-agent --observe
+LABEL=SYMBOL` currently fails at start-up when gdb cannot place the
+breakpoint, which is honest. An optimised build can also resolve a symbol to
+several locations or to none. A warning that names the label, the symbol,
+and gdb's answer would save a debugging session, and a small test could pin
+the message.
+
+## Caveats that are now part of the design
+
+### Timing precision is not timing accuracy
+
+`steady_clock` makes durations monotonic and fractional, so a run measured
+twice cannot go backwards and a sub-millisecond run keeps three decimals.
+It does not make the measured interval a property of the SUT alone: process
+start-up, the pty, the debugger, and the operating system's scheduler are
+inside the number. The millisecond display is the right resolution for
+comparing seeds and runs; it is not a real-time guarantee.
+
+### The debugger is an agent, not a second engine
+
+`gdb-agent` translates breakpoints and signals into the same protocol events
+as any other agent. The tracker does not know that gdb is underneath, and
+the campaign logic is unchanged. That is the strength of the design and its
+limit: the agent can only observe what gdb can stop on, and a fully inlined
+function, a stripped binary, or a signal gdb chooses not to stop for may
+produce no event at all. Function-entry breakpoints are the most portable
+choice, and the agent says so.
+
+### The database is a backend, not a service
+
+Each command opens its own connection, creates the schema if needed, reads
+or writes its rows, and closes. There is no daemon, no pool, and no
+background writer, which keeps the tool's "no hidden state" promise. The
+price is that a campaign is not a transaction: each run row is committed as
+it ends, so a crash of the tester loses at most the run in progress, exactly
+as the file backend does. A future bulk-import mode would need a transaction
+and a duplicate policy; the current writer does not pretend to have one.
+
+### The Oxford comma rewards a careful reader, not a regex
+
+A regular expression can find `, X and Y`, but it cannot tell a series of
+three from a pair or from a clause. The pass therefore combined a generated
+candidate list with a manual read of every hit. The rule now holds in the
+living documents; the next writer still has to apply it, because no test
+can decide whether "the tester and the SUT take turns" wants a comma.
+
+## Open questions for Egge
+
+- Should `gdb-agent` be installed by default on POSIX, as it is now, or stay
+  a build-tree example like the other agents? Installing it makes the
+  debugger path available after `cmake --install`, but it is also the only
+  installed program that needs an external tool at run time.
+- Should the database backend grow a small maintenance command, such as
+  listing the named logs or deleting one? SQL can do both, but a
+  `report --list-logs` would keep the user out of the client.
+- Should `--observe` allow several breakpoints for one label, for example a
+  function and a source line that the optimiser kept apart? The protocol
+  would not change; only the agent's map would.
+- Is the 56-scenario CLI suite still the right size for every commit? It now
+  takes about 39 seconds, mostly the long-running campaign and the debugger
+  scenario. A `slow` label could keep the local loop shorter without losing
+  the coverage.
+
+## What was not verified
+
+- **A real MariaDB account, password authentication, and TLS.** The private
+  server used `--skip-grant-tables`, so authentication was not exercised.
+- **A remote database.** Every database test used a Unix socket in a
+  temporary directory, not a host and port over the network.
+- **Another gdb version or platform.** The agent was exercised with gdb 15.1
+  on Linux; macOS, the BSDs, and older gdb releases were not tried.
+- **A fully inlined or stripped SUT.** The demo keeps function symbols so
+  that the breakpoints resolve; the failure mode of a missing location is
+  handled, but not measured.
+- **The PDF's typography by a human.** The compile is real, the log has no
+  overfull box, and the version matches, but a proofread of the new Markov
+  paragraph is still worthwhile.
+- **The Oxford-comma pass by a second reader.** The candidate list and the
+  manual read are recorded, but a human may still prefer a different comma
+  in a long sentence.
+
+## Bottom line
+
+The five items are implemented, tested, documented, and published. The
+mechanical state is good: 21 CTest entries, 332 unit tests, 56 CLI
+scenarios, 10 database checks, and a 34-page PDF. The residual risks are
+environmental and editorial: real database authentication, other debugger
+platforms, and a style rule that no test can enforce. None of them blocks
+this release.
+
+`TODO.md~` was not touched.

@@ -1554,8 +1554,10 @@ RunReport Session::runOnce(ISutPlugin &plugin)
     rep.newEdges = rec.newEdges;
     // GLM-5.3-Flash: how long the run took, in wall-clock milliseconds. This
     // is the second goodness criterion next to coverage: how much testing a
-    // seed/config buys per second.
-    rep.durationMs = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - startedAt).count();
+    // seed/config buys per second. DeepSeek V4.1 Flash: the value keeps
+    // microseconds as fractional milliseconds, so a fast run never reads 0 ms
+    // (v0.1.2 item 1).
+    rep.durationMs = std::chrono::duration<double, std::milli>(Clock::now() - startedAt).count();
     if (cfg_.runSink)
         cfg_.runSink(toPersisted(rg_, rec));
     if (cfg_.progress)
@@ -1635,7 +1637,8 @@ CampaignReport Session::runCampaign(ISutPlugin &plugin)
     report.summary = db_.summary();
     // GLM-5.3-Flash: wall-clock time of the whole campaign, so campaigns (e.g.
     // under different seeds) can be compared by how much testing a second buys.
-    report.wallMs = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - startedAt).count();
+    // DeepSeek V4.1 Flash: sub-millisecond precision (v0.1.2 item 1).
+    report.wallMs = std::chrono::duration<double, std::milli>(Clock::now() - startedAt).count();
     return report;
 }
 

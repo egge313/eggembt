@@ -318,8 +318,11 @@ so event number 2 is held):
 `examples/agents/ref_agent.cpp` is a complete worked wrapper around a
 hand-written coffee machine: the SUT, its `ISutPlugin`, the generic
 `AgentServer` and the transport, end to end. `eggembt agent-sim MODEL` is a
-ready-made agent around the built-in simulator. Keep the "Missing or extra
-messages" table above at hand while adapting either one.
+ready-made agent around the built-in simulator. `examples/agents/gdb_agent.cpp`
+is a different kind of agent: it runs an unmodified, possibly optimised SUT
+under gdb, maps labels to breakpoints, and turns a signal stop into `Died`
+with a debugger stack and a real core file. Keep the "Missing or extra
+messages" table above at hand while adapting any of them.
 
 1. One JSON object per line, flushed immediately, over any byte transport.
    Ignore unknown fields; treat unknown message types as an error and say so
@@ -366,6 +369,7 @@ messages" table above at hand while adapting either one.
 | the plug-in interface underneath  | `src/engine/SutPlugin.h`         |
 | protocol and transport tests      | `tests/tst_remote.cpp`, `tests/tst_transports.cpp` |
 | a working reference agent         | `eggembt agent-sim MODEL`            |
+| the debugger agent                | `examples/agents/gdb_agent.cpp`      |
 
 ---
 

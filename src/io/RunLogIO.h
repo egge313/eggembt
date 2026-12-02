@@ -18,10 +18,13 @@
 #include "engine/RunLog.h"
 
 #include <fstream>
+#include <memory>
 #include <string>
 #include <vector>
 
 namespace pn {
+
+class MariaDb;
 
 struct RunLogContents {
     std::string fingerprint;
@@ -31,23 +34,40 @@ struct RunLogContents {
 
 struct RunLogReadResult {
     bool ok = false;
+    // DeepSeek V4.1 Flash: the log does not exist yet (a missing file, an
+    // empty file, or a name never stored in the database). `run --log` creates
+    // it; every other command reports the error (v0.1.2 item 3).
+    bool missing = false;
     std::string error;
     RunLogContents contents;
 };
 
+// Reads a JSON-lines file, or -- for a `mariadb://` path -- the named log in
+// the database (v0.1.2 item 3). Both backends return the same contents.
 RunLogReadResult readRunLog(const std::string &path);
 
 class RunLogWriter {
 public:
-    // Creates the file with a header, or validates the header of an existing
-    // file and appends to it.
+    RunLogWriter();
+    ~RunLogWriter();
+
+    // Creates the log with a header, or validates the header of an existing
+    // log and appends to it. A file is created on disk; a `mariadb://` path
+    // creates the schema and the named log in its database.
     bool open(const std::string &path, const std::string &fingerprint, std::string *error);
-    bool append(const PersistedRun &run, std::string *error);  // one line, flushed
+    bool append(const PersistedRun &run, std::string *error);  // one run, flushed
     void close();
-    bool isOpen() const { return file_.is_open(); }
+    bool isOpen() const;
 
 private:
+    bool openFile(const std::string &path, const std::string &fingerprint, std::string *error);
+    bool openDatabase(const std::string &path, const std::string &fingerprint, std::string *error);
+
     std::ofstream file_;
+    std::unique_ptr<MariaDb> db_;
+    std::string dbLogName_;
+    std::string dbDisplay_;
+    unsigned long long dbNextSeq_ = 0;
 };
 
 }  // namespace pn

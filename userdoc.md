@@ -8,11 +8,12 @@ This file has been mostly written by two AIs, GLM-5.3-Flash and
 DeepSeek V4.1 Flash. The original draft and a preliminary
 implementation for the eggembt program were written by yet another AI,
 Claude Sonnet 5.5 Medium, and later worked on by GLM and
-DeepSeek. Some figures were provided with the help of Google Gemini. A
-test example specification was written by Kimi, and its C++ SUT agent
-by Copilot.
+DeepSeek. Some figures were provided with the help of Google Gemini.
+Some test example specifications (Petri nets) were written by Kimi,
+and its C++ SUT agent created by Copilot. In some cases DeepSeek
+debugged and fixed those tests.
 
-All of the work is based on Egge's ideas and prompts, though. The software
+All of the work is based on Egge's ideas and prompts, though. The software, its tests,
 and documentation have been reviewed by Egge.
 
 The first version of this manual was written on 17 November 2026.
@@ -61,11 +62,11 @@ blind walk: take an enabled move at random, record what happened, restart,
 repeat. That walk is blindfolded with respect to coverage — it carries no
 memory of where it has been, so it keeps returning to the same easy states
 and edges while a deep branch waits. eggembt's baseline is one step better:
-it records coverage per state, edge and transition and plans toward the
+it records coverage per state, edge, and transition and plans toward the
 nearest uncovered item. The ant colony adds memory — attractive pheromone
 marks routes that led to something new or to a declared goal, repellent
 pheromone marks catastrophes, and evaporation lets stale lessons fade.
-Targets, error states and milestones add intent: they say what "worth
+Targets, error states, and milestones add intent: they say what "worth
 reaching" means, not only "not seen yet". The rest of this manual separates
 those layers: §5 defines the targets, §7 the colony, §8.5 the strategy, and
 §12 where the heuristics stop helping.
@@ -180,7 +181,7 @@ what is worth noting:
   transition is repaired; `"fixed": "#deadbeef"` adds a reference, normally
   an ID or a pointer into a bug tracker, and an array or repeated `"fixed"`
   keys may carry several references. The key is metadata, not a target: it
-  changes no token game, no coverage and no graph fingerprint. A spontaneous
+  changes no token game, no coverage, and no graph fingerprint. A spontaneous
   SUT crash attributed to the transition disproves the claim, and the
   campaign, the run JSON and `report` say so (§6.7, §10.1). `"fixed"` and
   `"crash"` are opposite claims about the same bug and cannot both appear on
@@ -192,10 +193,10 @@ what is worth noting:
   "balanced" | "targets" | "coverage", "errors": "balanced" | "seek" |
   "avoid"}`. It is advice, not part of the system; the command line can
   override each half (§8.5).
-- **Change declarations** — a place, a transition or a named marking can
+- **Change declarations** — a place, a transition, or a named marking can
   carry `"added": true` or `"modified": true` in a new specification version.
   The two keys are mutually exclusive. They are metadata: they change no
-  token game, no coverage and no graph fingerprint, but `diff` reports them
+  token game, no coverage, and no graph fingerprint, but `diff` reports them
   on the element, including an annotation that changed from nothing to
   `added`/`modified` or between the two (§8.9). They are useful when a
   reviewed specification is diffed against the one the tester already has.
@@ -203,7 +204,7 @@ what is worth noting:
   and `"sut_version"` name the revision the model belongs to and the product
   it was written for. Both are free-form (`"1.4"`, `"2026-11-28"`,
   `"build-4711"`), may be omitted, and must not be empty. `check`, the
-  `Testing` line, the JSON report and every campaign-log entry carry them;
+  `Testing` line, the JSON report, and every campaign-log entry carry them;
   `diff` compares them (§8.8, §8.9). A root-level `"log_file"` names the
   campaign log; a relative path is resolved against the model file's
   directory, so a specification can keep its history next to itself.
@@ -233,7 +234,7 @@ what is worth noting:
   without the capability the run goes on unsynchronized and says why. Slower,
   but a post-mortem then sees the stack the event left behind (§8.2, §11).
 - **Lifecycle inputs** — a *controllable* transition whose label is exactly
-  `start`, `restart`, `stop`, `pause` or `resume` is reserved: the tester
+  `start`, `restart`, `stop`, `pause`, or `resume` is reserved: the tester
   still sends the label, and the SUT's own control does the work (the reason
   the feature exists: an SUT that is started by hand cannot be restarted from
   the command line). The engine adds the lifecycle meaning on top:
@@ -247,7 +248,7 @@ what is worth noting:
   transition (they have no edge of their own); with post arcs the arcs say
   where the run lands. `resume` without post arcs continues where the `pause`
   suspended the run. `stop` and `pause` only close the gate. While paused only
-  `resume`, `stop` and `restart` are offered; while stopped only `start` and
+  `resume`, `stop`, and `restart` are offered; while stopped only `start` and
   `restart`; silence is expected (no deadlock, no idle abort). A model with an
   arc-less `start` or `restart` begins every run with the gate down, so the
   campaign presses that control before it tests anything. The words are
@@ -310,7 +311,7 @@ served and the machine **idle** again.
 
 ```
 Model  drink-machine
-  4 places, 6 transitions (4 inputs, 2 outputs, 0 traced and 0 silent internal)
+  4 places, 6 transitions (4 inputs, 2 outputs, 0 traced, and 0 silent internal)
   initial markings: start
   target markings:  idle
   error markings:   none
@@ -352,7 +353,7 @@ PNML is accepted too: `eggembt check examples/coffee-pnml.pnml` and
 
 > PNML import.
 
-PNML itself has no targets, error markings, bounds or crash predictions. To
+PNML itself has no targets, error markings, bounds, or crash predictions. To
 test against such a model, convert it once with `eggembt import` (§8.7) and
 add the testing annotations to the JSON result.
 
@@ -403,7 +404,7 @@ answer in it.
 
   ```
   Model  heartbeat-livelock
-    2 places, 2 transitions (0 inputs, 2 outputs, 0 traced and 0 silent internal)
+    2 places, 2 transitions (0 inputs, 2 outputs, 0 traced, and 0 silent internal)
     initial markings: start
     target markings:  none
     error markings:   none
@@ -463,7 +464,9 @@ steered — the colony and the suggester decide which input to send next.
 **Round.** A **round** is one invocation of the campaign. `eggembt run` with
 `--log FILE` *continues* an earlier round: the log holds every run of every
 round, the new invocation replays them, and the pheromone teaching of the
-earlier rounds is rebuilt, toned down (§7.3). One warning about the word:
+earlier rounds is rebuilt, toned down (§7.3). `FILE` may also be a
+`mariadb://` URL (§8.3): the rounds then continue in the named log of a
+MariaDB database instead of a file. One warning about the word:
 the console line `ant colony: 9 round(s), 180 ant walk(s)` counts the
 *colony's own iterations* inside this campaign — a different sense of
 "round" than the carry-over's rounds (the campaign rounds of successive
@@ -475,7 +478,7 @@ cannot see inside the SUT. Usually it knows exactly which edge the run took
 step**, credited exactly, and named in backtraces. Sometimes several edges
 explain the same event: an **ambiguous stretch** — the run certainly went on,
 but the exact edge is not certain; coverage is credited transition-wise, and
-backtraces render the stretch as `...`. Milestones, error transitions and the
+backtraces render the stretch as `...`. Milestones, error transitions, and the
 T-suffixes (§7.1) act on *definitely credited* steps.
 
 ---
@@ -627,6 +630,13 @@ restored from the run log shows the same table, because the crash attribution
 travels with the run. A clean run does not prove the repair; it only fails to
 refute it (§2.3, §8.9).
 
+A crash need not be reported by a wrapper at all. The **debugger agent**
+(§8.2) runs the SUT under gdb, and gdb's signal stop *is* the death: the agent
+reports `Died`, and the post-mortem comes from the debugger rather than from
+the SUT — a stack and a real core file. That path also works for an
+unmodified, optimised program, and it detects a segfault the program cannot
+report about itself.
+
 ### 6.8 Aborts — `aborted`
 
 Infrastructure problems, not (necessarily) the SUT's fault. The run aborts
@@ -733,7 +743,7 @@ experiment went uncounted.
 **Reading the report.** The console (and `eggembt report`) prints a `Crash
 predictions` table after the run lines — per crash site its prediction, the
 status of its experiment (`seeking` / `deterministic` / `exhausted` /
-`unobserved`), its attempts, crashes and dumps. Every attributed crash also
+`unobserved`), its attempts, crashes, and dumps. Every attributed crash also
 leaves a run note ("the crash was attributed to t:strike (deterministic: 1
 attempt(s), 1 crash(es))"). The two knobs are `--crash-level L` (the
 credibility, 0.5–1.0; 1.0 would make certainty unreachable) and
@@ -888,7 +898,7 @@ finding and the run-time outcome answer different questions.
 The run-time test is a heuristic. It deliberately treats "the belief may be
 in a target marking" as progress, because a target is where the campaign
 wants to be — but only a target state in the *current belief* counts, not a
-target somewhere in the same SCC. A SUT looping among non-target states of a
+target somewhere in the same SCC. A SUT looping among off-target states of a
 target-containing SCC can therefore still be flagged if it never actually
 reaches the target. And a slow but honest SUT can be declared stuck; choose
 the timeout longer than any legitimate autonomous activity (§12.6).
@@ -1207,7 +1217,7 @@ channel; `--merge-bad-only` rebuilds only the bad one. The flags are mutually
 exclusive and apply to both a continued `--log` and a `--reuse-log` from an
 older specification (§8.9). The console's `Guidance` block names the choice
 (`channels: good only (--merge-good-only)`), and the JSON report always
-carries `merge_channels` (`good-and-bad`, `good-only` or `bad-only`). The
+carries `merge_channels` (`good-and-bad`, `good-only`, or `bad-only`). The
 off-target region is derived from the graph, not from the log, so it is
 unaffected.
 
@@ -1300,7 +1310,7 @@ Exit codes (the help states them; they are exact):
 | code | meaning |
 |------|---------|
 | 0 | ok |
-| 1 | faults found — a run ended `deviation`, `deadlock` or `livelock` |
+| 1 | faults found — a run ended `deviation`, `deadlock`, or `livelock` |
 | 2 | usage or model error (bad arguments, a model that does not load) |
 | 3 | infrastructure problems (agent, connection) |
 | 4 | coverage incomplete, with `--require-complete` |
@@ -1325,6 +1335,22 @@ contradicted the model or hung.
 - `--listen [ADDR:]PORT` — wait for an agent to connect
   (`--accept-timeout SEC`, default 60).
 - `--stdio` — speak the protocol on the tool's own stdin/stdout.
+
+**The debugger as the agent.** `gdb-agent` (built on POSIX beside the tester)
+is an agent whose instrumentation is gdb itself, not a wrapper's own reports.
+It starts the SUT under gdb, maps the model's labels to breakpoints
+(`--observe coffee.served=brew_coffee`), and turns each breakpoint stop into
+an `Observed` event. `--input coin=coin` writes a stimulus to the SUT's
+terminal (a pty), and `--stdout-events` reports the SUT's own lines as events.
+A signal stop becomes a `Died` event, and the post-mortem is
+collected with gdb: the stack (`-stack-list-frames`) plus a real core file
+(`gcore`) that gdb can reopen. Nothing is added to the SUT's source, and the
+SUT may be optimised: function-entry breakpoints survive optimisation best,
+while a fully inlined function may have no breakpoint location at all. gdb
+must be installed and must be allowed to trace its own child (a parent does
+not need the `ptrace_scope` relaxation that attaching to an unrelated process
+would). A debugger-driven run is slower than an instrumented one. The worked
+demo is `examples/gdb`: an `-O2 -g` coffee machine with a real segfault.
 
 A plug-in may also offer **synchronized events**: it advertises the capability
 in its hello (`"sync": true`), and when a run is synchronized it holds the SUT
@@ -1453,13 +1479,30 @@ Output:
 
 | option | meaning |
 |--------|---------|
-| `--log FILE` | append every run to FILE; if it exists, continue from it (§4) |
+| `--log FILE` | append every run to FILE; if it exists, continue from it (§4). FILE may be a `mariadb://` URL (below) |
 | `--json FILE` | write a machine-readable report |
 | `--coverage-elements` | add every known state and edge with its hit counts to `--json` (§10.5) |
 | `--dump-pheromone FILE` | write the colony's pheromone — per edge and per (marking, T-suffix) pair — as JSON (§10.5) |
 | `--require-complete` | exit 4 if coverage is not complete |
 | `--quiet` | only the final report |
 | `--no-color` | plain text |
+
+A run log is a file or a **named log in a MariaDB database**. The same URL
+works with `run --log`, `report --log`, `compare`, and `--reuse-log`:
+
+    mariadb://[user[:password]@]host[:port]/database[/log][?socket=PATH]
+
+The database is required; the log name defaults to `default`. `?socket=PATH`
+selects a Unix socket instead of a TCP connection, which is how a private
+server without a fixed port is reached. `run` creates the tables
+(`eggembt_logs` and `eggembt_runs`) and the named log on first use, and
+refuses a log recorded for a different model, exactly as it refuses a file.
+Each run is one row with its initial marking, outcome, detail, note, crash
+attribution, timestamp, and the full run JSON, so the questions a project
+asks in SQL ("which runs crashed?", "which spec version?") are answerable
+without parsing the JSON. A password is redacted from every message, and
+without libmariadb the URL is refused with a clear message while files work
+unchanged.
 
 Inspection (`report` only; §10.5):
 
@@ -1599,7 +1642,7 @@ eggembt run model.json --agent "..." --hunt-rare
 
 The marker takes three numbers: `p` (reported, not used), `attempts` (the
 campaign's attempt budget) and `wait-for` (milliseconds). `"rare": true` uses
-0.001, 100 and 0; `"rare": false` is no marker; an object may set any subset.
+0.001, 100, and 0; `"rare": false` is no marker; an object may set any subset.
 A rare transition must be visible, so it cannot be an untraced internal
 step.
 
@@ -1625,7 +1668,7 @@ which transitions were seen, but starts the attempt budget fresh.
 
 Rare goals outrank coverage, so the campaign does not call itself complete
 while a rare transition is unseen and still has attempts. The hard limits
-remain hard: `--max-runs`, `--max-events`, `--max-states` and `--budget`.
+remain hard: `--max-runs`, `--max-events`, `--max-states`, and `--budget`.
 When one of the first two cuts the hunt short, the stop reason says so:
 
 ```
@@ -1646,7 +1689,7 @@ wall-clock time, not per run:
 eggembt run model.json --agent "..." --budget 10m
 ```
 
-A bare number is seconds; `ms`, `s`, `m` and `h` are accepted. The value must
+A bare number is seconds; `ms`, `s`, `m`, and `h` are accepted. The value must
 be positive and at most 30 days. The deadline is checked between runs and at
 every turn of a running run, so a long run stops soon after the deadline
 rather than after its event budget. The run that meets the deadline ends as
@@ -1669,7 +1712,7 @@ eggembt export MODEL [--output FILE] [--strict]
 ```
 
 `export` converts a model to Petri Net Markup Language (ISO/IEC 15909-2), so
-another Petri-net tool can draw, analyse or simulate the net. Without
+another Petri-net tool can draw, analyse, or simulate the net. Without
 `--output` the document goes to standard output (warnings still go to
 standard error); with it, the file is written and a one-line summary names
 the place and transition counts. `--strict` turns loader warnings into
@@ -1686,7 +1729,7 @@ The eggembt conventions that are PNML extensions are written the way the
 tool's own PNML loader reads them: a `<toolspecific tool="eggembt"
 kind="..." label="..." rank="..."/>` on each transition keeps the kind, the
 label and the milestone. A net exported by eggembt and imported again
-therefore keeps its input/output/internal character, the wire labels and the
+therefore keeps its input/output/internal character, the wire labels, and the
 milestones — the shipped `examples/coffee-pnml.pnml` survives that round
 trip, and so does a model with weights and inhibitor arcs.
 
@@ -1723,7 +1766,7 @@ eggembt JSON form. Without `--output` the document goes to standard output
 file and the place and transition counts.
 
 The point is PNML. A PNML file describes the net, not the test: it has no
-target markings, error markings, place bounds, testing strategy or crash
+target markings, error markings, place bounds, testing strategy, or crash
 predictions. `import` therefore produces a JSON model with the net intact —
 places, transitions, kinds, labels, milestones, normal and inhibitor arcs with
 their weights, and the initial marking — and with the testing annotations
@@ -1751,7 +1794,7 @@ directory, so a specification can keep its history next to itself.
 
 ```
 Model  logged (specification 1.4, SUT build-4711)
-  2 places, 1 transitions (1 inputs, 0 outputs, 0 traced and 0 silent internal)
+  2 places, 1 transitions (1 inputs, 0 outputs, 0 traced, and 0 silent internal)
   initial markings: start
   target markings:  done
   error markings:   none
@@ -1763,12 +1806,12 @@ The **campaign log** is a second log beside the run log. The run log is the
 engine's replayable record of every step; the campaign log is a compact
 management-facing diary. It is JSON Lines: a header, one entry per finished
 run, and one entry per campaign. Every entry repeats the specification and
-SUT versions, the command line and the notes, so a line stays meaningful when
+SUT versions, the command line, and the notes, so a line stays meaningful when
 the file spans several revisions. The run verdict is the manager's word:
 `pass` (completed), `finding` (error reached), `crash` (SUT crashed),
-`fail` (deviation, deadlock or livelock) or `aborted`. The campaign verdict is
+`fail` (deviation, deadlock, or livelock), or `aborted`. The campaign verdict is
 `complete` or `incomplete`; the entry also carries the stop reason, the run,
-fault and crash counts, the wall-clock time and the coverage figures.
+fault, and crash counts, the wall-clock time, and the coverage figures.
 
 ```
 {"type":"header","format":"eggembt-log","version":1,"tool":"v0.0.9","time":"2026-11-28T02:30:54Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'","notes":["Test Manager: Phase 7 complete."]}
@@ -1793,11 +1836,11 @@ second is whether the old pheromone is still meaningful. `eggembt diff OLD NEW
 anything.
 
 The comparison walks both nets by identifier, so declaration order is
-irrelevant, and reports every added, removed or changed place, transition,
-arc, marking, strategy key and metadata key. It also computes the graph
+irrelevant, and reports every added, removed, or changed place, transition,
+arc, marking, strategy key, and metadata key. It also computes the graph
 fingerprint: a hash of the places and bounds, the transitions and their
 weighted normal and inhibitor arcs, and the named initial markings with their
-tokens. Labels, kinds, target and error annotations, the strategy and the
+tokens. Labels, kinds, target and error annotations, the strategy, and the
 metadata are deliberately outside it.
 
 ```
@@ -1993,7 +2036,7 @@ A real campaign against `drink-machine`:
 
 ```
 Testing drink-machine against the built-in simulated SUT
-  run 1    completed       8 events, 6 inputs, +4 states +6 edges  coverage complete: every explored edge is covered and no target is left to seek
+  run 1    completed       8 events, 6 inputs, 25.4 ms, +4 states +6 edges  coverage complete: every explored edge is covered and no target is left to seek
 
 Campaign  coverage complete; 1 run(s) this session
 
@@ -2011,8 +2054,11 @@ Guidance  ant colony: 9 round(s), 180 ant walk(s)
   post-mortems: on deviation none, on deadlock none, on livelock none
   catastrophes: priced by the way in; unpredictable transitions 0
   milestones: deposit 1.5 per rank; milestone transitions 0
+  strategy: goals balanced, errors balanced
+  evaporation: per suggestion
+  restored pheromones: 50%; merge evaporation: off; channels: good and bad
 
-Time  campaign 0.02 s, mean run 24 ms (longest 24 ms), 333.3 events/s
+Time  campaign 25.5 ms, mean run 25.4 ms (longest 25.4 ms), 313.7 events/s
 ```
 
 - The **Testing** line carries the model's metadata when it declares any
@@ -2043,7 +2089,7 @@ Time  campaign 0.02 s, mean run 24 ms (longest 24 ms), 333.3 events/s
 - **Crash predictions** — when the model declares crash predictions (or a
   death was attributed to an implicit entry), this table follows the run
   lines: per crash site its prediction, the status of its experiment, its
-  attempts, crashes and dumps (§6.11).
+  attempts, crashes, and dumps (§6.11).
 - **Fixed claims disproved** — when a spontaneous crash refuted a transition's
   `"fixed"` claim, this table names the run, the transition, the claim and
   the attribution; a run line repeats the shorter `fixed disproved` note
@@ -2054,7 +2100,10 @@ Time  campaign 0.02 s, mean run 24 ms (longest 24 ms), 333.3 events/s
   the post-mortems: one `run N outcome start > step > step` line per run,
   oldest first (§10.5).
 - **Time** is the wall-clock goodness criterion: total, mean, longest run,
-  events per second — this is what tells seeds apart.
+  events per second — this is what tells seeds apart. Every duration is shown
+  in milliseconds, with precision growing as the value shrinks (`0.421 ms`,
+  `25.4 ms`, `412 ms`); a fast run never reads `0.0 s`, and the JSON keeps the
+  fractional `duration_ms` and `wall_ms`.
 
 ### 10.2 The JSON report
 
@@ -2075,7 +2124,7 @@ them; `spec_name` repeats `model` so a reader needs no separate lookup. The
 "errors": "..."}`); `evaporate_between_runs` says where the pheromone aged
 (§7.4); `evaporate_restored_pheromones` says whether restored teaching aged
 between the restored runs and spared matured targets (§7.3);
-`merge_channels` is `good-and-bad`, `good-only` or `bad-only` (§7.3, §8.9);
+`merge_channels` is `good-and-bad`, `good-only`, or `bad-only` (§7.3, §8.9);
 `time_budget_ms` is the configured budget (0 = none);
 `satisfied_target_policy` names the phase policy (§8.5); and every run
 carries `"budget_reached"` — true for the run the wall-clock budget cut
@@ -2090,7 +2139,7 @@ spontaneous crash refuted, each `{transition, label?, fixed, references}`
 The two guidance switches of the 17 November batch are always present,
 e.g. `"tsuffix": 0, "restored_pheromones": 50`, and so are the three crash keys
 (§6.11): the credibility level, the implicit give-up budget, and per entry
-its site, prediction, status, attempts, crashes and dumps. The hooks keys (§9) are
+its site, prediction, status, attempts, crashes, and dumps. The hooks keys (§9) are
 always present too: the synchronous bound `hook_timeout`, and `hook_runs`
 with, per run that executed one, its hook records. With
 `--coverage-elements` the `coverage` object also carries `states[]` and
@@ -2102,7 +2151,7 @@ One of Egge's open items asked for:
 
 > A command-line runner (model, run log, agent address) and a GUI for coverage and backtraces.
 
-The runner, the run log and the agent address all exist; the GUI half was
+The runner, the run log, and the agent address all exist; the GUI half was
 scratched by decision — the sentence, verbatim:
 
 > Scratch the idea of a GUI. A textual report is fine.
@@ -2138,8 +2187,9 @@ certain (§4) — renders as `...` with a legend, instead of guessing a chain.
 
 The log is the record, so the inspection views read it: they never re-run the
 SUT and never change the campaign. This is the **run log**, the engine's
-step-by-step record. The **campaign log** of §8.8 is a separate
-management-facing diary; `report` does not read it.
+step-by-step record; `--log` here accepts the same `mariadb://` URL as `run`
+(§8.3), and the named database log is read like a file. The **campaign log**
+of §8.8 is a separate management-facing diary; `report` does not read it.
 
 **The traces.** `report --runs` prints every run's steps, oldest first:
 
@@ -2158,7 +2208,7 @@ instead of a path. Asking for a run the log does not have prints
 
 `report --json FILE` writes `runs_replayed`, `coverage` and
 `fixed_disproved`: the fixed claims the recorded spontaneous crashes
-refuted, with each run, transition, claim and attribution (§6.7).
+refuted, with each run, transition, claim, and attribution (§6.7).
 
 **Coverage per element.** `run --coverage-elements --json FILE` or
 `report --coverage-elements --json FILE` add two arrays to the report:
@@ -2312,12 +2362,13 @@ What the number is **not**:
 | **trace** | the ordered steps of one run (§4) |
 | **definite step** | a step the tool knows exactly (certain); ambiguous stretches are credited transition-wise only |
 | **run / campaign / round** | one encounter with the SUT / all runs of one invocation / one invocation (§4) |
-| **run log** | the file every run is appended to; continuing replays it (§4, §7.3) |
-| **campaign log** | the management-facing JSON-lines diary beside the run log: header, run and campaign entries with command line, versions, verdict and coverage (§8.8) |
+| **run log** | the record every run is appended to — a file or a named log in a MariaDB database; continuing replays it (§4, §7.3, §8.3) |
+| **MariaDB run log** | the optional database backend: `mariadb://` URL, one `eggembt_logs` row per named log and one `eggembt_runs` row per run, with the full run JSON beside the queryable columns (§8.3) |
+| **campaign log** | the management-facing JSON-lines diary beside the run log: header, run and campaign entries with command line, versions, verdict, and coverage (§8.8) |
 | **specification version / SUT version** | the free-form `spec_version` and `sut_version` strings that tie a model and a campaign to a revision (§2.3, §8.8) |
 | **structural compatibility** | equal graph fingerprints: every place, arc, bound and initial marking is the same, so old pheromone is structurally reusable; labels and annotations may still differ, and replay decides whether a run fits (§8.9) |
 | **coverage** | what has been tested so far, counted per transition/place/state/edge; complete after `--threshold` visits |
-| **coverage overlap (Jaccard)** | how much two coverages coincide: `|A ∩ B| / |A ∪ B|` per transition, state and edge set, presence only (§10.6) |
+| **coverage overlap (Jaccard)** | how much two coverages coincide: `|A ∩ B| / |A ∪ B|` per transition, state, and edge set, presence only (§10.6) |
 | **novelty** | the colony's "unexplored smells interesting": each edge's weight carries `1/(1 + hits)`, and an ant at a state with an uncovered way out deposits 1.0 and ends its walk (§7.1) |
 | **target marking** | a situation the campaign seeks; **intentional** ones end the campaign successfully (§5) |
 | **target phase** | `seeking` while a target is still a goal; `satisfied` (matured, meaning its "visited N times" criterion is reached) once its policy count is reached, after which its states are forbidden (§8.5) |
@@ -2327,10 +2378,11 @@ What the number is **not**:
 | **deviation** | an event the model cannot explain (§6.4) |
 | **quiescence** | "nothing more will come" — reported after `--quiescence` ms of silence |
 | **post-mortem** | a snapshot or a deliberate crash at an error, to examine the SUT's state |
+| **debugger agent** | `gdb-agent`: an agent that runs an unmodified, possibly optimised SUT under gdb; breakpoints are the observations, and a signal stop is a real crash with a gdb stack and core file (§6.7, §8.2) |
 | **aborted** | a run ended by infrastructure trouble, not by the SUT (§6.8) |
 | **ant colony** | the steering heuristic: virtual ants walk the graph and lay pheromone (§7.1) |
 | **pheromone** | attract/repel deposits on edges that steer later choices; evaporate; capped at `tauMax` |
-| **pheromone dump** | the colony written as JSON (`--dump-pheromone`), keyed by markings, transition ids and T-suffix elements — never by session-local edge ids (§10.5) |
+| **pheromone dump** | the colony written as JSON (`--dump-pheromone`), keyed by markings, transition ids, and T-suffix elements — never by session-local edge ids (§10.5) |
 | **milestone** | a transition worth stepping on: deposits 1.5 × rank, never ends a run, does not legitimize a terminal cycle (§6.12) |
 | **catastrophe** | the pheromone lesson of a found fault, priced by the way in (§6.10) |
 | **T-suffix** | the list of truncated traces (mini-hashes of the recent trace) an arrival carries; the (marking, T-suffix) pairs are a finer pheromone basis (§7.2) |
@@ -2361,7 +2413,7 @@ The tool is a heuristic tester, and every heuristic has a shape of problem it
 does not fit. This chapter collects the limits that were measured or
 reasoned through while building it, so a user can recognise them instead of
 blaming the model. The pheromone's failure modes are the first four; the
-last ones concern the graph, the model's time and the strategy.
+last ones concern the graph, the model's time, and the strategy.
 
 ### 12.1 The edge channel saturates, and a sought target outshouts it
 
@@ -2471,7 +2523,7 @@ sync event), or accept that this crash is only reachable by repetition.
 
 `--max-states` (default 1,000,000) and the lazy expansion budgets (500
 states ahead per suggestion, 200 per ant iteration) bound what the tool
-knows. Pheromone, distances and targets all live *inside* the explored
+knows. Pheromone, distances, and targets all live *inside* the explored
 graph:
 
 - A target or error beyond the truncation is invisible: the suggester can
@@ -2580,8 +2632,8 @@ the coverage and the pheromone stay with the campaign. The natural question
 is which shape buys more coverage. The benchmark in `tests/tst_comm10k.cpp`
 was built to answer it: four communicating machines over a ring of four
 binary channels, 24 places, 36 transitions, exactly 10,000 states and
-64,000 edges, four goals and four error states, run for ten minutes at 50,
-200, 800 and 3200 events per run on three seeds (`journal.md` §32).
+64,000 edges, four goals, and four error states, run for ten minutes at 50,
+200, 800, and 3200 events per run on three seeds (`journal.md` §32).
 
 The answer is that run size is a weak lever: neither many tiny runs nor a
 few huge ones is better. On the mean of the three seeds:
@@ -2622,7 +2674,7 @@ The practical reading:
 
 ## 13. Test strategy considerations
 
-The tool can explore, steer, record and compare; it cannot decide what the
+The tool can explore, steer, record, and compare; it cannot decide what the
 system is supposed to do. This chapter collects the decisions that remain
 with the test architect. The mechanics are in §8.8 (the record) and §8.9
 (comparing versions); the measured limits are in chapter 12.
@@ -2637,7 +2689,7 @@ the model is wrong, they are wrong in the same way. A wrong model is the
 worst case for a pheromone-driven tester: the colony learns confidently about
 a system that does not exist.
 
-`check`, `explore` and a first `--simulate` campaign are the cheap cures. They
+`check`, `explore`, and a first `--simulate` campaign are the cheap cures. They
 do not prove that the model matches the SUT, but they catch the ordinary
 mistakes — an unreachable target, a place bound that makes a branch
 impossible, a terminal cycle, a transition that can never fire — before the
@@ -2646,7 +2698,7 @@ campaign spends its budget.
 ### 13.2 Coverage is not correctness
 
 Coverage is a property of the reachability graph, not a proof about the SUT.
-A campaign can cover every modelled transition, place, state and edge and
+A campaign can cover every modelled transition, place, state, and edge and
 still test the wrong system, because the model itself is the oracle. An
 erroneous specification can be covered completely. "Complete" in the report
 means "everything the model declares has been visited and every target is
@@ -2656,7 +2708,7 @@ The practical consequence is that a green campaign is evidence about the
 model's coverage, not about the product's quality. The model, the targets and
 the labels need their own review, exactly like test code.
 
-### 13.3 Targets, errors and the off-target region
+### 13.3 Targets, errors, and the off-target region
 
 A campaign is complete relative to the declared targets, not relative to the
 SUT. Choose targets that are reachable, make a target intentional only when
@@ -2689,7 +2741,7 @@ When the specification changes, keep two questions apart:
    places and bounds, the transitions and their weighted normal and inhibitor
    arcs, and the named initial markings with their tokens. If it is unchanged,
    every old edge and initial marking still exists. Labels, kinds, target and
-   error annotations, the strategy and the metadata may still differ.
+   error annotations, the strategy, and the metadata may still differ.
 2. **Does a recorded run still fit?** `--reuse-log` replays each old run
    against the new net. A run whose initial marking or recorded observations
    no longer fit is skipped and teaches nothing. A run that fits contributes
@@ -2772,7 +2824,7 @@ knowledge, or to record a fresh campaign, not to tone the old teaching down.
 ### 13.7 Prelude and interlude are claims
 
 `"prelude": true` and `"interlude": true` keep a step out of the pheromone
-history. The step still fires, still counts as coverage and still reports a
+history. The step still fires, still counts as coverage, and still reports a
 milestone, but it deposits no edge or pair pheromone and does not price a
 catastrophe's way in (§2.3, §7.3). The two keys are mutually exclusive.
 
@@ -2788,7 +2840,7 @@ not when the pheromone is inconvenient.
 A result is only as useful as the record that ties it to a specification and
 a product revision. Declare `spec_version` and `sut_version` in the model,
 and use the campaign log (`--log-file`, or the model's `log_file`) for the
-management record: command line, versions, verdict, coverage and notes. The
+management record: command line, versions, verdict, coverage, and notes. The
 run log remains the engine's replayable record; the campaign log is the
 compact diary beside it (§8.8). `--log-note` attaches a phase or a decision
 to the header and the campaign entry.
@@ -2806,10 +2858,10 @@ happens to be; the stop reason and the campaign log record that it did.
 
 ### 13.9 A checklist
 
-1. Run `check` and `explore`; read the warnings, the deadlocks, the livelocks
+1. Run `check` and `explore`; read the warnings, the deadlocks, the livelocks,
    and the off-target region before testing.
 2. Prove the model against the simulator with a short campaign.
-3. Declare the targets, the errors and the strategy; make every target
+3. Declare the targets, the errors, and the strategy; make every target
    reachable and every match as wide as the test question allows.
 4. Declare `spec_version`, `sut_version` and, when a management record is
    wanted, `log_file`.

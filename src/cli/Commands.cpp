@@ -13,6 +13,7 @@
 #include "io/PnmlLoader.h"     // GLM-5.3-Flash
 #include "io/PnmlWriter.h"     // DeepSeek V4.1 Flash: PNML export (doku section 27)
 #include "io/RunLogIO.h"
+#include "io/RunLogUrl.h"  // DeepSeek V4.1 Flash: mariadb:// run logs (v0.1.2 item 3)
 #include "io/Transports.h"
 #include "model/Fingerprint.h"
 #include "model/NetDiff.h"  // DeepSeek V4.1 Flash: specification comparison (doku section 43)
@@ -509,6 +510,12 @@ static void printCommandHelp(std::ostream &out, const std::string &command)
             << "                          still sets the carry-over strength)\n\n"
             << "  Output:\n"
             << "    --log FILE            append every run to FILE; if it exists, continue from it\n"
+            // DeepSeek V4.1 Flash: the database backend (v0.1.2 item 3).
+            << "                          FILE may be a mariadb:// URL:\n"
+            << "                          mariadb://[user[:password]@]host[:port]/database[/log]\n"
+            << "                          ?socket=PATH selects a Unix socket; the log defaults to\n"
+            << "                          \"default\". The same URL works with report, compare and\n"
+            << "                          --reuse-log.\n"
             // DeepSeek V4.1 Flash: the management-facing campaign log (doku section 42).
             << "    --log-file FILE       append a campaign-log entry per run and per campaign to FILE\n"
             << "                          (JSON Lines); overrides the model's \"log_file\"\n"
@@ -526,7 +533,9 @@ static void printCommandHelp(std::ostream &out, const std::string &command)
             << "              [--dot FILE] [--net-dot FILE] [--coverage-elements]\n"
             << "              [--dump-pheromone FILE] [--tsuffix N]\n\n"
             << "Replays the run log into the model and shows the coverage reached, what is still uncovered,\n"
-            << "the error markings with their budgets, and the findings of the recorded runs.\n\n"
+            << "the error markings with their budgets, and the findings of the recorded runs.\n"
+            // DeepSeek V4.1 Flash: the database backend (v0.1.2 item 3).
+            << "The log may also be a mariadb:// URL (see `eggembt help run`).\n\n"
             // DeepSeek V4.1 Flash: the inspection views (doku section 21).
             << "  --runs               print every run's recorded steps (a long one keeps its last 20)\n"
             << "  --trace N            print run N's recorded steps in full\n"
@@ -556,7 +565,7 @@ static void printCommandHelp(std::ostream &out, const std::string &command)
             << "per element kind as the Jaccard index (1 = the same coverage, 0 = nothing in common):\n"
             << "the campaigns as a whole, the runs within each campaign, and every run of A against\n"
             << "every run of B. Use it to see whether e.g. different --seed values really test\n"
-            << "differently, and how much.\n\n"
+            << "differently, and how much. Either log may be a mariadb:// URL (see `eggembt help run`).\n\n"
             << "  --csv FILE   every pairwise index as CSV rows (group,i,j,transitions,states,edges)\n"
             << "               for plots; the matrices in full are also in --json FILE\n";
     } else if (command == "agent-sim") {
@@ -1071,17 +1080,18 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
     if (!net)
         return kExitUsage;
 
+    const std::string logName = runLogDisplayName(args.get("log"));
     const RunLogReadResult log = readRunLog(args.get("log"));
     if (!log.ok) {
         err << "eggembt report: " << log.error << "\n";
         return kExitUsage;
     }
     if (log.contents.fingerprint != graphFingerprint(*net)) {
-        err << "eggembt report: " << args.get("log") << " was recorded for a different model (the graph changed)\n";
+        err << "eggembt report: " << logName << " was recorded for a different model (the graph changed)\n";
         return kExitUsage;
     }
     for (const std::string &w : log.contents.warnings)
-        err << con.yellow("warning") << " " << args.get("log") << ": " << w << "\n";
+        err << con.yellow("warning") << " " << logName << ": " << w << "\n";
 
     // DeepSeek V4.1 Flash: the log records the steps, not the colony's settings, so
     // a rebuilt pair store needs the campaign's own --tsuffix (doku section 21).
@@ -1101,7 +1111,7 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
             err << con.yellow("warning") << " run " << (i + 1) << " of the log no longer fits the model and was skipped: "
                 << r.error << "\n";
     }
-    out << con.bold("Run log") << "  " << args.get("log") << ": " << replayed << " of " << log.contents.runs.size()
+    out << con.bold("Run log") << "  " << logName << ": " << replayed << " of " << log.contents.runs.size()
         << " runs replayed\n\n";
     printCoverage(con, *net, session.coverage());
     printBacktraces(con, *net, session.graph(), session.coverage());  // GLM-5.3-Flash
@@ -1235,27 +1245,28 @@ int cmdCompare(const std::vector<std::string> &argv, std::ostream &out, std::ost
     // Replays one log into its own session; the per-run coverage attribution
     // of a replayed run is exactly the one the live run recorded.
     const auto replayLog = [&](const std::string &path, Session &session) -> bool {
+        const std::string shown = runLogDisplayName(path);
         const RunLogReadResult log = readRunLog(path);
         if (!log.ok) {
             err << "eggembt compare: " << log.error << "\n";
             return false;
         }
         if (log.contents.fingerprint != fingerprint) {
-            err << "eggembt compare: " << path << " was recorded for a different model (the graph changed)\n";
+            err << "eggembt compare: " << shown << " was recorded for a different model (the graph changed)\n";
             return false;
         }
         for (const std::string &w : log.contents.warnings)
-            err << con.yellow("warning") << " " << path << ": " << w << "\n";
+            err << con.yellow("warning") << " " << shown << ": " << w << "\n";
         std::size_t replayed = 0;
         for (std::size_t i = 0; i < log.contents.runs.size(); ++i) {
             const ReplayResult r = session.restore(log.contents.runs[i]);
             if (r.ok)
                 ++replayed;
             else
-                err << con.yellow("warning") << " run " << (i + 1) << " of " << path
+                err << con.yellow("warning") << " run " << (i + 1) << " of " << shown
                     << " no longer fits the model and was skipped: " << r.error << "\n";
         }
-        out << con.bold("Run log") << "  " << path << ": " << replayed << " of " << log.contents.runs.size()
+        out << con.bold("Run log") << "  " << shown << ": " << replayed << " of " << log.contents.runs.size()
             << " runs replayed\n";
         return true;
     };
@@ -1625,7 +1636,7 @@ int cmdRun(const std::vector<std::string> &argv, std::ostream &stdoutStream, std
     // GLM-5.3-Flash: the command hooks (doku section 18). The open run log's
     // path travels to every hook as EGGEMBT_LOG.
     cfg.hookTimeoutSeconds = static_cast<std::uint32_t>(hookTimeout);
-    cfg.logPath = args.get("log");
+    cfg.logPath = runLogDisplayName(args.get("log"));
     cfg.graph.maxStates = static_cast<std::size_t>(maxStates);
     cfg.useAnts = !args.has("no-ants");
     cfg.analyzeModel = !args.has("no-analyze");
@@ -1694,21 +1705,25 @@ int cmdRun(const std::vector<std::string> &argv, std::ostream &stdoutStream, std
     RunLogWriter writer;
     std::vector<PersistedRun> restored;
     const std::string logPath = args.get("log");
+    const std::string logDisplay = runLogDisplayName(logPath);
     if (!logPath.empty()) {
         const std::string fingerprint = graphFingerprint(net);
-        std::error_code ec;
-        if (std::filesystem::exists(logPath, ec) && std::filesystem::file_size(logPath, ec) > 0) {
-            const RunLogReadResult r = readRunLog(logPath);
-            if (!r.ok) {
-                log.err << "eggembt run: " << r.error << "\n";
-                return kExitUsage;
-            }
+        // DeepSeek V4.1 Flash: one reader for files and databases (v0.1.2 item
+        // 3). A log that does not exist yet is not an error: the writer below
+        // creates it with this model's header.
+        const RunLogReadResult r = readRunLog(logPath);
+        if (!r.ok && !r.missing) {
+            log.err << "eggembt run: " << r.error << "\n";
+            return kExitUsage;
+        }
+        if (r.ok) {
             if (r.contents.fingerprint != fingerprint) {
-                log.err << "eggembt run: " << logPath << " belongs to a different model; use another file\n";
+                log.err << "eggembt run: " << logDisplay
+                        << " belongs to a different model; use another log\n";
                 return kExitUsage;
             }
             for (const std::string &w : r.contents.warnings)
-                log.err << log.yellow("warning") << " " << logPath << ": " << w << "\n";
+                log.err << log.yellow("warning") << " " << logDisplay << ": " << w << "\n";
             restored = r.contents.runs;
         }
         if (!writer.open(logPath, fingerprint, &error)) {
@@ -1747,7 +1762,8 @@ int cmdRun(const std::vector<std::string> &argv, std::ostream &stdoutStream, std
             return;
         std::string line = "  run " + padRight(std::to_string(r.id + 1), 4) + " " + padRight("", 0);
         log.out << line << outcomeWord(log, r.outcome) << std::string(r.outcome == RunOutcome::Completed ? 5 : 0, ' ');
-        log.out << "  " << r.events << " events, " << r.stimuli << " inputs";
+        log.out << "  " << r.events << " events, " << r.stimuli << " inputs, "
+                << formatMillis(r.durationMs);  // DeepSeek V4.1 Flash: v0.1.2 item 1
         if (r.newStates || r.newEdges)
             log.out << ", +" << r.newStates << " states +" << r.newEdges << " edges";
         if (r.dumps)
@@ -1795,15 +1811,16 @@ int cmdRun(const std::vector<std::string> &argv, std::ostream &stdoutStream, std
         }
         if (args.given("reuse-log")) {
             const std::string reusePath = args.get("reuse-log");
+            const std::string reuseDisplay = runLogDisplayName(reusePath);
             const RunLogReadResult oldLog = readRunLog(reusePath);
             if (!oldLog.ok) {
                 log.err << "eggembt run: " << oldLog.error << "\n";
                 return kExitUsage;
             }
             for (const std::string &w : oldLog.contents.warnings)
-                log.err << log.yellow("warning") << " " << reusePath << ": " << w << "\n";
+                log.err << log.yellow("warning") << " " << reuseDisplay << ": " << w << "\n";
             if (oldLog.contents.fingerprint != graphFingerprint(*oldNet))
-                log.err << log.yellow("warning") << " " << reusePath << " was not recorded against "
+                log.err << log.yellow("warning") << " " << reuseDisplay << " was not recorded against "
                         << args.get("previous") << "; reusing only the runs that still fit\n";
             if (!cfg.useAnts)
                 log.err << log.yellow("warning")
@@ -1822,14 +1839,14 @@ int cmdRun(const std::vector<std::string> &argv, std::ostream &stdoutStream, std
                 }
             }
             if (!log.quiet) {
-                log.out << "Reusing pheromones from " << reusePath << ": " << replayed << " of "
+                log.out << "Reusing pheromones from " << reuseDisplay << ": " << replayed << " of "
                         << oldLog.contents.runs.size() << " run(s) replayed";
                 if (skipped)
                     log.out << ", " << skipped << " skipped";
                 log.out << "\n";
             }
             std::string note = "reused pheromones from " + std::to_string(replayed) + " of "
-                               + std::to_string(oldLog.contents.runs.size()) + " run(s) of " + reusePath;
+                               + std::to_string(oldLog.contents.runs.size()) + " run(s) of " + reuseDisplay;
             if (skipped)
                 note += " (" + std::to_string(skipped) + " skipped)";
             campaignNotes.push_back(note);
@@ -1845,7 +1862,7 @@ int cmdRun(const std::vector<std::string> &argv, std::ostream &stdoutStream, std
                     << r.error << "\n";
     }
     if (!restored.empty() && !log.quiet)
-        log.out << "Continuing from " << logPath << ": " << session.coverage().numRuns() << " earlier run(s) restored.\n";
+        log.out << "Continuing from " << logDisplay << ": " << session.coverage().numRuns() << " earlier run(s) restored.\n";
 
     // --- the SUT ----------------------------------------------------------------------------------
     Endpoint ep;

@@ -1,0 +1,150 @@
+#!/bin/sh
+# DeepSeek V4.1 Flash: the MariaDB run-log backend (v0.1.2 item 3).
+#
+# Starts a private server in a temporary directory, so the test needs no
+# system-wide database and leaves nothing behind. It runs only when CMake found
+# libmariadb and the server tools; otherwise it is not registered with CTest.
+#
+#   EGGEMBT=... EXAMPLES=... MARIADBD=... MARIADB_INSTALL_DB=... \
+#   MARIADB_CLIENT=... sh tests/mariadb_test.sh
+EGGEMBT=${EGGEMBT:?set EGGEMBT to the eggembt binary}
+EXAMPLES=${EXAMPLES:?set EXAMPLES to the examples directory}
+MARIADBD=${MARIADBD:?set MARIADBD to the mariadbd binary}
+MARIADB_INSTALL_DB=${MARIADB_INSTALL_DB:?set MARIADB_INSTALL_DB to mariadb-install-db}
+MARIADB_CLIENT=${MARIADB_CLIENT:?set MARIADB_CLIENT to the mariadb client}
+
+MODEL=$EXAMPLES/drink-machine.json
+OTHER_MODEL=$EXAMPLES/elevator-door.json
+
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/eggembt-mariadb-test.XXXXXX") || exit 99
+SOCK=$TMP/mariadb.sock
+SERVER=""
+cleanup() {
+    if [ -n "$SERVER" ]; then
+        kill "$SERVER" 2>/dev/null
+        wait "$SERVER" 2>/dev/null
+    fi
+    rm -rf "$TMP"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+TESTS=0
+FAILS=0
+CURRENT=""
+begin() { CURRENT=$1; TESTS=$((TESTS + 1)); }
+fail() { FAILS=$((FAILS + 1)); echo "FAIL: $CURRENT: $*"; }
+run() {
+    expected=$1; shift
+    "$@" >"$TMP/out" 2>&1
+    code=$?
+    [ "$code" -eq "$expected" ] || { fail "expected exit $expected, got $code from: $*"; sed 's/^/    | /' "$TMP/out" | head -15; return 1; }
+}
+has() { grep -q -- "$1" "$TMP/out" || { fail "output lacks \"$1\""; sed 's/^/    | /' "$TMP/out" | head -15; return 1; }; }
+hasnt() { ! grep -q -- "$1" "$TMP/out" || fail "output unexpectedly has \"$1\""; }
+sql() { "$MARIADB_CLIENT" --socket="$SOCK" --batch --skip-column-names -e "$1"; }
+
+echo "MariaDB run-log backend: installing a private server in $TMP"
+"$MARIADB_INSTALL_DB" --datadir="$TMP/data" --auth-root-authentication-method=normal \
+    --skip-test-db >"$TMP/install.log" 2>&1 || {
+    echo "FAIL: mariadb-install-db failed"; sed 's/^/    | /' "$TMP/install.log" | head -20; exit 1;
+}
+"$MARIADBD" --datadir="$TMP/data" --socket="$SOCK" --skip-networking --skip-grant-tables \
+    --pid-file="$TMP/mariadb.pid" --log-error="$TMP/mariadb.err" >"$TMP/mariadb.out" 2>&1 &
+SERVER=$!
+ready=0
+i=0
+while [ "$i" -lt 150 ]; do
+    if sql 'SELECT 1' >/dev/null 2>&1; then ready=1; break; fi
+    sleep 0.1
+    i=$((i + 1))
+done
+if [ "$ready" -ne 1 ]; then
+    echo "FAIL: the private MariaDB server did not start"
+    sed 's/^/    | /' "$TMP/mariadb.err" 2>/dev/null | head -20
+    exit 1
+fi
+sql 'CREATE DATABASE eggembt_test' || { echo "FAIL: cannot create the test database"; exit 1; }
+sql 'CREATE DATABASE eggembt_fresh' || { echo "FAIL: cannot create the fresh database"; exit 1; }
+
+BASE="mariadb://root@localhost/eggembt_test"
+URL1="$BASE/runs?socket=$SOCK"
+URL2="$BASE/runs-two?socket=$SOCK"
+SECRET="mariadb://eggembt:s3cret@localhost/eggembt_test/secret?socket=$SOCK"
+
+begin database-run
+run 0 "$EGGEMBT" run "$MODEL" --simulate --seed 3 --quiescence 40 --max-runs 3 \
+    --log "$URL1" --no-color
+has "Campaign  coverage complete" && has "Runs  1 recorded"
+
+begin database-schema-and-rows
+# The row is queryable: the log header, the run's columns and the full JSON.
+[ "$(sql "SELECT format FROM eggembt_test.eggembt_logs WHERE name='runs'")" = "eggembt-runlog" ] \
+    || fail "the log header was not stored"
+[ "$(sql "SELECT format_version FROM eggembt_test.eggembt_logs WHERE name='runs'")" = "1" ] \
+    || fail "the format version was not stored"
+[ "$(sql "SELECT COUNT(*) FROM eggembt_test.eggembt_runs WHERE log_name='runs'")" -ge 1 ] \
+    || fail "no run row was stored"
+[ "$(sql "SELECT DISTINCT outcome FROM eggembt_test.eggembt_runs WHERE log_name='runs'")" = "completed" ] \
+    || fail "the outcome column is not queryable"
+[ "$(sql "SELECT initial_marking FROM eggembt_test.eggembt_runs WHERE log_name='runs' LIMIT 1")" = "start" ] \
+    || fail "the initial marking column is not queryable"
+[ "$(sql "SELECT JSON_VALID(run_json) FROM eggembt_test.eggembt_runs WHERE log_name='runs' LIMIT 1")" = "1" ] \
+    || fail "the stored run JSON is not valid"
+
+begin database-continues
+# A second session restores the earlier runs before appending; the display
+# name never carries a password.
+FIRST=$(sql "SELECT COUNT(*) FROM eggembt_test.eggembt_runs WHERE log_name='runs'")
+run 0 "$EGGEMBT" run "$MODEL" --simulate --seed 4 --quiescence 40 --max-runs 1 \
+    --log "$URL1" --no-color
+has "Continuing from mariadb://root@localhost/eggembt_test/runs?socket=$SOCK: $FIRST earlier run(s) restored"
+
+begin database-report
+RUNS=$(sql "SELECT COUNT(*) FROM eggembt_test.eggembt_runs WHERE log_name='runs'")
+run 0 "$EGGEMBT" report "$MODEL" --log "$URL1" --no-color
+has "Run log  mariadb://root@localhost/eggembt_test/runs?socket=$SOCK: $RUNS of $RUNS runs replayed" \
+    && has "Coverage" && has "Runs  $RUNS recorded"
+
+begin database-compare
+run 0 "$EGGEMBT" run "$MODEL" --simulate --seed 7 --quiescence 40 --max-runs 3 \
+    --log "$URL2" --quiet
+run 0 "$EGGEMBT" compare "$MODEL" "$URL1" "$URL2" --no-color
+has "Overlap" && has "campaigns as a whole"
+
+begin database-reuse
+run 0 "$EGGEMBT" run "$MODEL" --simulate --seed 5 --quiescence 40 --max-runs 1 \
+    --previous "$MODEL" --reuse-log "$URL2" --no-color
+has "Reusing pheromones from mariadb://root@localhost/eggembt_test/runs-two?socket=$SOCK"
+
+begin database-password-is-redacted
+run 0 "$EGGEMBT" run "$MODEL" --simulate --seed 3 --quiescence 40 --max-runs 1 \
+    --log "$SECRET" --no-color
+hasnt "s3cret"
+run 0 "$EGGEMBT" report "$MODEL" --log "$SECRET" --no-color
+has "mariadb://eggembt@localhost/eggembt_test/secret?socket=$SOCK" && hasnt "s3cret"
+
+begin database-fresh-log
+# A log name that was never stored is an empty log for `run`, not an error:
+# the writer creates it. `report` says clearly that it does not exist.
+FRESH="mariadb://root@localhost/eggembt_fresh/new?socket=$SOCK"
+run 0 "$EGGEMBT" run "$MODEL" --simulate --seed 3 --quiescence 40 --max-runs 1 \
+    --log "$FRESH" --no-color
+has "Runs  1 recorded"
+run 2 "$EGGEMBT" report "$MODEL" --log "mariadb://root@localhost/eggembt_fresh/never?socket=$SOCK" --no-color
+has "no run log named \"never\""
+
+begin database-wrong-model
+run 2 "$EGGEMBT" run "$OTHER_MODEL" --simulate --quiescence 40 --max-runs 1 \
+    --log "$URL1" --no-color
+has "belongs to a different model; use another log"
+
+begin database-errors
+run 2 "$EGGEMBT" report "$MODEL" --log "mariadb://host" --no-color
+has "invalid run log URL"
+run 2 "$EGGEMBT" report "$MODEL" --log "mariadb://root@localhost/eggembt_test/runs?socket=$TMP/absent.sock" --no-color
+has "cannot connect to MariaDB"
+
+echo
+echo "$TESTS tests, $FAILS failure(s)"
+[ "$FAILS" -eq 0 ]

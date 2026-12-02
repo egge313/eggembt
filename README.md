@@ -19,8 +19,9 @@ places are covered and every target (error markings, deadlocks, livelocks) is
 satisfied or deliberately avoided. Events that the model does not allow are
 deviations; a system gone silent at the wrong moment is a quiescence failure;
 cycles that make no progress are livelocks, found statically and at run time.
-Every run is recorded as JSON lines and can be replayed into a later session,
-so coverage continues where a previous session stopped.
+Every run is recorded as JSON lines — in a file, or in a named log in a MariaDB
+database — and can be replayed into a later session, so coverage continues
+where a previous session stopped.
 
 ## Layout
 
@@ -29,9 +30,9 @@ so coverage continues where a previous session stopped.
                  tracker (what the SUT's state can still be), target phases,
                  suggester, ant colony, event queue, session, plug-in
                  protocol, remote plug-in, run log — plain C++17
-    src/io       the JSON model loader, the JSON-lines run log, and the
-                 line transports (standard streams, POSIX pipes, child
-                 processes, TCP)
+    src/io       the JSON model loader, the JSON-lines run log and its
+                 optional MariaDB backend, and the line transports (standard
+                 streams, POSIX pipes, child processes, TCP)
     src/cli      the `eggembt` command line tool (main.cpp sits next to it)
     tests        unit tests of every layer, plus shared test helpers
                  (ElevatorModel.h is the model most tests use)
@@ -42,32 +43,39 @@ so coverage continues where a previous session stopped.
 
 ## Build and test
 
-Requires CMake ≥ 3.16 and a C++17 compiler. No third-party dependencies.
+Requires CMake ≥ 3.16 and a C++17 compiler. No third-party dependency is
+required; libmariadb adds the optional database run log, and gdb adds the
+debugger agent.
 
     cmake -S . -B build -G Ninja
     cmake --build build
     ctest --test-dir build
 
-`cmake --install build --prefix "$HOME/.local"` installs `eggembt` and
-`ref-agent` into `$PREFIX/bin`; `INSTALL.md` has the prerequisites, the test
-commands, the platform notes and troubleshooting.
+`cmake --install build --prefix "$HOME/.local"` installs `eggembt`, `ref-agent`
+and, on a POSIX system, `gdb-agent` into `$PREFIX/bin`; `INSTALL.md` has the
+prerequisites, the test commands, the platform notes, and troubleshooting.
 
-The 20 tests are 19 unit test suites (engine, coverage, belief tracking,
+The 21 tests are 19 unit test suites (engine, coverage, belief tracking,
 livelock analysis, suggester, ant colony, async event queue, session, remote
 plug-in, transports, model loader, PNML import, crash experiments, coverage
 overlap, run log, pheromone benchmark, lifecycle inputs, run-size benchmark,
-specification comparison) plus `cli_test.sh`, which runs the `eggembt` binary
-end to end against the examples.
+specification comparison), `cli_test.sh`, which runs the `eggembt` binary end
+to end against the examples, and, when a MariaDB server is installed,
+`mariadb_test.sh`, which starts a private server and exercises the database
+run log.
 
 ## Model format and plug-in protocol
 
 Models are JSON; see `examples/elevator-door.json` for places, transitions
-(`controllable` / `observable` / `internal`), arcs (including inhibitor arcs)
-and the initial, target and error markings. A system under test takes part over
+(`controllable` / `observable` / `internal`), arcs (including inhibitor arcs),
+and the initial, target, and error markings. A system under test takes part over
 the plug-in protocol — one JSON object per line, exchanged over standard
-streams, a pipe or TCP (`--stdio`, `--agent`, `--connect`, `--listen`); the
+streams, a pipe, or TCP (`--stdio`, `--agent`, `--connect`, `--listen`); the
 `eggembt agent-sim` shim turns any plug-in into an agent, and the built-in
-simulated SUT behaves exactly as its model says.
+simulated SUT behaves exactly as its model says. A second ready-made agent
+runs the SUT under `gdb`: breakpoints are the observations, and a signal is a
+real crash with a backtrace and a core file, without changing or recompiling
+the SUT (`examples/gdb`).
 
 ---
 
@@ -93,7 +101,7 @@ The ant-colony guidance can be switched off per campaign:
 
 - The campaign report now shows the whole steering configuration, not just the
   ant counters: `deadlock_policy`, `livelock_policy`, `dump_on_deviation`,
-  `dump_on_deadlock`, `dump_on_livelock` and `coverage_threshold` in the
+  `dump_on_deadlock`, `dump_on_livelock`, and `coverage_threshold` in the
   `--json` output (always emitted, defaults included), and the same values in
   the console `Guidance` block. The engine side gained
   `Session::config()` and a canonical `toString(TargetPolicy)` in
@@ -161,7 +169,7 @@ accept an explicit `"traced": true|false`:
   testing protocol, not a per-model choice;
 - engine-wide the decision now lives in `Transition::traced` (derived by
   `NetBuilder::build()`, overridable per transition via `NetBuilder::traced()`),
-  used by the belief tracker, the simulated SUT and `eggembt check`'s kind counts.
+  used by the belief tracker, the simulated SUT, and `eggembt check`'s kind counts.
 - Tested in `tests/tst_jsonnetloader.cpp`
   (`tracedKeyDefaultsAndOverrides`, `tracedKeyIsRejectedWhereItDoesNotApply`),
   `tests/tst_session.cpp` (`aNamedInternalStepIsReportedOnlyWhenTraced`) and
@@ -188,8 +196,8 @@ total:
 
 **Coverage overlap.** How much do two test runs (or two whole campaigns) have
 in common? `src/engine/OverlapAnalysis.{h,cpp}` computes the Jaccard index
-|A∩B|/|A∪B| of the covered sets — per run, per campaign and pairwise, for
-transitions, states and edges:
+|A∩B|/|A∪B| of the covered sets — per run, per campaign, and pairwise, for
+transitions, states, and edges:
 
 - `CoverageDb` attributes every covered element to its run (states visited,
   transitions certainly fired, including the ambiguous-stretch credits), and a
@@ -262,7 +270,7 @@ catastrophe deposits now use `AntConfig::catastropheDeposit(stimuli)`:
 
 Tested in `tests/tst_ants.cpp` (`catastropheDepositGrowsWithTheWayIn`) and
 `tests/tst_session.cpp` (`theLongerTheWayInTheWorseTheCatastrophePheromone`:
-one crashing run each on chains of 1, 4, 10 and 12 inputs — the strongest
+one crashing run each on chains of 1, 4, 10, and 12 inputs — the strongest
 repel left behind grows 3.75 → 6.0 → 9.0 and then stays). The suite stands at
 14 CTest entries — 13 unit suites plus `cli_test.sh` — all green.
 
@@ -492,7 +500,7 @@ of guessing a chain. Tested in `cli_test.sh`
 reachable — a run that wanders in can never legitimately leave — now form a
 further repellent region in the ant colony, alongside the catastrophes. The
 colony recomputes it whenever the graph grows (reverse walk from target
-markings, still-sought targets and unknown territory; everything else is the
+markings, still-sought targets, and unknown territory; everything else is the
 region) and **sets** `offTargetRepel` (1.0, 0 = off) on every edge into it —
 never accumulated, never evaporated, deliberately modest so uncovered
 behaviour inside the region can still win. The colony's input weight and the
@@ -610,7 +618,7 @@ captures stdout+stderr (cut at 4096 bytes) and is bounded by
 killed and counts as `timeout`); an asynchronous one is fire-and-forget
 (`launched`, output to /dev/null, children reaped — never killed — at
 exit). Commands run through `sh -c` in eggembt's working directory with
-`EGGEMBT_TRANSITION`, `EGGEMBT_TRANSITION_LABEL`, `EGGEMBT_RUN` and `EGGEMBT_LOG` beside
+`EGGEMBT_TRANSITION`, `EGGEMBT_TRANSITION_LABEL`, `EGGEMBT_RUN`, and `EGGEMBT_LOG` beside
 the inherited environment; model data is never interpolated into the
 command line. Hook records round-trip through the run log and are adopted
 on restore **without re-executing** the commands; the report prints a
@@ -643,7 +651,7 @@ rejected, their stimulus is acknowledged already). With the campaign switch
 tracker has handled it: the event is pumped, its consequences run — including
 a post-mortem, which is the point, because only a frozen SUT gives an accurate
 stack — and only then does the ack release it. A run that ends while the SUT is
-held sends no ack; `stop_run`, `shutdown` or the closing connection releases
+held sends no ack; `stop_run`, `shutdown`, or the closing connection releases
 it. The plug-in capability is `eventAcks` (`"sync": true` in hello); the wire
 adds `sync_labels` to `start_run`, `seq` and `"sync"` to `event`, and a new
 tracker→agent `{"type":"ack","run":N,"seq":M}` — all capability-gated, so the
@@ -672,7 +680,7 @@ run in full with its detail. Both read the log's own steps — an event run show
 its events — so nothing is re-simulated. `--coverage-elements` on `run` or
 `report` adds `coverage.states[]` and `coverage.edges[]` to the `--json`
 report: per known element its marking (or `from`/`transition`/`label`/`to`),
-`definite`, `ambiguous`, `covered` (the `--threshold` rule) and the 1-based
+`definite`, `ambiguous`, `covered` (the `--threshold` rule), and the 1-based
 `first_run`/`last_run`. `report --dot FILE` draws the graph for Graphviz
 coloured by that coverage — dark green and thick for covered, light green for
 visited below the threshold, orange for possibly visited, grey for never
@@ -724,7 +732,7 @@ line the help has carried since the rename.
 
 **Jaccard's index, verbatim** (user manual §10.6; `journal.md` §22). For two sets
 of covered elements, `J(A, B) = |A ∩ B| / |A ∪ B| = |A ∩ B| / (|A| + |B| −
-|A ∩ B|)`, computed separately for transitions, states and edges. The sets are
+|A ∩ B|)`, computed separately for transitions, states, and edges. The sets are
 the elements a run *definitely* touched — states visited (initial state
 included), transitions certainly fired (ambiguous credits included), edges
 traversed — presence only, never frequency. `J(A,A) = 1`, two empty sets count
@@ -741,7 +749,7 @@ not frequency- or order-aware; the console rounds, `--csv`/`--json` are exact.
 
 **PNML export** (`eggembt export MODEL [--output FILE] [--strict]`; user
 manual §8.6, `journal.md` §27). The model is written as standard PNML
-(ISO/IEC 15909-2): places, transitions, normal and inhibitor arcs with their
+(ISO/IEC 15909-2): places, transitions, and both normal and inhibitor arcs with their
 weights, and the **first** initial marking. The eggembt conventions the PNML
 loader understands — transition kind, label, milestone rank — are written as
 `<toolspecific tool="eggembt" ...>` and survive a round trip (the shipped
@@ -798,7 +806,7 @@ unpredictability; and the strategy's deliberate trade-offs.
 
 **T-suffix, not T-list.** The feature and every live name around it were
 renamed: `TSuffix.h`, `kMaxTSuffix`, `tsuffixLength`, the `tsuffix` JSON key,
-the `--tsuffix` switch, the user manual and `docs/`. Historical changelog
+the `--tsuffix` switch, the user manual, and `docs/`. Historical changelog
 entries (this file, `journal.md` §§16, 21, 25) keep the word as it was written
 then, and Egge's own quoted text keeps it with a note. No behaviour changed.
 
@@ -847,7 +855,7 @@ state. The transition must be visible, so an untraced internal step cannot
 be rare. `check` prints the markers and their contracts.
 
 `--hunt-rare` (default off) makes an unseen rare transition a goal above
-every other goal: targets, fresh transitions, edges and the frontier. The
+every other goal: targets, fresh transitions, edges, and the frontier. The
 enabling state is the goal, because the tester cannot take a move of the SUT
 itself. An enabled rare move is given its `wait-for` as a deliberate dwell;
 any real event ends the dwell early and a withheld controllable input is
@@ -868,7 +876,7 @@ the campaign may complete normally.
 The console `Guidance` block prints `rare: N transition(s), S seen, A
 attempt(s) used; hunting (--hunt-rare)` (or `not hunted`), and the campaign
 JSON always carries `hunt_rare` and `rare_transitions` with `transition`,
-`label`, `p`, `attempts`, `wait_for_ms`, `seen` and `attempts_used`. The
+`label`, `p`, `attempts`, `wait_for_ms`, `seen`, and `attempts_used`. The
 PNML export keeps the contract in the transition comment and annotation.
 
 The third pheromone benchmark now sweeps the evaporation rates (`journal.md`
@@ -881,9 +889,9 @@ the between-runs contrast (2 crashes, 4 productive runs, 777 edges) remains.
 **Many short runs or a few long ones?** A ten-minute campaign can spend its
 budget on 266 runs of 50 events or 4 runs of 3200. The new `tst_comm10k`
 benchmark builds a 10,000-state model of four communicating machines (24
-places, 36 transitions, 64,000 edges, four goals, four errors) and measures
+places, 36 transitions, 64,000 edges, four goals, and four errors) and measures
 both ends. On three seeds the mean covered edges were 12,198 (50), 12,527
-(200), 13,254 (800) and 11,798 (3200). The best-to-worst mean spread is
+(200), 13,254 (800), and 11,798 (3200). The best-to-worst mean spread is
 12 %, smaller than the seed-to-seed spread within a size, and the ordering
 changed between seeds: many tiny runs were not better, nor were four huge
 ones. The only monotonic signal was per event — 0.918 new edges at 50 events
@@ -965,13 +973,13 @@ code and living documentation: `AntConfig::offTargetRepel` and
 `AntColony::refreshOffTargetRegionIfGrown` replace the older spellings,
 `userdoc.md` §5 and §7.1 and the glossary use the new word, and
 `journal.md` §36 records the rename beside §16's earlier one. The computation,
-the value 1.0, the model format and every output string are unchanged.
+the value 1.0, the model format, and every output string are unchanged.
 
 A new `publication/` directory carries a LaTeX paper, *A Formal Account of
 Petri-Net Model-Based Testing with an Off-Target-Aware Ant Colony*
 (`publication/main.tex`, `publication/references.bib`), with the net, the
 explored reachability graph, coverage and target board, the off-target region,
-the pheromone equations, the T-suffix recurrence and the suggester score
+the pheromone equations, the T-suffix recurrence, and the suggester score
 written as definitions rather than prose. `publication/README.md` gives the
 build command.
 
@@ -1000,8 +1008,8 @@ procedures:
   `(a + a⁺ + 0.1)^α ν^β exp(−λ(r + g + r⁺))`, and stops on a forbidden
   arrival, a seeking target, an unexplored marking, or an uncovered outgoing
   edge.
-- Algorithm 5 deposits, back-propagates and evaporates pheromone, including
-  the flat pair deposit, the saturated-edge rule and the matured-target
+- Algorithm 5 deposits, back-propagates, and evaporates pheromone, including
+  the flat pair deposit, the saturated-edge rule, and the matured-target
   exception.
 - Algorithm 6 selects the next event from the tracker's belief: lifecycle
   gate, rare hunt, backward goal costs, veto policy, effective score,
@@ -1025,7 +1033,7 @@ records the step; §37's `main.tex` and `v0.0.6` references remain historical.
 The publication gains the section *Application: what the campaigns found*,
 built from the journal rather than invented for the paper: the ladder of
 models, the ATM campaign, the fork benchmark, the evaporation boundary, the
-10,000-state run-length experiment, the rare hunt and an honest list of what
+10,000-state run-length experiment, the rare hunt, and an honest list of what
 the applications do not show. Petri's 1962 thesis and Valmari's survey *The
 State Explosion Problem* are cited, and a keyword list follows the abstract.
 The draft is dated 25 November 2026 and names `v0.0.8`. TeX Live is not
@@ -1056,7 +1064,7 @@ the machine's view of extensions and pitfalls, §40 the publication step and
 
 The specification can now declare its own revision and the product it was
 written for. Root-level `spec_version` and `sut_version` are free-form
-strings; `check`, the `Testing` line, the JSON report and the campaign log
+strings; `check`, the `Testing` line, the JSON report, and the campaign log
 carry them. A root-level `log_file` names the campaign log, relative to the
 model file. Empty values are refused. The report's JSON also carries
 `spec_name`, so a reader needs no separate lookup.
@@ -1064,16 +1072,16 @@ model file. Empty values are refused. The report's JSON also carries
 The campaign log is a second log beside the run log: JSON Lines with a
 header, one entry per run and one per campaign, the command line, the
 versions, a management verdict (`pass`, `finding`, `crash`, `fail`,
-`aborted`; `complete`/`incomplete` for the campaign), the stop reason and the
+`aborted`; `complete`/`incomplete` for the campaign), the stop reason, and the
 coverage. `--log-file` overrides the model's `log_file`; `--log-note` is
 repeatable and lands in the header and the campaign entry. The file is
 append-only and refuses a foreign first line. `report` still reads the run
 log; the campaign log is the audit trail.
 
 `eggembt diff OLD NEW` compares two specification versions by identifier and
-reports every place, transition, arc, marking, strategy and metadata change.
+reports every place, transition, arc, marking, strategy, and metadata change.
 It computes the graph fingerprint (places and bounds, transition arcs, and
-initial markings; not labels, kinds, targets, errors, strategy or metadata)
+initial markings; not labels, kinds, targets, errors, strategy, or metadata)
 and says whether the reachability graph is structurally unchanged. `run NEW
 --previous OLD --reuse-log LOG` prints the comparison, replays each old run,
 and reuses the pheromone of those that still fit, scaled by
@@ -1149,7 +1157,7 @@ test runs both `check` and `run --agent`.
 
 The suite is 20 CTest entries: 19 unit suites (327 tests) and 53 CLI
 scenarios, all green. The new CLI scenarios are `pots`,
-`file-server-locks`, `fixed-claim-disproof` and `crash-fixed-swap`; the
+`file-server-locks`, `fixed-claim-disproof`, and `crash-fixed-swap`; the
 shipped-model writer round-trip now includes `pots.json`.
 
 The publication is dated 30 November 2026 and names `v0.1.0`. Its annotation
@@ -1158,7 +1166,7 @@ chapter lists the POTS and the contributed model, and the strategy chapter
 gains *Crash, fixed, and the direction of a merge* with the refusal rule and
 the one-sided disproof. The user manual documents the key in §2.3, the POTS
 in §2.4, the disproof in §6.7, the swap and refusal in §8.9, the new report
-and JSON keys in §10.1/§10.2, the merge rule in §13.6 and the glossary. The
+and JSON keys in §10.1/§10.2, the merge rule in §13.6, and the glossary. The
 product version is now `v0.1.0` in `src/Version.h`, `cli_test.sh`,
 `INSTALL.md`, `publication/kettunen2026.tex` and `publication/README.md`.
 TeX Live is not installed here, so the PDF was not rebuilt and no successful
@@ -1167,9 +1175,9 @@ touched.
 
 ### DeepSeek V4.1 Flash — v0.1.1: change declarations, incomplete markings, the net view, and a real PDF
 
-A new specification version can mark a place, a transition or a named marking
+A new specification version can mark a place, a transition, or a named marking
 with `"added": true` or `"modified": true`. The two keys are mutually
-exclusive and they are metadata: they change no token game, no coverage and no
+exclusive and they are metadata: they change no token game, no coverage, and no
 graph fingerprint. `eggembt diff` reports them as ordinary annotation changes,
 including a declaration on an element that is itself new (`declared added`),
 so a reviewer can see what the new version claims to have introduced or
@@ -1200,7 +1208,7 @@ The contributed long-running pipeline is now part of the standard suite.
 `ack_*` places that its arcs already named but the file never declared. The
 repair renames the second copy of each duplicate to the first acknowledgement
 place of its chain and appends the missing acknowledgement places, giving 137
-places, 138 transitions, 408 arcs, 32,252 states and 43,002 edges, with no
+places, 138 transitions, 408 arcs, 32,252 states, and 43,002 edges, with no
 deadlock and no livelock. CMake builds `long-running-agent` from the
 contributed C++ source, and the CLI test checks the static graph, the
 137/138-element net drawing, and the agent's three modes: `both-fixed`
@@ -1225,3 +1233,65 @@ checks. The product version is now `v0.1.1` in `src/Version.h`,
 `publication/README.md`. `journal.md` §49 records the step; `TODO.md~`, the
 deleted 600 dpi figures and the untracked `publication/svg-inkscape/` were not
 touched.
+
+### DeepSeek V4.1 Flash — v0.1.2: milliseconds, a debugger plug-in, MariaDB run logs, and a precise Markov claim
+
+A campaign no longer rounds its clock to tenths of a second.
+`RunReport::durationMs` and `CampaignReport::wallMs` now hold fractional
+milliseconds measured with `steady_clock`; the console prints every duration in
+milliseconds, adding decimals as the value shrinks (`0.421 ms`, `25.1 ms`,
+`412 ms`), and never falls back to seconds. The JSON report and the campaign
+log keep the fractional `duration_ms` and `wall_ms`, so a fast run stays
+measurable after it leaves the terminal. The `Time` block, the per-run lines,
+and the test expectations use the same `formatMillis` helper; no result can
+read `0.0 s` again.
+
+The new `gdb-agent` answers the debugger question with a working plug-in. It
+starts an uninstrumented SUT under gdb, maps model labels to breakpoints
+(`--observe coffee.served=brew_coffee`), and turns every breakpoint stop into
+an `Observed` event. A plain breakpoint stops the inferior; the agent pushes
+the event and a dedicated driver thread resumes gdb, because a `continue`
+inside gdb's breakpoint commands blocks the MI event loop and makes
+`-exec-interrupt` unreadable. gdb runs with `mi-async on` for the same reason.
+A signal stop becomes a `Died` event, and `post_mortem` collects
+`-stack-list-frames` plus a real `gcore` core file; the core reopens in gdb
+with the signal and the SUT source line. Inputs reach the SUT through a pty
+(`--input coin=coin`). The demo in `examples/gdb` is built with `-O2 -g` on
+purpose: the breakpoints, not source annotations, produce the events. The
+limits are stated with the agent: function-entry breakpoints survive
+optimisation best, gdb must be installed and able to ptrace its own child, and
+a debugger-driven run is slower than instrumentation.
+
+The run log can now live in MariaDB instead of a file. `--log`, `report`,
+`compare`, and `--reuse-log` accept
+`mariadb://[user[:password]@]host[:port]/database[/log][?socket=PATH]`; a log
+name defaults to `default`, and `?socket=` selects a Unix socket. The writer
+creates `eggembt_logs` (one row per named log with format, version, graph
+fingerprint, and creation time) and `eggembt_runs` (one row per run with the
+initial marking, outcome, detail, note, crash attribution, a timestamp, and
+the full `run_json`), so real-world questions are answerable in SQL while the
+reader still replays exactly the JSON the file backend stores. A different
+model fingerprint is refused, as with a file. Passwords are redacted from
+every message, including `EGGEMBT_LOG`; without libmariadb the URL is refused
+with a clear message and files work unchanged. A guarded CLI test starts a
+private `mariadbd` in a temporary directory, runs the campaign, checks the
+rows and JSON validity, and exercises continuation, report, compare, reuse,
+redaction, a wrong model, and the error paths.
+
+The publication's vague "stochastic process on the graph" sentence is gone.
+The introduction now says plainly that the heuristic is a randomised search
+over walks, and a new paragraph after the choice rule defines the objects: a
+walk `X_0,...,X_L` with a start distribution and a transition kernel
+`Pr(.|s)` modulated by the pheromone field, and the field process `F_n`
+updated by arrival, deposits, and evaporation. The joint process
+`(F_n,X_0,...,X_L)` is the Markov chain, the field alone is Markov, and
+the visited markings alone are generally not, because the accumulated field
+modulates them. That is the precise sense in which the heuristic is
+stochastic.
+
+The living documents and the publication follow the Oxford comma. The suite is
+21 CTest entries when a MariaDB server is present (20 otherwise): 19 unit
+suites, `cli_test.sh`, which gained the `debugger-agent` scenario, and
+`mariadb_test.sh`. The product version is `v0.1.2` in `src/Version.h`,
+`cli_test.sh`, `INSTALL.md`, `publication/kettunen2026.tex`, and
+`publication/README.md`. `journal.md` §50 records the step.

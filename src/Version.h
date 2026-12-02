@@ -51,6 +51,12 @@
 // Petri-net graph view with coverage (--net-dot), the repaired and exercised
 // contributed long-running pipeline, and a real TeX Live build of the
 // publication (journal §49).
+//
+// v0.1.2 (2 December 2026): millisecond timing with no "0.0 s", the gdb
+// debugger agent (breakpoints as observations and real crash post-mortems of
+// optimised, uninstrumented programs), MariaDB run-log storage beside the file
+// backend, the Oxford comma in the living documents, and a precise Markov
+// statement for the colony's randomness (journal §50).
 #pragma once
 
-#define EGGEMBT_VERSION "v0.1.1"
+#define EGGEMBT_VERSION "v0.1.2"

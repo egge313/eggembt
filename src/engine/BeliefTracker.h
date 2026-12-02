@@ -18,7 +18,7 @@
 //                      plug-in decides when; the tracker has no clock for it). Allowed in the
 //                      states with no enabled output or internal transition;
 //                      the belief narrows to those. None is a DEVIATION
-//                      (missing output). If all remaining states are non-target,
+//                      (missing output). If all remaining states are off-target,
 //                      non-error dead ends the SUT is DEADLOCKED.
 //
 // RUN-TIME LIVELOCK (kind 2; the static kind is in LivelockAnalysis). With

@@ -514,28 +514,29 @@ void printBacktraces(const Console &con, const Net &net, const ReachabilityGraph
 
 // GLM-5.3-Flash: the time criterion. Coverage says how much was tested; this
 // says what it cost: the campaign's wall-clock time, the mean and longest run,
-// and how many SUT events a second of testing buys.
+// and how many SUT events a second of testing buys. DeepSeek V4.1 Flash:
+// every number is shown in milliseconds with sub-millisecond precision where
+// needed, so a fast campaign never reads "0.0 s" (v0.1.2 item 1).
 void printTime(const Console &con, const CampaignReport &report)
 {
     if (report.runs.empty())
         return;
-    std::int64_t runTotal = 0, longest = 0;
+    double runTotal = 0.0, longest = 0.0;
     std::size_t events = 0;
     for (const RunReport &r : report.runs) {
         runTotal += r.durationMs;
         longest = std::max(longest, r.durationMs);
         events += r.events;
     }
-    const double meanRun = static_cast<double>(runTotal) / static_cast<double>(report.runs.size());
-    const double wall = static_cast<double>(report.wallMs);
+    const double meanRun = runTotal / static_cast<double>(report.runs.size());
+    const double wall = report.wallMs;
     const double perSecond = wall > 0.0 ? static_cast<double>(events) * 1000.0 / wall : 0.0;
 
-    char wallS[32], meanS[32], rateS[32];
-    std::snprintf(wallS, sizeof wallS, "%.2f", wall / 1000.0);
-    std::snprintf(meanS, sizeof meanS, "%.0f", meanRun);
+    char rateS[32];
     std::snprintf(rateS, sizeof rateS, "%.1f", perSecond);
-    con.out << "\n" << con.bold("Time") << "  campaign " << wallS << " s, mean run " << meanS << " ms";
-    con.out << " (longest " << longest << " ms)";
+    con.out << "\n" << con.bold("Time") << "  campaign " << formatMillis(wall) << ", mean run "
+            << formatMillis(meanRun);
+    con.out << " (longest " << formatMillis(longest) << ")";
     con.out << ", " << rateS << " events/s\n";
 }
 
@@ -764,7 +765,9 @@ JsonValue campaignJson(const Net &net, const Session &session, const CampaignRep
         j.set("dumps", JsonValue::number(static_cast<double>(r.dumps)));
         j.set("new_states", JsonValue::number(r.newStates));
         j.set("new_edges", JsonValue::number(r.newEdges));
-        j.set("duration_ms", JsonValue::number(static_cast<double>(r.durationMs)));  // GLM-5.3-Flash
+        // DeepSeek V4.1 Flash: fractional milliseconds, so sub-ms runs survive
+        // the report (v0.1.2 item 1).
+        j.set("duration_ms", JsonValue::number(r.durationMs));
         // DeepSeek V4.1 Flash: this run was cut short by the campaign's budget.
         j.set("budget_reached", JsonValue::boolean(r.budgetReached));
         // GLM-5.3-Flash: the good target marking the run ended in ("" when none;
@@ -805,17 +808,18 @@ JsonValue campaignJson(const Net &net, const Session &session, const CampaignRep
     // GLM-5.3-Flash: the time criterion. Total wall time, mean run duration,
     // and how many SUT events a second of testing bought. Also per run, as
     // duration_ms above, so different seeds or configurations can be compared
-    // by testing efficiency next to their coverage.
+    // by testing efficiency next to their coverage. DeepSeek V4.1 Flash:
+    // fractional milliseconds preserve sub-millisecond runs (v0.1.2 item 1).
     {
-        std::int64_t runTotal = 0;
+        double runTotal = 0.0;
         std::size_t events = 0;
         for (const RunReport &r : report.runs) {
             runTotal += r.durationMs;
             events += r.events;
         }
         const double meanRun =
-            report.runs.empty() ? 0.0 : static_cast<double>(runTotal) / static_cast<double>(report.runs.size());
-        const double wall = static_cast<double>(report.wallMs);
+            report.runs.empty() ? 0.0 : runTotal / static_cast<double>(report.runs.size());
+        const double wall = report.wallMs;
         JsonValue time = JsonValue::object();
         time.set("wall_ms", JsonValue::number(wall));
         time.set("mean_run_ms", JsonValue::number(meanRun));

@@ -62,7 +62,8 @@
         \texttt{esa.kettunen@gmx.com}
        }
   
-\date{Draft of 1 December 2026 --- product version \texttt{v0.1.1}}
+\date{Draft of 1 December 2026 \\
+  {\texttt{eggembt} version \texttt{v0.1.2}}}
 
 \begin{document}
 
@@ -76,23 +77,26 @@ model-based testing, optimized for model coverage.  We define the
 class of nets the tool accepts (basically places with bounds, weighted
 arcs, inhibitor arcs), augmented with types and labels for transitions,
 several named initial markings, as well as target and error markings with
-exact, covering and incomplete match modes, milestones, rare transitions,
+exact, covering, and incomplete match modes, milestones, rare transitions,
 crash predictions, fixed claims, and the per-element change declarations of a
 new specification version. We also define
 the lazy reachability graph---the state space of the net---which the
 tool builds during testing, the coverage and target machinery that
 turns the graph into a testing plan, and the ant-colony optimisation
-(ACO) that steers the plan.  The heuristic is presented as a
-stochastic process on the graph: two learned pheromone channels, one
+(ACO) that steers the plan.  The heuristic is a randomised search over
+walks of the graph, not a single stochastic process ``on the graph'' in
+the loose sense: its probability model is stated explicitly below, and
+the object that carries the randomness is the pheromone field together
+with the walk it modulates.  The field has two learned channels, one
 static \emph{off-target} channel, novelty weighting, back-propagating
 deposits, evaporation, and an optional finer store indexed by a
 marking together with a hash of the recent trace (a \emph{T-suffix}).
 The final section relates the suggester's score to the colony.  The
 definitions are complemented by pseudo-code for graph generation, ant
-movement, pheromone updates and event selection.  Every definition is
+movement, pheromone updates, and event selection.  Every definition is
 taken from the implementation, not invented for the paper; the default
 parameters quoted here are the ones in the source at version
-\texttt{v0.1.1}.
+\texttt{v0.1.2}.
 
 The tool is intended merely as a proof of concept but it also has some
 characteristics that show how model-based testing can be integrated into
@@ -135,6 +139,13 @@ leave traces of pheromone making productive or promising routes more
 likely in later walks.  The heuristic is an ant-colony optimisation
 \cite{dorigo1996ants,dorigo2004aco} over the reachability graph.
 
+It should be emphasized that the state space (in our case: the
+reachability graph) is often very large or infinite, which means that
+there is only so much any tool can test. More than that: There are
+usually upper bounds for available wall-time, CPU cycles, computer
+memory (RAM, SSD, or hard disk), etc. Most often model based testing
+is not the only testing that needs to be done.
+
 This document formalises exactly that pipeline.  It is deliberately close to
 the code.  Where the implementation makes a choice that a textbook definition
 would leave open---for example what happens when a firing would exceed a place
@@ -169,7 +180,7 @@ a synonym for the reachability graph, and for implementation names such as
 \section{Petri nets with tester semantics}\label{sec:nets}
 
 Our nets are Place/Transition nets with weighted ordinary arcs, weighted
-inhibitor arcs, place bounds and typed transitions, in the classical sense of
+inhibitor arcs, place bounds, and typed transitions, in the classical sense of
 \cite{petri1962kommunikation,murata1989petri}; the annotations of
 Section~\ref{sec:annotations} are specific to the testing tool.
 
@@ -284,7 +295,7 @@ pair $(A,\mu)$ with $A\in\Pow_{\mathrm{fin}}(P\times\Npos)$ and a match mode
 $\mu\in\{\mathsf{exact},\mathsf{covers},\mathsf{incomplete}\}$.  An \emph{error marking} is a
 target marking equipped with a policy
 $\pi\in\{\mathsf{until\_covered},\mathsf{once},\mathsf{avoid}\}$, an optional
-hit count, a dump mode and a dump budget.  The model supplies finite families
+hit count, a dump mode, and a dump budget.  The model supplies finite families
 \[
   \mathcal{M}_0=\{M_0^{(1)},\dots,M_0^{(k)}\},\quad
   \mathcal{G}=\{(A_j,\mu_j,\iota_j)\}_{j=1}^{m},\quad
@@ -351,14 +362,14 @@ for at most $a$ attempts, and a dwell at its enabling marking lasts $\delta$
 milliseconds.  The probability is a promise by the modeller, not measured. \\
 $\mathsf{crash}(t)=c$ &
 The SUT may die while stepping $t$.  The crash class $c$ (always, often,
-sometimes, rare, random), an optional prior mean and a reproduction budget
+sometimes, rare, random), an optional prior mean, and a reproduction budget
 calibrate the credibility experiment that turns a probable crash into a
 confirmed one. \\
 $\mathsf{fixed}(t)$ &
 The modeller claims that the bug previously observed at $t$ is repaired; an
 optional reference names a bug-tracker item.  A spontaneous death attributed
 to $t$ refutes the claim and is reported.  The annotation changes no token
-game, no coverage and no graph fingerprint. \\
+game, no coverage, and no graph fingerprint. \\
 $\mathsf{command}(t)$ &
 A shell command executed when a step of $t$ is certain; an optional place
 guard and an execution budget are part of the annotation. \\
@@ -384,10 +395,10 @@ the two are opposite claims about the same bug, and the loader refuses a
 specification that asserts both.
 
 A second family of annotations describes the specification's own evolution.
-A place, a transition or a named marking may carry
+A place, a transition, or a named marking may carry
 $\mathsf{added}\in\bool$ or $\mathsf{modified}\in\bool$ (not both).  These are
 declarations about the version, not about the behaviour: like
-$\mathsf{fixed}$, they change no token game, no coverage and no graph
+$\mathsf{fixed}$, they change no token game, no coverage, and no graph
 fingerprint.  The comparison of two specifications reports a declaration on
 the element it annotates, including a change from nothing to
 $\mathsf{added}$ or $\mathsf{modified}$, and the same holds for the match mode
@@ -398,7 +409,7 @@ without inferring it from the structural difference alone.
 \subsection{Belief sets}\label{sec:belief}
 
 A run does not observe the marking directly.  It sees a sequence of visible
-events: stimuli it sent, outputs and traced internal steps reported by the
+events: stimuli it sent, outputs, and traced internal steps reported by the
 plug-in, and quiescence reports.  The tracker therefore maintains a
 \emph{belief set} $B\subseteq\Reach(N)$ of markings consistent with the events
 so far.  Initially $B$ is the set of chosen initial markings (or a subset if
@@ -421,7 +432,7 @@ currently occupy.  Second, deposits from real runs are anchored at definitely
 credited steps: a milestone or an error transition deposits only when the
 belief pins the step down.
 
-\section{Reachability graph (state space), coverage and targets}\label{sec:rg}
+\section{Reachability graph (state space), coverage, and targets}\label{sec:rg}
 
 \subsection{The full reachability graph}
 
@@ -473,7 +484,7 @@ violations are recorded beside the graph and never become edges.
 \subsection{Coverage and saturation}
 
 Coverage is accumulated over runs and restored from the run log.  For each
-marking, edge and transition the database keeps a \emph{definite} count (the
+marking, edge, and transition the database keeps a \emph{definite} count (the
 visit lies on the one known path) and an \emph{ambiguous} count (the visit is
 possible, but the belief does not pin it down).  Write
 \[
@@ -636,7 +647,7 @@ $g\colon E_{\mathrm{exp}}\to[0,\rho]$ is
 \]
 \end{definition}
 
-The channel is \emph{set}, never accumulated and never evaporated.  It is
+The channel is \emph{set}, never accumulated, and never evaporated.  It is
 recomputed from scratch whenever the graph has grown, since a newly expanded
 marking can turn a previously lost marking into one that can still reach a
 target.  Edges into the frontier are deliberately not marked: unknown
@@ -675,7 +686,7 @@ channels and the static off-target channel:
   r\colon E\to[0,\Tau],\qquad
   g\colon E\to[0,\rho],
 \]
-called \emph{attract}, \emph{repel} and \emph{off-target}.  Initially
+called \emph{attract}, \emph{repel}, and \emph{off-target}.  Initially
 $a(e)=r(e)=0$; $g$ is computed by Definition~\ref{def:offtarget-channel}.
 The cap is $\Tau=10$ by default.  The channels are not persisted: edge
 identifiers belong to one session's graph, and the colony re-learns quickly
@@ -735,7 +746,27 @@ two-step draw---environment versus input, then within the pool---is the exact
 implementation; it keeps the SUT's own nondeterminism separate from the
 tester's choice.
 
-\subsection{Arrival, deposits and back-propagation}\label{sec:deposits}
+Equation~\eqref{eq:weight} and the probabilities above make the randomness
+precise.  Fix the explored graph between two growth events.  A walk is a
+stochastic process $X_0,X_1,\dots,X_L$ on the markings: $X_0$ is drawn from
+the start distribution, and, given $X_i=s$ and the current field
+$F=(a,r,\Pair_a,\Pair_r)$, the next marking is the target of the edge drawn
+from $\Pr(\cdot\mid s)$.  The field $F_n$ after the $n$-th walk is obtained
+from $F_{n-1}$ by the arrival rule, the deposits of that walk, and
+evaporation.  Thus the joint process $(F_n,X_0,\dots,X_L)$ is a Markov chain:
+the law of the next walk depends on the past only through $F_n$ and the
+graph.  The field alone is Markov as well, because its update is a
+deterministic function of the previous field and the walk.  The sequence of
+visited markings alone is generally \emph{not} Markov, since its transition
+kernel is modulated by the accumulated field.  When the graph grows, the
+state space changes; the Markov statement holds between growth events, and a
+growth step is deterministic given the current walk and the expansion budget.
+The SUT's own moves contribute their own kernel, which is integrated into
+$\Pr(\cdot\mid s)$ when it is fixed.  This is the precise sense in which the
+heuristic is stochastic: the net and its reachability graph are not random;
+the Markov-modulated walk and the random field it leaves behind are.
+
+\subsection{Arrival, deposits, and back-propagation}\label{sec:deposits}
 
 An ant starts at a start marking, walks at most $40$ steps, and stops when
 it arrives at a marking that teaches it something.  The arrival rule is:
@@ -786,7 +817,7 @@ crash deep in the model is marked hard.  The cap $\Tau$ remains the ceiling.
 Deposits from real runs are anchored at definitely credited steps, so an
 ambiguous stretch does not invent a milestone outcome.
 
-\subsection{Evaporation, saturation and the matured-target exception}
+\subsection{Evaporation, saturation, and the matured-target exception}
 
 After an iteration, when evaporation is on,
 \[
@@ -935,8 +966,8 @@ ants is 20 and the default walk length is 40 steps.
 
 The colony explores the model; the suggester chooses the next input for the
 live SUT.  It scores each candidate controllable transition by a shortest
-distance to a goal, corrected for risk, hazards and pheromone.  The two share
-the graph, the coverage database and the target board.
+distance to a goal, corrected for risk, hazards, and pheromone.  The two share
+the graph, the coverage database, and the target board.
 
 \subsection{Goal distance}
 
@@ -1233,7 +1264,7 @@ $\cls(\mathsf{Forbidden})$ marking is spared.
 
 \begin{algorithm}[H]
 \footnotesize
-\caption{Pheromone deposition, back-propagation and evaporation}
+\caption{Pheromone deposition, back-propagation, and evaporation}
 \label{alg:pheromone}
 \begin{algorithmic}[1]
 \Procedure{Deposit}{$c,s,A$}
@@ -1346,7 +1377,7 @@ rare input is handled by the ordinary score and sent after its dwell.
   \EndIf
 \EndFor
 \If{no candidate has a finite score}
-  \State \Return $\mathsf{Wait}$, $\mathsf{Done}$ or $\mathsf{Stuck}$
+  \State \Return $\mathsf{Wait}$, $\mathsf{Done}$, or $\mathsf{Stuck}$
          \Comment{by the goal and expected-event test}
 \EndIf
 \If{the rare hunt is on and some $t$ has
@@ -1454,7 +1485,7 @@ The examples shipped with the tool form a deliberate ladder.
   \item \texttt{examples/atm.json} is the worked example that exercises the
         whole toolbox: 22 places, 22 transitions, three initial markings,
         two target markings, an error marking, four error transitions, a
-        traced internal announcement, an unpredictable human step and a
+        traced internal announcement, an unpredictable human step, and a
         \texttt{covers} target that requires a real withdrawal.  It is
         discussed below.
   \item \texttt{examples/pots.json} is the asynchronous example: the Plain
@@ -1500,8 +1531,8 @@ inserts a card, reads it, asks for a PIN, optionally opens a bank session and
 a database connection, checks the card against a stolen report, answers a
 withdrawal request, and ends with cash, a rejection, a confiscated card or a
 component failure.  The model has three initial markings,
-\texttt{atm-lobby}, \texttt{atm-drivein} and \texttt{atm-branch}.  They differ
-in the number of tokens in the cash cassette (2, 1 and 0), because identical
+\texttt{atm-lobby}, \texttt{atm-drivein}, and \texttt{atm-branch}.  They differ
+in the number of tokens in the cash cassette (2, 1, and 0), because identical
 markings would be interned into one graph node and the round-robin over the
 three ATMs would be invisible in the run log.  With the cassette levels the
 rotation is observable, and the branch machine, which is out of cash, cannot
@@ -1523,11 +1554,11 @@ A campaign with \texttt{--sim-seed 5 --max-runs 45} tells the deterministic
 story recorded in journal \S13: 37 runs, five crash post-mortems (the four
 error transitions, each dumped once, and the swallowed-card marking), the
 error marking hit twice and satisfied, the good target reached at run 37, and
-the three initial markings used 13, 12 and 12 times.  Other simulator seeds
+the three initial markings used 13, 12, and 12 times.  Other simulator seeds
 produce the same story in 37--58 runs.  The point is not the exact count.  The
 point is that one model exercised initial-marking rotation, target and error
 policies, certain error transitions, post-mortem budgets, the
-\texttt{covers} match, the unpredictable tag and the run log's trace view
+\texttt{covers} match, the unpredictable tag, and the run log's trace view
 without a special-case code path for the ATM.
 
 The model also shows the price of ambiguity.  The two silent routes into the
@@ -1562,7 +1593,7 @@ guidance & crashes & long runs & covered edges \\
 \midrule
 no ants & 5 & 1 & 201 \\
 ants, edge channel only & 5 & 1 & 201 \\
-ants, edge and T-suffix & 3 & 3 & 585--586 \\
+ants, edge, and T-suffix & 3 & 3 & 585--586 \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -1605,7 +1636,7 @@ makes a campaign sensitive to the run length.
 
 The second is the run-length experiment on the 10{,}000-state ring (journal
 \S32).  Four campaigns with a ten-minute budget and \texttt{--max-events} 50,
-200, 800 and 3200 covered 12{,}198, 12{,}527, 13{,}254 and 11{,}798 edges on
+200, 800, and 3200 covered 12{,}198, 12{,}527, 13{,}254, and 11{,}798 edges on
 average.  The middle range was best on average, but the best-to-worst
 difference was only 12\%, while the seed-to-seed spread within one size
 reached 41\%.  The reliable part was the per-event rate: edges per event rose
@@ -1618,11 +1649,11 @@ the SUT setup is paid.
 
 The rare-transition machinery (journal \S30) is the one place where the model
 declares a probability rather than measuring one.  A transition may carry
-\texttt{rare} with a declared $p$, an attempt budget and an optional dwell.
+\texttt{rare} with a declared $p$, an attempt budget, and an optional dwell.
 The number $p$ is descriptive: the engine cannot observe the SUT's real odds,
 so it never schedules from $p$.  The hunt is driven by the attempt budget.
 With \texttt{--hunt-rare}, an unseen rare transition whose budget is not spent
-becomes a goal above targets, fresh transitions, fresh edges and the frontier;
+becomes a goal above targets, fresh transitions, fresh edges, and the frontier;
 an equal-cost tie also goes to the rare goal, or a fresh edge on the last step
 would keep the hunt from making the choice it was asked to make.  The enabling
 state, not the edge, is the goal for a move of the SUT, because the tester
@@ -1642,9 +1673,9 @@ hunt is not a probability oracle.
 \subsection{What the applications do not show}
 
 The ladder is not a representative sample of industrial models.  The coffee
-machine, the elevator door and the ATM are small enough to inspect by hand;
+machine, the elevator door, and the ATM are small enough to inspect by hand;
 the ring is regular enough to count its state space exactly.  None of them has
-data variables, real-time constraints, a distributed clock or a network
+data variables, real-time constraints, a distributed clock, or a network
 partition.  The tool deliberately leaves those to the command hooks and to the
 SUT's own oracle (Section~\ref{sec:implementation}), and the journal's limits
 chapter records where the heuristic stops helping: saturation of a sought
@@ -1657,12 +1688,12 @@ as useful as the plug-in's ability to realise them: the tracker sends the
 marking's name in \texttt{start\_run}, and a wrapper that ignores it can start
 the SUT in the wrong state while the belief is built from the model's marking.
 The ATM's cassette levels make the rotation observable in the log, but they
-cannot make a wrapper honest.  At version \texttt{v0.1.1} a plug-in can
+cannot make a wrapper honest.  At version \texttt{v0.1.2} a plug-in can
 advertise the names it can realise in its hello, and the tracker filters the
 rotation and refuses an explicit \texttt{--initial} outside the list (journal
 \S41); the capability is a promise, not a proof.  Second, PNML cannot restore
 the testing annotations: it has one initial marking and no targets, errors,
-milestones, bounds or crash predictions.  The tool accepts PNML for
+milestones, bounds, or crash predictions.  The tool accepts PNML for
 \texttt{check} and \texttt{run}, and \texttt{eggembt import} now reads it
 through the same validating loader and writes the eggembt JSON model that is
 to be annotated, saying what the conversion cannot carry (journal \S41).
@@ -1683,7 +1714,7 @@ mathematics ends where the meaning of the specification begins.
 A net $N$ is used as an oracle.  A step of the SUT that the net cannot
 explain is a deviation; a marking the net declares erroneous is a finding;
 the part of the reachability graph that no run has visited is untested.  The
-state space, the target phases and the off-target region $\Off$ are all
+state space, the target phases, and the off-target region $\Off$ are all
 derived from $N$.  If $N$ is wrong, they are wrong in the same way.  Coverage
 is a property of the reachability graph, not a proof about the SUT: an
 erroneous specification can be covered completely, and a campaign can report
@@ -1693,14 +1724,14 @@ The boundary is easiest to see with labels.  The graph fingerprint
 $\FNV(N)$ hashes the places and their bounds, the transitions and their
 weighted normal and inhibitor arcs, and the named initial markings with their
 tokens.  It deliberately ignores labels, transition kinds, target and error
-annotations, the strategy and the metadata.  Two specifications can
+annotations, the strategy, and the metadata.  Two specifications can
 therefore have the same fingerprint while mapping the same observable labels
 to different transitions.  The tool can compare structure, replay recorded
 observations, and merge pheromone; it cannot decide that a label means the
 same action in the SUT.  That is a semantic judgement, and it remains the
 specification writer's and the programmer's responsibility.
 
-\subsection{Coverage, targets and the off-target region}
+\subsection{Coverage, targets, and the off-target region}
 
 A campaign is complete relative to the declared targets, not relative to the
 SUT.  The coverage threshold $\theta$ says when a state or edge counts as
@@ -1730,7 +1761,7 @@ When a specification evolves, two questions must be kept apart.
   \item \emph{Is the underlying graph the same?}  The comparison computes
         $\FNV(N)$ for both versions.  Equality means that every place, arc,
         bound and initial marking is unchanged, hence that every old edge
-        still exists.  Labels, kinds, targets, errors, the strategy and the
+        still exists.  Labels, kinds, targets, errors, the strategy, and the
         metadata may still differ.
   \item \emph{Does a recorded run still fit?}  A run log is replayed against
         the new net: its initial marking must exist, and every recorded
@@ -1747,7 +1778,7 @@ only where the old run actually observed the moved label, and only when the
 label is no longer possible in that marking.
 
 The ATM example makes the difference concrete (journal \S46).  The model has
-22 places, 22 transitions and three initial markings.  A four-run log is
+22 places, 22 transitions, and three initial markings.  A four-run log is
 recorded against the original model at simulator seed 5.  First, swap the
 observable labels \texttt{card.read} and \texttt{pin.accepted}.  The
 fingerprint is unchanged and the comparison reports two transition changes;
@@ -1788,7 +1819,7 @@ repaired.  The claim is not a proof.  When a run $r$ ends in a spontaneous
 death and its attribution is $\tau(r)=t$, the report marks
 $\mathsf{fixed}(t)$ as disproved.  The refutation is one-sided: a clean run
 never proves a repair, it only fails to refute the claim.  The annotation is
-metadata, so the state space, the coverage counts and the fingerprint
+metadata, so the state space, the coverage counts, and the fingerprint
 $\FNV(N)$ are unchanged by adding or removing it.
 
 The normal direction of an evolution is a crash prediction in the old
@@ -1822,12 +1853,12 @@ a SUT.  The model can declare \texttt{spec\_version} and
 campaign log repeats them in every entry.  The run log is the engine's
 replayable record of every step; the campaign log is a management-facing
 JSON-lines diary with a header, one entry per run and one per campaign, the
-command line, the verdict and the coverage.  Notes attach a phase or a
+command line, the verdict, and the coverage.  Notes attach a phase or a
 decision to the record.  The campaign log is append-only and refuses a file
 that is not an eggembt campaign log.  Two logs, two purposes: replay and
 audit.
 
-\subsection{Budgets, seeds and the shape of a campaign}
+\subsection{Budgets, seeds, and the shape of a campaign}
 
 The campaign limits are part of the strategy.  \texttt{--max-runs} and
 \texttt{--max-events} bound the effort, \texttt{--budget} bounds the wall
@@ -1846,9 +1877,9 @@ campaign log record that it did.
 
 \begin{enumerate}[leftmargin=2.2em]
   \item Run \texttt{check} and \texttt{explore}; read the warnings, the
-        deadlocks, the livelocks and the off-target region before testing.
+        deadlocks, the livelocks, and the off-target region before testing.
   \item Prove the model against the simulator with a short campaign.
-  \item Declare the targets, the errors and the strategy; make every target
+  \item Declare the targets, the errors, and the strategy; make every target
         reachable and every match as wide as the test question allows.
   \item Declare \texttt{spec\_version}, \texttt{sut\_version} and, when a
         management record is wanted, \texttt{log\_file}.
@@ -1942,22 +1973,74 @@ post-mortem machinery, the crash-credibility experiment, the temporal-logic
 open item and the command hooks are described in \texttt{journal.md} and
 \texttt{docs/PLUGIN\_PROTOCOL.md}.  The publication is intentionally
 implementation-faithful: the defaults and the edge cases quoted here are the
-ones in the source at \texttt{v0.1.1}.  If a definition here and the code ever
+ones in the source at \texttt{v0.1.2}.  If a definition here and the code ever
 disagree, the code is the ground truth and this document should be corrected.
+
+\section{A personal comment}
+
+As early as 1983 I joined the notorious Digital Systems Lab at
+Helsinki University of Technology. I learned the secrets of Petri
+nets, especially those related with reachability graph generation.
+
+In 2001-2002, I spent a year as chief technology officer and architect
+at Conformiq, a startup, where we started to build a model-based
+tester based on UML state charts. In 2002-2013, I acted as a software
+tester at Solid (an acquisition by IBM in 2006). I hardcoded a crude
+predecessor of \texttt{eggembt} in C language as a test of a fault
+tolerant commit protocol in a database engine. That particular test,
+inventively called \texttt{tnormal}, managed to help find tens of
+bugs, especially when being run as the core of an integration test,
+where the application was being "bombed" by other, more traditional,
+tests.
+
+For years, the idea of of specification coverage stayed with me. Half
+of the time I thought genetic algorithms might be the silver bullet
+but somehow they did not quite fit the bill. Eventually I came up with the
+idea of employing ant colony optimization instead.
+
+A year ago I became a pensioneer, and wrote up a list of things I
+still wanted to do. This project was the second on the list. I
+estimated the time required to build \texttt{eggembt} as two years; I
+knew I could concentrate on programming mere two hours a day perhaps,
+and that would be on a good day. It felt a wee bit desperate and
+improbable. As it happens, the idea of using artificial intelligence
+came up. I wrote in a Claude prompt, {\em "Write a program, which uses
+  Petri nets with inhibitors as a specification, and uses its
+  reachability graph to run tests against a SUT ..."} Right now, as of
+writing this paragraph, it has taken less than a month, and the
+program and its documentation are "almost" ready. My cup runneth over.
+
+I wish to heartily thank Leo Ojala, Timo Tuuliniemi, Esa Montonen, Markus
+Lindqvist, Heikki Tuominen, Erkki Ruohtula, Antti Valmari, Keijo
+Heljanko, Juha Viskari, Antti Laine, Antti Huima, and Tero Jyrinki for
+their different, often unintended, contributions to my individual progress.
 
 \section{Conclusion}
 
-We have given a compact mathematical account of the two layers that make
-\texttt{eggembt} more than a random walk: a typed, weighted, bounded Petri net
-with target annotations and a lazily explored reachability graph; and an ant
-colony whose edge weights combine attractive pheromone, repellent pheromone, a
-static off-target region, novelty and an optional trace-suffix memory.  The
-off-target region is the set of expanded markings from which no target,
-sought fault or unknown territory is reachable; it is reward-inaccessible and
-closed under successors, and its incoming edges carry a fixed repulsion.  The suggester then turns the colony's
-learned channels into a one-step score for the live SUT.  The definitions are
-deliberately small enough to check against the implementation, and every
-symbol has a named counterpart in the source.
+We have given a compact mathematical account of the two layers that
+make \texttt{eggembt} more than a random walk: a typed, weighted,
+bounded Petri net with target annotations, and a lazily explored
+reachability graph; and an ant colony whose edge weights combine
+attractive pheromone, repellent pheromone, a static off-target region,
+novelty and an optional trace-suffix memory.  The off-target region is
+the set of expanded markings from which no target, sought fault, or
+unknown territory is reachable; it is reward-inaccessible and closed
+under successors, and its incoming edges carry a fixed repulsion.  The
+suggester then turns the colony's learned channels into a one-step
+score for the live system under test.  The definitions are deliberately small enough
+to check against the implementation, and every symbol has a named
+counterpart in the source.
+
+The results are promising. The ants' pheromones do improve the rate of
+achieving an acceptable specification coverage. (To be exact, we are
+talking about the coverage of the reachability graph of the Petri net
+specification.) Attaching truncated trace information, i.e. memory, to
+each marking further sharpens the pheromone effect. Our semantical
+attributes, such as target markings, milestones, etc.~also give a
+definite edge. Error markings, and detected SUT problems, even
+crashes, do not prevent the testing the rest of the system. Overall,
+our approach drafts a model-based testing process, which can be
+convincingly integrated into real world software development.
 
 \bibliographystyle{plain}
 \bibliography{references}

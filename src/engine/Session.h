@@ -246,7 +246,10 @@ struct RunReport {
     std::string goodTarget;
     std::uint32_t newStates = 0;
     std::uint32_t newEdges = 0;
-    std::int64_t durationMs = 0;  // GLM-5.3-Flash: wall-clock time of the run
+    // DeepSeek V4.1 Flash: wall-clock time of the run in milliseconds, with
+    // sub-millisecond precision. A truncated whole millisecond would report
+    // the fastest runs as 0 ms, and a seconds field as 0.0 s (v0.1.2 item 1).
+    double durationMs = 0.0;
     // DeepSeek V4.1 Flash: the campaign's wall-clock budget ended this run
     // (the outcome is Completed; the campaign stops after it).
     bool budgetReached = false;
@@ -258,7 +261,9 @@ struct CampaignReport {
     bool complete = false;  // everything explored is covered and all targets are satisfied
     std::string stopReason;
     CoverageSummary summary;
-    std::int64_t wallMs = 0;  // GLM-5.3-Flash: wall-clock time of the whole campaign
+    // DeepSeek V4.1 Flash: wall-clock time of the whole campaign in
+    // milliseconds, with sub-millisecond precision (v0.1.2 item 1).
+    double wallMs = 0.0;
 };
 
 class Session {

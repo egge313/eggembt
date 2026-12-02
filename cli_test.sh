@@ -22,6 +22,9 @@ POTS=$EXAMPLES/pots.json
 FILE_SERVER=$EXAMPLES/../contrib/file-server-locks.json
 # DeepSeek V4.1 Flash: the long-running contributed pipeline (TODO.md item 6).
 LONG_RUNNING=$EXAMPLES/../contrib/long-running.json
+# DeepSeek V4.1 Flash: the debugger demo (v0.1.2 item 2): an optimised,
+# uninstrumented SUT driven under gdb.
+GDB_MODEL=$EXAMPLES/gdb/coffee-crash.json
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/eggembt-cli-test.XXXXXX") || exit 99
 BG_PIDS=""
@@ -51,7 +54,7 @@ hasnt() { ! grep -q -- "$1" "$TMP/out" || fail "output unexpectedly has \"$1\"";
 
 begin version
 # DeepSeek V4.1 Flash: the version follows the git branch (doku section 20).
-run 0 "$EGGEMBT" version && has "^eggembt v0[.]1[.]1$"
+run 0 "$EGGEMBT" version && has "^eggembt v0[.]1[.]2$"
 
 # GLM-5.3-Flash: the credits, byte for byte as Egge asked for them.
 begin credits
@@ -651,6 +654,43 @@ if [ -n "$LONG_RUNNING_AGENT" ] && [ -x "$LONG_RUNNING_AGENT" ]; then
         && has "run 1    completed" && hasnt "sut_crashed"
 else
     echo "skipped: LONG_RUNNING_AGENT not set"
+fi
+
+begin debugger-agent
+# DeepSeek V4.1 Flash: v0.1.2 item 2 -- the gdb agent observes an optimised,
+# uninstrumented SUT through breakpoints, detects SIGSEGV as a real death, and
+# takes a crash post-mortem (backtrace plus a gcore file). The scenario needs
+# gdb and the two built programs; a manual run without them skips it.
+if [ -n "$GDB_AGENT" ] && [ -x "$GDB_AGENT" ] && [ -n "$GDB_DEMO_SUT" ] && [ -x "$GDB_DEMO_SUT" ]; then
+    mkdir -p "$TMP/cores"
+    GDB_AGENT_CMD="$GDB_AGENT --program $GDB_DEMO_SUT --dump-dir $TMP/cores --observe coffee.served=brew_coffee --input coin=coin --input brew=brew --input crash=crash"
+    run 0 "$EGGEMBT" run "$GDB_MODEL" --agent "$GDB_AGENT_CMD" --quiescence 400 \
+        --seed 3 --max-runs 2 --log "$TMP/gdb.jsonl" --no-color \
+        && has "run 1    sut_crashed" && has "the SUT died: SIGSEGV" \
+        && has "the crash was attributed to t:crash" \
+        && has "1 post-mortem(s)" && has "Post-mortems" && has "dump-1.core"
+    # The run log carries the breakpoint observation, the death, the
+    # attribution and the post-mortem stack.
+    grep -q '"label":"coffee.served"' "$TMP/gdb.jsonl" \
+        || fail "the run log has no breakpoint observation of coffee.served"
+    grep -q '"kind":"died","label":"SIGSEGV"' "$TMP/gdb.jsonl" \
+        || fail "the run log has no SIGSEGV death"
+    grep -q '"crash_attribution":"t:crash"' "$TMP/gdb.jsonl" \
+        || fail "the crash was not attributed to t:crash in the run log"
+    grep -q '"stack":"#0' "$TMP/gdb.jsonl" \
+        || fail "the post-mortem has no stack text"
+    CORE=$(sed -n 's/.*"files":\["\([^"]*\.core\)"\].*/\1/p' "$TMP/gdb.jsonl" | head -1)
+    if [ -z "$CORE" ] || [ ! -s "$CORE" ]; then
+        fail "the crash post-mortem wrote no core file"
+    elif [ -n "$GDB_EXECUTABLE" ] && [ -x "$GDB_EXECUTABLE" ]; then
+        "$GDB_EXECUTABLE" -batch -nx -ex bt "$GDB_DEMO_SUT" "$CORE" >"$TMP/core.out" 2>&1
+        grep -q "Program terminated with signal SIGSEGV" "$TMP/core.out" \
+            || fail "gdb cannot read the core file as a SIGSEGV"
+        grep -q "coffee-machine.cpp" "$TMP/core.out" \
+            || fail "the core backtrace does not name the SUT source"
+    fi
+else
+    echo "skipped: GDB_AGENT or GDB_DEMO_SUT not set"
 fi
 
 begin agent-that-cannot-be-started

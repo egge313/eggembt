@@ -2,6 +2,7 @@
 #include "TempDir.h"
 #include "io/CampaignLog.h"  // DeepSeek V4.1 Flash: the campaign log (doku section 42)
 #include "io/RunLogIO.h"
+#include "io/RunLogUrl.h"  // DeepSeek V4.1 Flash: mariadb:// run logs (v0.1.2 item 3)
 
 #include <fstream>
 #include <string>
@@ -277,6 +278,63 @@ struct TstRunLogIO {
         T_VERIFY(minitest::contains(r.error, "line 2"));
 
         T_VERIFY(!readRunLog(dir.filePath("missing.jsonl")).ok);
+        // DeepSeek V4.1 Flash: a missing file is a log the writer may create,
+        // not a read error (v0.1.2 item 3).
+        T_VERIFY(readRunLog(dir.filePath("missing.jsonl")).missing);
+    }
+
+    // DeepSeek V4.1 Flash: the mariadb:// grammar (v0.1.2 item 3). The parser
+    // is pure, so it is tested without a server; the database round trip is a
+    // separate guarded CLI test.
+    void mariaDbUrlParsing()
+    {
+        T_VERIFY(isRunLogUrl("mariadb://localhost/specs"));
+        T_VERIFY(isRunLogUrl("MARIADB://localhost/specs"));
+        T_VERIFY(!isRunLogUrl("runs.jsonl"));
+        T_VERIFY(!isRunLogUrl("mariadb:/localhost/specs"));
+
+        RunLogUrl u = parseRunLogUrl(
+            "mariadb://alice:s3cr%40t@db.example:3307/specs/nightly/runs?socket=%2Ftmp%2Fmy.sock");
+        T_VERIFY2(u.valid, minitest::cstr(u.error));
+        T_COMPARE(u.user, std::string("alice"));
+        T_COMPARE(u.password, std::string("s3cr@t"));
+        T_COMPARE(u.host, std::string("db.example"));
+        T_COMPARE(u.port, 3307u);
+        T_COMPARE(u.database, std::string("specs"));
+        T_COMPARE(u.log, std::string("nightly/runs"));
+        T_COMPARE(u.socket, std::string("/tmp/my.sock"));
+        // The password never appears in the display name.
+        T_VERIFY(u.display.find("s3cr") == std::string::npos);
+        T_COMPARE(u.display,
+                  std::string("mariadb://alice@db.example:3307/specs/nightly/runs?socket=/tmp/my.sock"));
+        T_COMPARE(runLogDisplayName(
+                      "mariadb://alice:s3cr%40t@db.example:3307/specs/nightly/runs?socket=%2Ftmp%2Fmy.sock"),
+                  u.display);
+
+        u = parseRunLogUrl("mariadb://localhost/specs");
+        T_VERIFY2(u.valid, minitest::cstr(u.error));
+        T_COMPARE(u.host, std::string("localhost"));
+        T_COMPARE(u.port, 3306u);
+        T_COMPARE(u.database, std::string("specs"));
+        T_COMPARE(u.log, std::string("default"));
+        T_COMPARE(u.display, std::string("mariadb://localhost/specs/default"));
+
+        u = parseRunLogUrl("mariadb://[::1]:3307/db/log");
+        T_VERIFY2(u.valid, minitest::cstr(u.error));
+        T_COMPARE(u.host, std::string("::1"));
+        T_COMPARE(u.port, 3307u);
+        T_COMPARE(u.display, std::string("mariadb://[::1]:3307/db/log"));
+
+        T_VERIFY(!parseRunLogUrl("mariadb://host").valid);         // no database
+        T_VERIFY(!parseRunLogUrl("mariadb://host/").valid);        // empty database
+        T_VERIFY(!parseRunLogUrl("mariadb://host:0/db").valid);    // bad port
+        T_VERIFY(!parseRunLogUrl("mariadb://host:70000/db").valid);
+        T_VERIFY(!parseRunLogUrl("mariadb://host/db/log?bogus=1").valid);
+        T_VERIFY(!parseRunLogUrl("mariadb://host/db/log?socket=%zz").valid);
+        T_VERIFY(!parseRunLogUrl("mariadb://host/db/log?socket=").valid);
+
+        // Even a malformed URL is printed without its password.
+        T_VERIFY(runLogDisplayName("mariadb://u:secret@host").find("secret") == std::string::npos);
     }
 
     // DeepSeek V4.1 Flash: the campaign log's header, run and campaign
@@ -451,6 +509,7 @@ int main()
     T_RUN(TstRunLogIO, toleratesTruncatedLastLine);
     T_RUN(TstRunLogIO, damagedLineInTheMiddleIsAnError);
     T_RUN(TstRunLogIO, rejectsGarbageAndUnknownOutcome);
+    T_RUN(TstRunLogIO, mariaDbUrlParsing);  // DeepSeek V4.1 Flash
     T_RUN(TstRunLogIO, campaignLogWritesHeaderRunAndCampaign);  // DeepSeek V4.1 Flash
     T_RUN(TstRunLogIO, campaignLogVerdictWords);  // DeepSeek V4.1 Flash
     T_RUN(TstRunLogIO, campaignLogAppendsAndRefusesForeignFiles);  // DeepSeek V4.1 Flash
