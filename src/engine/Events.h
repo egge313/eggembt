@@ -30,6 +30,11 @@ struct SutEvent {
     // the start of the run). Only differences matter; they drive the run-time
     // livelock timeout. Recorded in the run log so replays are deterministic.
     std::int64_t timestampMs = 0;
+    // DeepSeek V4.1 Flash: an optional annotation from the agent, recorded with
+    // the event but never interpreted by the tracker (v0.1.3 item 2). The gdb
+    // agent puts the stdout/stderr of its breakpoint commands here, so the run
+    // log keeps the debugger's evidence beside the observation that caused it.
+    std::string note{};
 };
 
 inline const char *toString(EventKind k)

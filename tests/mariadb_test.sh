@@ -134,6 +134,44 @@ has "Runs  1 recorded"
 run 2 "$EGGEMBT" report "$MODEL" --log "mariadb://root@localhost/eggembt_fresh/never?socket=$SOCK" --no-color
 has "no run log named \"never\""
 
+begin database-logs
+# DeepSeek V4.1 Flash: the maintenance listing (v0.1.3 item 1.2). The URL may
+# name a log to narrow the listing; without one every named log is shown.
+run 0 "$EGGEMBT" logs "$BASE?socket=$SOCK" --json "$TMP/logs.json" --no-color
+has "Run logs" && has "runs" && has "runs-two" && has "run(s)"
+grep -q '"name":"runs"' "$TMP/logs.json" || fail "the JSON listing has no runs log"
+grep -q '"graph":' "$TMP/logs.json" || fail "the JSON listing has no graph fingerprint"
+run 0 "$EGGEMBT" logs "$URL1" --no-color
+has "Run logs" && has "1 log(s)" && has "runs"
+run 0 "$EGGEMBT" logs "$SECRET" --no-color
+has "secret" && hasnt "s3cret"
+run 2 "$EGGEMBT" logs "$BASE/never?socket=$SOCK" --no-color
+has "no run log named \"never\""
+run 2 "$EGGEMBT" logs "$MODEL" --no-color
+has "mariadb://"
+
+begin database-logs-delete
+# Deletion needs an explicitly named log; the implicit "default" is refused.
+# The runs leave with the log through ON DELETE CASCADE.
+RETIRED="mariadb://root@localhost/eggembt_test/retired?socket=$SOCK"
+run 0 "$EGGEMBT" run "$MODEL" --simulate --seed 3 --quiescence 40 --max-runs 1 \
+    --log "$RETIRED" --quiet
+[ "$(sql "SELECT COUNT(*) FROM eggembt_test.eggembt_runs WHERE log_name='retired'")" -ge 1 ] \
+    || fail "the retired log has no runs to cascade"
+run 2 "$EGGEMBT" logs "$BASE?socket=$SOCK" --delete --no-color
+has "name it in the URL"
+run 2 "$EGGEMBT" logs "mariadb://root@localhost/eggembt_test/absent?socket=$SOCK" --delete --no-color
+has "no run log named \"absent\""
+run 0 "$EGGEMBT" logs "$RETIRED" --delete --json "$TMP/deleted.json" --no-color
+has "Deleted run log" && has "retired"
+[ "$(sql "SELECT COUNT(*) FROM eggembt_test.eggembt_logs WHERE name='retired'")" = "0" ] \
+    || fail "the log row was not deleted"
+[ "$(sql "SELECT COUNT(*) FROM eggembt_test.eggembt_runs WHERE log_name='retired'")" = "0" ] \
+    || fail "the runs were not deleted with the log"
+grep -q '"deleted":"retired"' "$TMP/deleted.json" || fail "the deletion JSON has no deleted log"
+run 2 "$EGGEMBT" report "$MODEL" --log "$RETIRED" --no-color
+has "no run log named \"retired\""
+
 begin database-wrong-model
 run 2 "$EGGEMBT" run "$OTHER_MODEL" --simulate --quiescence 40 --max-runs 1 \
     --log "$URL1" --no-color

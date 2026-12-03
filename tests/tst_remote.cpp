@@ -219,8 +219,12 @@ static void testProtocolRoundTrips()
         m.kind = EventKind::Observed;
         m.label = "door.opened";
         m.timestampMs = 1234567;
+        // DeepSeek V4.1 Flash: a breakpoint command's output is a note that
+        // travels with the event but is not interpreted (v0.1.3 item 2).
+        m.note = "$1 = 42\n";
         const ProtocolMessage b = roundTrip(m);
         CHECK(b.run == 3 && b.kind == EventKind::Observed && b.label == "door.opened" && b.timestampMs == 1234567);
+        CHECK(b.note == m.note);
     }
     {
         ProtocolMessage m;

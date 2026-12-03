@@ -10,6 +10,7 @@ eggembt check    MODEL           check a model for errors: deadlocks, livelocks,
 eggembt explore  MODEL           explore the reachability graph (--dot for Graphviz)
 eggembt run      MODEL --simulate | --agent "CMD" | --connect H:P | --listen | --stdio
 eggembt report   MODEL --log RUNS.jsonl [--runs | --trace N] [--dot FILE]
+eggembt logs     URL [--delete] list or delete named MariaDB run logs
 eggembt diff     OLD NEW         compare two specification versions
 eggembt agent-sim MODEL           the built-in simulated SUT, speaking the plug-in protocol
 ```
@@ -1295,3 +1296,41 @@ suites, `cli_test.sh`, which gained the `debugger-agent` scenario, and
 `mariadb_test.sh`. The product version is `v0.1.2` in `src/Version.h`,
 `cli_test.sh`, `INSTALL.md`, `publication/kettunen2026.tex`, and
 `publication/README.md`. `journal.md` §50 records the step.
+
+### DeepSeek V4.1 Flash — v0.1.3: log maintenance, several breakpoints per label, and gdb commands at a stop
+
+`eggembt logs URL [--delete] [--json FILE]` is the database maintenance
+command. It lists every named log in a `mariadb://` database with its run
+count, creation time, and graph fingerprint, or narrows the listing to a log
+named in the URL. `--delete` removes the named log and, through
+`ON DELETE CASCADE`, its runs. Deletion requires the log to be named
+explicitly: a URL without a log means `default`, and that implicit target is
+refused so a typo cannot destroy the wrong log. `RunLogUrl::explicitLog`
+records the distinction, and `--json FILE` writes the listing or the deletion
+for scripts. The pure URL parser and the `note` round trip gained unit tests,
+and `tests/mariadb_test.sh` now has two more checks for listing and for
+deletion, including the refused implicit default and the cascaded runs.
+
+`gdb-agent` no longer keeps one breakpoint per label in a map. `--observe` is
+repeatable, every location that resolves becomes a breakpoint, and a failed
+candidate is a warning when another candidate for the same label resolved; it
+is fatal only when none did. This covers the case where an optimised build
+keeps a function and a source line apart. More visibly, `--command
+LABEL=GDB-COMMAND` is repeatable and runs the label's gdb commands in the
+given order at every breakpoint hit. The inferior stays stopped while they
+run, their `~` (console) and `&` (log) streams are captured as stdout and
+stderr, and the text becomes the `note` of the `Observed` event. The event is
+pushed only after the commands finish; the same driver thread then resumes the
+inferior, quiescence is suppressed while the stop is being handled, and
+post-mortems and command sequences share one mutex. The commands may inspect
+or change the SUT (`print credit`, `set var credit=42`), so a breakpoint is not
+limited to observation. The new `debugger-agent-commands` scenario drives the
+coffee machine with one bogus and one real location, prints `credit`, sets it
+to 42, prints it again, and checks both values in the run log's event note.
+
+The suite is still 21 CTest entries: 19 unit suites with 332 tests,
+`cli_test.sh` with 57 scenarios, and `mariadb_test.sh` with 12 checks. The
+product version is `v0.1.3` in `src/Version.h`, `cli_test.sh`, `INSTALL.md`,
+`publication/kettunen2026.tex`, and `publication/README.md`. `journal.md` §51
+records the step, and the publication gains its account of the debugger agent
+and the database backend.

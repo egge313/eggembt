@@ -18,6 +18,7 @@
 #include "model/Fingerprint.h"
 #include "model/NetDiff.h"  // DeepSeek V4.1 Flash: specification comparison (doku section 43)
 
+#include <algorithm>  // DeepSeek V4.1 Flash: the logs table width
 #include <atomic>
 #include <chrono>
 #include <cctype>  // GLM-5.3-Flash: PNML sniffing
@@ -354,6 +355,7 @@ void printUsage(std::ostream &out)
         << "  explore MODEL    explore the reachability graph: deadlocks, livelocks, Graphviz output\n"
         << "  run MODEL        test a system (an agent, or the built-in simulator) against the model\n"
         << "  report MODEL     replay a run log and show the coverage reached so far\n"
+        << "  logs URL         list the named run logs in a MariaDB database, or delete one\n"  // DeepSeek V4.1 Flash
         << "  diff OLD NEW     compare two specification versions and report what changed\n"  // DeepSeek V4.1 Flash
         << "  compare MODEL    mutual overlap of two run logs' coverage (Jaccard, CSV for plots)\n"
         << "  export MODEL     write the model as standard PNML, with the eggembt extras as comments\n"  // DeepSeek V4.1 Flash
@@ -546,6 +548,16 @@ static void printCommandHelp(std::ostream &out, const std::string &command)
             << "  --coverage-elements  add every known state and edge with its hits to --json FILE\n"
             << "  --dump-pheromone FILE  write the colony's pheromone (per edge and T-suffix pair) as JSON\n"
             << "  --tsuffix N            rebuild the (marking, T-suffix) pairs at length N; give the campaign's --tsuffix\n";
+    } else if (command == "logs") {
+        // DeepSeek V4.1 Flash: database maintenance (v0.1.3 item 1.2).
+        out << "eggembt logs URL [--delete] [--json FILE] [--no-color]\n\n"
+            << "Lists the named run logs of a MariaDB database without an SQL client: each name,\n"
+            << "its number of runs, when it was created and the graph fingerprint it belongs to.\n"
+            << "The URL is mariadb://[user[:password]@]host[:port]/database[/log][?socket=PATH];\n"
+            << "a log in the path limits the listing to that log.\n\n"
+            << "  --delete     delete the log named in the URL and all of its runs; the log\n"
+            << "               must be named explicitly, so \"default\" is never implicit\n"
+            << "  --json FILE  write the listing (or the deletion) as JSON\n";
     } else if (command == "diff") {
         // DeepSeek V4.1 Flash: specification comparison (doku section 43).
         out << "eggembt diff OLD NEW [--json FILE] [--strict] [--no-color]\n\n"
@@ -1049,6 +1061,107 @@ int cmdImport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
     }
     out << "JSON model written to " << args.get("output") << " (" << net->places.size() << " places, "
         << net->transitions.size() << " transitions)\n";
+    return kExitOk;
+}
+
+// ===========================================================================
+// DeepSeek V4.1 Flash: logs -- database maintenance (v0.1.3 item 1.2)
+// ===========================================================================
+
+int cmdLogs(const std::vector<std::string> &argv, std::ostream &out, std::ostream &err)
+{
+    ArgSpec spec;
+    addCommonSpec(spec);
+    spec.flags.insert("delete");
+    spec.valued.insert("json");
+    Args args;
+    std::string error;
+    Console plain{out, err};
+    if (!parseArgs(argv, spec, args, &error))
+        return usageError(plain, error, "logs");
+    const Console con = makeConsole(args, out, err);
+    if (args.has("help")) {
+        printCommandHelp(out, "logs");
+        return kExitOk;
+    }
+    if (args.positional.size() != 1)
+        return usageError(con, "expected exactly one mariadb:// URL", "logs");
+    const std::string location = args.positional[0];
+    if (!isRunLogUrl(location))
+        return usageError(con, "logs works only on a mariadb:// URL", "logs");
+    const RunLogUrl url = parseRunLogUrl(location);
+    if (!url.valid)
+        return usageError(con, "invalid run log URL: " + url.error, "logs");
+
+    if (args.has("delete")) {
+        if (!url.explicitLog)
+            return usageError(con, "to delete a log, name it in the URL: mariadb://HOST/DATABASE/LOG", "logs");
+        const RunLogDeleteResult r = deleteRunLog(location);
+        if (!r.ok) {
+            err << "eggembt logs: " << r.error << "\n";
+            return r.missing ? kExitUsage : kExitInfra;
+        }
+        out << con.bold("Deleted run log") << "  " << url.log << " from " << url.display << " ("
+            << r.runs << " run(s))\n";
+        if (args.given("json")) {
+            JsonValue j = JsonValue::object();
+            j.set("url", JsonValue::string(url.display));
+            j.set("database", JsonValue::string(url.database));
+            j.set("deleted", JsonValue::string(url.log));
+            j.set("runs", JsonValue::number(static_cast<double>(r.runs)));
+            std::ofstream f(args.get("json"));
+            f << j.dump() << "\n";
+            if (!f) {
+                err << "eggembt logs: cannot write " << args.get("json") << "\n";
+                return kExitUsage;
+            }
+        }
+        return kExitOk;
+    }
+
+    const RunLogListResult r = listRunLogs(location);
+    if (!r.ok) {
+        err << "eggembt logs: " << r.error << "\n";
+        return kExitInfra;
+    }
+    if (url.explicitLog && r.logs.empty()) {
+        err << "eggembt logs: no run log named \"" << url.log << "\" in " << url.display << "\n";
+        return kExitUsage;
+    }
+
+    if (args.given("json")) {
+        JsonValue logs = JsonValue::array();
+        for (const RunLogInfo &info : r.logs) {
+            JsonValue o = JsonValue::object();
+            o.set("name", JsonValue::string(info.name));
+            o.set("runs", JsonValue::number(static_cast<double>(info.runs)));
+            o.set("created", JsonValue::string(info.createdAt));
+            o.set("graph", JsonValue::string(info.graph));
+            logs.push(JsonValue(std::move(o)));
+        }
+        JsonValue j = JsonValue::object();
+        j.set("url", JsonValue::string(url.display));
+        j.set("database", JsonValue::string(url.database));
+        j.set("logs", std::move(logs));
+        std::ofstream f(args.get("json"));
+        f << j.dump() << "\n";
+        if (!f) {
+            err << "eggembt logs: cannot write " << args.get("json") << "\n";
+            return kExitUsage;
+        }
+    }
+
+    if (r.logs.empty()) {
+        out << con.bold("Run logs") << "  " << url.display << "  (none)\n";
+        return kExitOk;
+    }
+    std::size_t width = 4;
+    for (const RunLogInfo &info : r.logs)
+        width = std::max(width, info.name.size());
+    out << con.bold("Run logs") << "  " << url.display << "  (" << r.logs.size() << " log(s))\n";
+    for (const RunLogInfo &info : r.logs)
+        out << "  " << info.name << std::string(width - info.name.size(), ' ') << "  " << info.runs
+            << " run(s)  created " << info.createdAt << "  graph " << info.graph << "\n";
     return kExitOk;
 }
 

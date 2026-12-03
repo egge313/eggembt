@@ -52,6 +52,7 @@
 #include <atomic>
 #include <cctype>
 #include <cerrno>
+#include <algorithm>  // DeepSeek V4.1 Flash: the per-label breakpoint candidates
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
@@ -64,6 +65,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #ifdef MBT_POSIX_IO
@@ -366,8 +368,11 @@ public:
     }
 
     // Sends one command and waits for its ^done/^error/^running result. The
-    // caller must not hold `commandMutex_`.
-    bool command(const std::string &cmd, std::string *result, std::string *error, int timeoutMs = 10000)
+    // caller must not hold `commandMutex_`. `console`, when given, receives the
+    // ~ (console) and & (log) text the command produced -- the debugger's
+    // stdout/stderr, which the gdb agent records in the run log (v0.1.3 item 2).
+    bool command(const std::string &cmd, std::string *result, std::string *error, int timeoutMs = 10000,
+                 std::string *console = nullptr)
     {
         std::lock_guard<std::mutex> sendLock(commandMutex_);
         if (debug)
@@ -378,6 +383,7 @@ public:
             lastOk_ = false;
             lastResult_.clear();
             lastError_.clear();
+            lastConsole_.clear();
         }
         if (inFd_ < 0 || dead_.load()) {
             *error = "gdb is not running";
@@ -399,6 +405,8 @@ public:
         }
         if (result)
             *result = lastResult_;
+        if (console)
+            *console = lastConsole_;
         if (!lastOk_) {
             *error = lastError_.empty() ? ("gdb refused: " + cmd) : lastError_;
             return false;
@@ -506,6 +514,13 @@ private:
             if (!body.empty() && body.back() == '"')
                 body.pop_back();
             const std::string text = cUnescape(body);
+            // DeepSeek V4.1 Flash: gdb's console (~) and log (&) streams are
+            // the command's stdout/stderr. The command that is waiting for its
+            // ^done receives them (v0.1.3 item 2).
+            if (type == '~' || type == '&') {
+                std::lock_guard<std::mutex> lock(resultMutex_);
+                lastConsole_ += text;
+            }
             std::size_t start = 0;
             while (start <= text.size()) {
                 const std::size_t nl = text.find('\n', start);
@@ -577,6 +592,7 @@ private:
     bool lastOk_ = false;
     std::string lastResult_;
     std::string lastError_;
+    std::string lastConsole_;  // DeepSeek V4.1 Flash: ~/& output of the current command
 
     std::mutex stateMutex_;
     std::condition_variable stateCv_;
@@ -595,7 +611,12 @@ struct Options {
     std::string dumpDir;
     bool stdoutEvents = false;
     bool debug = false;
-    std::map<std::string, std::string> observe;  // model label -> gdb location
+    // DeepSeek V4.1 Flash: several locations may name one label (v0.1.3 item
+    // 1.3); every location that resolves is set, and each hit reports the label.
+    std::vector<std::pair<std::string, std::string>> observe;  // model label -> gdb location
+    // Commands run at every breakpoint hit of a label, in the order given
+    // (v0.1.3 item 2). Their console output travels with the Observed event.
+    std::map<std::string, std::vector<std::string>> commands;
     std::map<std::string, std::string> input;    // model label -> terminal line
 };
 
@@ -679,18 +700,58 @@ public:
             !gdb_.command("-environment-cd " + miQuote(opt_.chdir), &result, error))
             return false;
 
+        // DeepSeek V4.1 Flash: several candidate locations for one label are
+        // allowed (v0.1.3 item 1.3). A location that does not resolve is only
+        // fatal when no location for that label did; otherwise it is a warning,
+        // so a function and a source line can cover the optimiser's choice.
+        struct FailedLocation {
+            std::string label;
+            std::string location;
+            std::string error;
+        };
+        std::map<std::string, std::size_t> resolved;
+        std::vector<FailedLocation> failures;
+        std::vector<std::string> observedLabels;
         for (const auto &pair : opt_.observe) {
+            if (std::find(observedLabels.begin(), observedLabels.end(), pair.first) == observedLabels.end())
+                observedLabels.push_back(pair.first);
             std::string inserted;
-            if (!gdb_.command("-break-insert " + miQuote(pair.second), &inserted, error)) {
-                *error = "cannot set a breakpoint for \"" + pair.first + "\" at " + pair.second + ": " + *error;
-                return false;
+            std::string insertError;
+            if (!gdb_.command("-break-insert " + miQuote(pair.second), &inserted, &insertError)) {
+                failures.push_back({pair.first, pair.second, insertError});
+                continue;
             }
             const std::string number = miField(inserted, "number");
             if (number.empty()) {
-                *error = "gdb did not number the breakpoint for \"" + pair.first + "\"";
-                return false;
+                failures.push_back({pair.first, pair.second, "gdb did not number the breakpoint"});
+                continue;
             }
             breakpoints_[number] = pair.first;
+            ++resolved[pair.first];
+        }
+        for (const std::string &label : observedLabels) {
+            if (resolved[label] > 0)
+                continue;
+            std::string why = "no location resolved";
+            for (const FailedLocation &f : failures)
+                if (f.label == label) {
+                    why = f.error;
+                    break;
+                }
+            *error = "cannot set a breakpoint for \"" + label + "\": " + why;
+            return false;
+        }
+        // A failed candidate is only a warning when another location of the
+        // same label resolved: the label is observed, the candidate is not.
+        for (const FailedLocation &f : failures)
+            if (resolved[f.label] > 0)
+                std::fprintf(stderr, "gdb-agent: warning: breakpoint for \"%s\" at %s not set: %s\n",
+                             f.label.c_str(), f.location.c_str(), f.error.c_str());
+        for (const auto &entry : opt_.commands) {
+            if (std::find(observedLabels.begin(), observedLabels.end(), entry.first) == observedLabels.end()) {
+                *error = "commands were given for \"" + entry.first + "\" but no --observe names that label";
+                return false;
+            }
         }
         return true;
     }
@@ -727,6 +788,7 @@ public:
             driverStop_ = false;
             needContinue_ = false;
             stoppedAtBreakpoint_ = false;
+            pendingBreakpointLabel_.clear();
             lastStopReason_.clear();
             lastStopSignal_.clear();
             runActive_ = true;
@@ -880,6 +942,8 @@ private:
             std::lock_guard<std::mutex> lock(mutex_);
             events_ = nullptr;
             needContinue_ = false;
+            pendingBreakpointLabel_.clear();
+            stoppedAtBreakpoint_ = false;
         }
         std::string ignored;
         if (gdb_.running()) {
@@ -927,16 +991,19 @@ private:
                          signal.c_str(), code, bkptno.c_str());
         if (reason == "breakpoint-hit") {
             // A plain breakpoint stops the inferior. The stop is the
-            // observation; the driver thread resumes the SUT as soon as the
-            // event is pushed. No `continue` lives in gdb's breakpoint
-            // commands, because it would block gdb's MI loop (v0.1.2 item 2).
+            // observation, but the Observed event is pushed by the driver
+            // thread: the commands of this label, if any, must run while the
+            // SUT is stopped, and this reader thread is what delivers their
+            // answers (v0.1.3 item 2). The driver then resumes the SUT. No
+            // `continue` lives in gdb's breakpoint commands, because it would
+            // block gdb's MI loop (v0.1.2 item 2).
             std::string label;
             const auto it = breakpoints_.find(bkptno);
             if (it != breakpoints_.end())
                 label = it->second;
-            push(EventKind::Observed, label);
             {
                 std::lock_guard<std::mutex> lock(mutex_);
+                pendingBreakpointLabel_ = label;
                 stoppedAtBreakpoint_ = true;
                 lastStopReason_ = reason;
                 needContinue_ = true;
@@ -978,7 +1045,9 @@ private:
 
     // The one thread that issues -exec-continue. Keeping every resume here
     // means a post-mortem and a breakpoint hit cannot both continue the same
-    // inferior (v0.1.2 item 2).
+    // inferior (v0.1.2 item 2). It also runs the label's gdb command sequence
+    // while the inferior is stopped, so the event carries the command output
+    // and the SUT moves only afterwards (v0.1.3 item 2).
     void driveContinues()
     {
         std::unique_lock<std::mutex> lock(mutex_);
@@ -987,7 +1056,11 @@ private:
             if (driverStop_)
                 break;
             needContinue_ = false;
+            const std::string breakpointLabel = pendingBreakpointLabel_;
+            pendingBreakpointLabel_.clear();
             lock.unlock();
+            if (!breakpointLabel.empty())
+                handleBreakpoint(breakpointLabel);
             std::string error;
             if (!gdb_.command("-exec-continue", nullptr, &error, 5000)) {
                 std::lock_guard<std::mutex> relock(mutex_);
@@ -998,7 +1071,38 @@ private:
         }
     }
 
-    void push(EventKind kind, const std::string &label)
+    // Runs the commands of a label at its breakpoint, then pushes the Observed
+    // event with their console output as its note. The inferior stays stopped
+    // until the driver resumes it, after this returns.
+    void handleBreakpoint(const std::string &label)
+    {
+        std::string note;
+        {
+            std::lock_guard<std::mutex> lock(postMortemMutex_);
+            const auto it = opt_.commands.find(label);
+            if (it != opt_.commands.end()) {
+                for (const std::string &cmd : it->second) {
+                    std::string result;
+                    std::string output;
+                    std::string commandError;
+                    const bool ok = gdb_.command(cmd, &result, &commandError, 10000, &output);
+                    note += output;
+                    if (!ok) {
+                        if (!note.empty() && note.back() != '\n')
+                            note += '\n';
+                        note += "gdb-agent: command \"" + cmd + "\" failed: " + commandError + "\n";
+                    }
+                }
+            }
+        }
+        push(EventKind::Observed, label, note);
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            stoppedAtBreakpoint_ = false;
+        }
+    }
+
+    void push(EventKind kind, const std::string &label, const std::string &note = {})
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (opt_.debug)
@@ -1007,7 +1111,7 @@ private:
                          static_cast<void *>(events_), static_cast<long long>(stamp()));
         if (!events_ || (kind != EventKind::Died && !runActive_))
             return;
-        events_->push(SutEvent{kind, label, stamp()});
+        events_->push(SutEvent{kind, label, stamp(), note});
         lastEvent_ = std::chrono::steady_clock::now();
         quiescentSent_ = false;
     }
@@ -1022,7 +1126,11 @@ private:
     {
         std::unique_lock<std::mutex> lock(mutex_);
         while (!workerStop_) {
-            if (events_ && runActive_ && !dead_ && quiescenceMs_ > 0 && !quiescentSent_) {
+            // DeepSeek V4.1 Flash: a breakpoint stop is visible work, not SUT
+            // silence: never report quiescence while the agent is running the
+            // label's commands (v0.1.3 item 2).
+            if (events_ && runActive_ && !dead_ && !stoppedAtBreakpoint_ && quiescenceMs_ > 0 &&
+                !quiescentSent_) {
                 const auto quiet = std::chrono::duration_cast<std::chrono::milliseconds>(
                     std::chrono::steady_clock::now() - lastEvent_);
                 if (quiet.count() >= quiescenceMs_) {
@@ -1112,6 +1220,7 @@ private:
     bool driverStop_ = true;
     bool needContinue_ = false;
     bool stoppedAtBreakpoint_ = false;
+    std::string pendingBreakpointLabel_;  // DeepSeek V4.1 Flash: commands still to run
     std::string lastStopReason_;
     std::string lastStopSignal_;
 
@@ -1137,7 +1246,11 @@ void usage()
         << "  --arg VALUE          one argument for the SUT (repeatable)\n"
         << "  --target \"CMD...\"    program and arguments in one shell-like string\n"
         << "  --observe LABEL=SYMBOL  report a breakpoint hit as an Observed event\n"
-        << "                          (SYMBOL may be a function, file:line, or *ADDR)\n"
+        << "                          (repeatable for one label; SYMBOL may be a\n"
+        << "                          function, file:line, or *ADDR)\n"
+        << "  --command LABEL=GDB-CMD  run GDB-CMD at every breakpoint hit of LABEL and\n"
+        << "                          record its output with the event (repeatable;\n"
+        << "                          commands run in the order given)\n"
         << "  --input LABEL=TEXT   write TEXT to the SUT's stdin for LABEL (repeatable);\n"
         << "                          without a mapping the label itself is written\n"
         << "  --initial NAME       the model's initial marking this SUT starts in (start)\n"
@@ -1202,7 +1315,30 @@ bool parseOptions(int argc, char **argv, Options &opt, std::string *error)
                 *error = "the label \"" + p.first + "\" contains characters the event marker cannot carry";
                 return false;
             }
-            opt.observe[p.first] = p.second;
+            if (p.second.empty()) {
+                *error = "--observe needs LABEL=LOCATION with a non-empty location";
+                return false;
+            }
+            // DeepSeek V4.1 Flash: repeated --observe for one label are all
+            // kept; every location that resolves becomes a breakpoint (v0.1.3
+            // item 1.3).
+            opt.observe.emplace_back(p.first, p.second);
+        } else if (arg == "--command") {
+            // DeepSeek V4.1 Flash: a gdb command sequence per label, run at
+            // every breakpoint hit (v0.1.3 item 2). The command text may
+            // contain '='; only the first one separates the label.
+            const auto p = pair(value("--command"), "--command");
+            if (p.first.empty())
+                return false;
+            if (!validLabel(p.first)) {
+                *error = "the label \"" + p.first + "\" contains characters the event marker cannot carry";
+                return false;
+            }
+            if (p.second.empty()) {
+                *error = "--command needs LABEL=GDB-COMMAND with a non-empty command";
+                return false;
+            }
+            opt.commands[p.first].push_back(p.second);
         } else if (arg == "--input") {
             const auto p = pair(value("--input"), "--input");
             if (p.first.empty())
@@ -1242,6 +1378,20 @@ bool parseOptions(int argc, char **argv, Options &opt, std::string *error)
     if (opt.initial.empty()) {
         *error = "--initial needs a non-empty name";
         return false;
+    }
+    // DeepSeek V4.1 Flash: commands belong to a breakpoint, so their label
+    // must name an --observe location (v0.1.3 item 2).
+    for (const auto &entry : opt.commands) {
+        bool observed = false;
+        for (const auto &pair : opt.observe)
+            if (pair.first == entry.first) {
+                observed = true;
+                break;
+            }
+        if (!observed) {
+            *error = "commands were given for \"" + entry.first + "\" but no --observe names that label";
+            return false;
+        }
     }
     return true;
 }

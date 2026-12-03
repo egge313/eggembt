@@ -3995,3 +3995,107 @@ product version is `v0.1.2` in `src/Version.h`, `cli_test.sh`, `INSTALL.md`,
 Egge's review, commit, and push. `TODO.md~`, `SIGNATURE-AND-TIMESTAMP.md~`,
 the deleted 600 dpi figures, the untracked `publication/svg-inkscape/`, and
 the duplicate `sdf` were not touched.
+
+## 51. Update: 3 December 2026 (DeepSeek V4.1 Flash)
+
+Egge answered the four open questions in `TODO.md` and added a fifth item:
+`gdb-agent` stays installed by default, the database backend gets a
+maintenance command, one label may have several breakpoint locations, gdb
+commands may inspect or modify the SUT, and the 56-scenario CLI suite is
+fine as long as it stays under ten minutes. Item 2 asks for a gdb command
+sequence at a breakpoint, with its stdout and stderr in the run log. The
+branch is `v0.1.3`, the parent commit is `fc8b747` ("GDB support in agents.
+MariaDB backend."), and the product version is now `v0.1.3`.
+
+### Several breakpoints for one label
+
+`gdb-agent` used to keep `std::map<label, location>`. The options now hold a
+vector of pairs, so repeated `--observe LABEL=LOCATION` are all kept. Startup
+inserts every candidate and counts the successes per label. A candidate that
+gdb cannot resolve is a warning when another candidate for the same label
+resolved; it is fatal only when none did. This is the optimiser case Egge
+named: a function and a source line may not share a breakpoint. A warning
+still names the label, the location, and gdb's answer, which closes the old
+suggestion about unresolvable breakpoints. A `--command` whose label has no
+`--observe` is rejected while parsing the command line, before gdb starts.
+
+### Commands at a stop, and the event note
+
+`--command LABEL=GDB-COMMAND` is repeatable and appends to a per-label
+sequence. The parsing splits at the first `=`, so the command text itself may
+contain `=` and spaces. At a breakpoint the reader thread no longer pushes the
+`Observed` event immediately: it records the label and wakes the driver
+thread, which already owns every `-exec-continue`. The driver takes the
+post-mortem mutex, runs the label's commands in order, and captures gdb's
+`~` (console) and `&` (log) streams as the command's stdout and stderr. The
+`@` stream remains the inferior's terminal output. The event is pushed only
+after the sequence, with the captured text as its `note`; then the driver
+resumes the inferior. Commands may therefore inspect and modify the stopped
+program (`print credit`, `set var credit=42`), and they cannot race a
+post-mortem. Quiescence is suppressed while the stop is being handled, so a
+slow `bt` or `gcore` cannot turn a breakpoint into a false "SUT went silent".
+
+The note is a new optional field on `SutEvent`. It travels in the event
+message of the plug-in protocol (`"note"`), through `AgentServer` and
+`RemotePlugin`, into `CoverageDb`, and out through both run-log backends: the
+file writer puts it in the event object, and the database writer keeps it in
+the full `run_json` row. The tracker never reads it for coverage, belief, or
+a verdict, so replay stays exactly as deterministic as before. A unit test
+round-trips the protocol field and the JSON-lines event; the new
+`debugger-agent-commands` CLI scenario drives the coffee machine with one
+bogus and one real location for the same label, then runs `print credit`,
+`set var credit=42`, and `print credit` at the real breakpoint and checks
+`$1 = 1` and `$2 = 42` in the event note.
+
+### The `logs` maintenance command
+
+`eggembt logs URL [--delete] [--json FILE]` is the database maintenance
+surface Egge asked for. `RunLogIO` gained `listRunLogs()` and
+`deleteRunLog()`; both reuse the existing URL parser and client. The listing
+joins `eggembt_logs` to `eggembt_runs` to show each name's run count beside
+its creation time and graph fingerprint, and a database whose schema was
+never created is an empty list rather than an error. A log named in the URL
+narrows the listing. `--delete` requires that explicit name: `RunLogUrl` now
+records `explicitLog`, so a URL that omits the log (and therefore means
+`default`) cannot delete anything. Deletion removes the log row and lets
+`ON DELETE CASCADE` remove its runs; a missing log exits 2, a connection or
+schema failure exits 3. `--json FILE` writes the listing, or the deleted name
+and run count, for scripts. `tests/mariadb_test.sh` gained two checks: one
+lists the logs and filters by name, and one deletes a populated log, verifies
+that the cascade removed its runs, and refuses both the implicit default and
+a missing name.
+
+### Tests and documentation
+
+The suite is 21 CTest entries: 19 unit suites with 332 tests, `cli_test.sh`
+with 57 scenarios, and `mariadb_test.sh` with 12 checks. All 21 entries
+passed in 67.2 seconds on this machine; the CLI suite took 27.6 seconds and
+the database test 2.6. The new unit assertions are in `tst_remote` (protocol
+note) and `tst_runlogio` (event note and `explicitLog`); they do not add a
+test executable, so the unit count stays 332.
+
+`README.md` has the v0.1.3 section and the `logs` line in its synopsis.
+`userdoc.md` documents repeated `--observe`, `--command`, the event note, and
+the maintenance command in §8.2, §8.3, and §10.5. `INSTALL.md` names the new
+options, the `logs` command, and the 57-scenario suite.
+`docs/PLUGIN_PROTOCOL.md` documents the optional `note` field and states that
+it is evidence, not semantics.
+
+### The publication
+
+Egge updated `publication/kettunen2026.tex` and its PDF before this round: a
+new section heading for the ant example, two paragraphs on rare transitions
+as a temporary process move, and Appendix I with the timestamp and signature
+record. Those changes were kept. The version and date references now say
+`v0.1.3` and 3 December 2026, and a new subsection in the implementation
+chapter places the debugger agent, the per-event note, the MariaDB backend,
+and the `logs` command with respect to the formal model. The PDF was rebuilt
+with TeX Live 2025 (pdflatex, bibtex, pdflatex twice) and is now 35 pages.
+The build succeeds; the only overfull boxes are a few lines inside Egge's
+verbatim Appendix I, which were left untouched.
+
+### What remains
+
+Egge's review, commit, and push. `TODO.md~`, `SIGNATURE-AND-TIMESTAMP.md~`,
+the lock file, the duplicate file-server source, and the untracked
+`publication/svg-inkscape/` were not touched.

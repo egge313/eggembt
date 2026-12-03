@@ -75,6 +75,7 @@ struct ProtocolMessage {
     // event
     EventKind kind = EventKind::Observed;
     std::string label;          // event, stimulate
+    std::string note;           // event: optional agent annotation, recorded but not interpreted
     std::int64_t timestampMs = 0;
     // DeepSeek V4.1 Flash: per-run event number (0, 1, 2, ...), and whether the
     // agent is holding the SUT at this event until an ack for this number.

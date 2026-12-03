@@ -54,7 +54,7 @@ hasnt() { ! grep -q -- "$1" "$TMP/out" || fail "output unexpectedly has \"$1\"";
 
 begin version
 # DeepSeek V4.1 Flash: the version follows the git branch (doku section 20).
-run 0 "$EGGEMBT" version && has "^eggembt v0[.]1[.]2$"
+run 0 "$EGGEMBT" version && has "^eggembt v0[.]1[.]3$"
 
 # GLM-5.3-Flash: the credits, byte for byte as Egge asked for them.
 begin credits
@@ -689,6 +689,34 @@ if [ -n "$GDB_AGENT" ] && [ -x "$GDB_AGENT" ] && [ -n "$GDB_DEMO_SUT" ] && [ -x 
         grep -q "coffee-machine.cpp" "$TMP/core.out" \
             || fail "the core backtrace does not name the SUT source"
     fi
+else
+    echo "skipped: GDB_AGENT or GDB_DEMO_SUT not set"
+fi
+
+begin debugger-agent-commands
+# DeepSeek V4.1 Flash: v0.1.3 -- several --observe locations may name one
+# label, a failed candidate is a warning when another one resolved, and a
+# --command sequence runs at the breakpoint with its output recorded in the
+# Observed event's note. The second print proves that set var changed the SUT.
+if [ -n "$GDB_AGENT" ] && [ -x "$GDB_AGENT" ] && [ -n "$GDB_DEMO_SUT" ] && [ -x "$GDB_DEMO_SUT" ]; then
+    mkdir -p "$TMP/cores-cmd"
+    GDB_CMDS="$GDB_AGENT --program $GDB_DEMO_SUT --dump-dir $TMP/cores-cmd"
+    GDB_CMDS="$GDB_CMDS --observe coffee.served=no_such_function"
+    GDB_CMDS="$GDB_CMDS --observe coffee.served=brew_coffee"
+    GDB_CMDS="$GDB_CMDS --command coffee.served=print\ credit"
+    GDB_CMDS="$GDB_CMDS --command coffee.served=set\ var\ credit=42"
+    GDB_CMDS="$GDB_CMDS --command coffee.served=print\ credit"
+    GDB_CMDS="$GDB_CMDS --input coin=coin --input brew=brew --input crash=crash"
+    run 0 "$EGGEMBT" run "$GDB_MODEL" --agent "$GDB_CMDS" --quiescence 400 \
+        --seed 3 --max-runs 1 --log "$TMP/gdb-cmd.jsonl" --no-color \
+        && has "gdb-agent: warning: breakpoint for \"coffee.served\" at no_such_function not set" \
+        && has "run 1    sut_crashed"
+    grep '"label":"coffee.served"' "$TMP/gdb-cmd.jsonl" | grep -qF '$1 = 1' \
+        || fail "the breakpoint command output is not in the run log"
+    grep '"label":"coffee.served"' "$TMP/gdb-cmd.jsonl" | grep -qF '$2 = 42' \
+        || fail "the second breakpoint command did not see the modified value"
+    run 2 "$GDB_AGENT" --program "$GDB_DEMO_SUT" --command "coffee.served=print credit" \
+        && has "no --observe names that label"
 else
     echo "skipped: GDB_AGENT or GDB_DEMO_SUT not set"
 fi

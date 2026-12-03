@@ -594,3 +594,79 @@ platforms, and a style rule that no test can enforce. None of them blocks
 this release.
 
 `TODO.md~` was not touched.
+
+# Suggestions after v0.1.3 (3 December 2026)
+
+The four open questions are answered and item 2 is implemented. The next
+round's suggestions are about making the new surfaces safe and visible, not
+about adding more mechanics.
+
+## IMPORTANT: show the event notes in `report`
+
+The breakpoint commands' output is in the run log, but `report --runs` and
+`report --trace N` still print only the chain of labels. A user who wants the
+evidence has to open the JSON by hand. Add a `report --notes` view, or make
+`--trace N` print each event's note under the chain, indented and with a
+clear `note:` prefix. The log already carries the data, so this is a display
+change only; it would make the gdb feature usable without a JSON reader.
+
+## IMPORTANT: bound the note and say so
+
+A gdb command such as `bt full` or `info locals` can produce megabytes in one
+event. The file backend writes it into one JSON line, and the database keeps
+it in `run_json`; both are correct, but neither warns. Decide whether a note
+has a size limit, truncate with an explicit marker, and document the limit.
+A campaign with a command at a hot breakpoint can otherwise grow the log much
+faster than the runs themselves.
+
+## IMPORTANT: a dry run for `logs --delete`
+
+Deletion is irreversible and currently prints only after the rows are gone.
+A `--dry-run` that shows the log, its run count, and the database would let a
+careful user check the URL before the destructive call. A `--yes` guard is
+optional; the explicit log name is already a good safety property, and a dry
+run complements it without adding a prompt for scripts.
+
+## Consider deduplicating identical locations
+
+`--observe LABEL=SYMBOL` repeated with the same symbol now creates two
+breakpoints for one label. gdb reported one stop in the tested case, but the
+intent is unclear. Deduplicate exact `(label, location)` pairs with a warning,
+and consider warning when two distinct candidates resolve to the same address,
+because only one of them will normally report.
+
+## Schema migration is now more urgent
+
+The earlier suggestion stands and matters more with `logs --delete`: the table
+layout still has no version marker. A future column or constraint change
+needs either a migration story or an explicit statement that the tables are
+recreated. The maintenance command makes users treat the database as durable,
+so the schema should be explicit about what a future release will do.
+
+## The publication's Appendix I typesetting
+
+The rebuilt 35-page PDF succeeds, but a few verbatim lines in Egge's Appendix
+I are overfull. The text was not changed. If the appendix is meant to be a
+literal transcript, `fancyvrb` with `breaklines` would wrap the lines without
+altering a character; if the proof is meant to be copied from the PDF, a
+wider verbatim measure is the alternative. This is cosmetic, not a build
+failure.
+
+## Smaller notes
+
+- The `logs` listing prints the graph fingerprint in full; a short prefix
+  would be easier to scan, with `--json` keeping the full value.
+- `logs` uses the log count in `(N log(s))`; the singular could read
+  `(1 log)` without extra machinery.
+- The gdb agent's help says commands run at "every breakpoint hit"; it might
+  also say that a command which resumes the inferior (`continue`, `run`) is
+  not supported, because the driver owns the resume.
+- A test could pin the exact warning text for an unresolved candidate, not
+  only its presence, so the message cannot drift silently.
+
+## Bottom line
+
+v0.1.3 is mechanically complete: 21 CTest entries, 332 unit tests, 57 CLI
+scenarios, 12 database checks, and a 35-page publication. The remaining risks
+are output volume from gdb commands, the irreversibility of deletion, and the
+fact that the evidence in a note is not yet visible in the report.

@@ -67,9 +67,10 @@ scenario's name):
     EGGEMBT=$PWD/build/eggembt EXAMPLES=$PWD/examples \
         REF_AGENT=$PWD/build/ref-agent sh cli_test.sh
 
-It ends with `56 tests, 0 failure(s)`; without `REF_AGENT` set, the
+It ends with `57 tests, 0 failure(s)`; without `REF_AGENT` set, the
 reference-agent scenario is skipped and announced as such, and without
-`GDB_AGENT` and `GDB_DEMO_SUT` the debugger scenario is skipped the same way.
+`GDB_AGENT` and `GDB_DEMO_SUT` the debugger scenarios are skipped the same
+way.
 Both invocations assume the source tree is the working directory, because the
 tests read `examples/`.
 
@@ -106,7 +107,7 @@ user-local install, add this to `~/.profile` or `~/.bashrc`:
 
 Then check the version:
 
-    eggembt version            # eggembt v0.1.2
+    eggembt version            # eggembt v0.1.3
 
 The version follows the git branch and lives in `src/Version.h` only; there is
 no configure-time version to pass. Nothing else is installed — no libraries,
@@ -142,8 +143,16 @@ hand):
         --quiescence 400 --max-runs 1
 
 The run ends `sut_crashed`, and the report names the signal and the SUT source
-line. `gdb-agent --help` lists the mappings (`--observe`, `--input`,
-`--exit`, `--dump-dir`).
+line. `gdb-agent --help` lists the mappings (`--observe`, `--command`,
+`--input`, `--dump-dir`). Both `--observe` and `--command` are repeatable;
+`--observe` may name several locations for one label, and every
+`--command LABEL=GDB-CMD` runs at that label's breakpoint and records its
+output in the event's note in the run log.
+
+To inspect the named logs of a MariaDB database without an SQL client,
+`eggembt logs URL` lists them, and `eggembt logs URL/LOG --delete` removes
+one together with its runs. The log must be named explicitly for deletion;
+a URL without a log means `default`, and that implicit target is refused.
 
 ## Where files are written
 

@@ -57,6 +57,10 @@
 // optimised, uninstrumented programs), MariaDB run-log storage beside the file
 // backend, the Oxford comma in the living documents, and a precise Markov
 // statement for the colony's randomness (journal §50).
+//
+// v0.1.3 (3 December 2026): database log maintenance (`logs`), several
+// breakpoint locations per label, and repeatable gdb command sequences whose
+// console output is recorded with the observed event (journal §51).
 #pragma once
 
-#define EGGEMBT_VERSION "v0.1.2"
+#define EGGEMBT_VERSION "v0.1.3"

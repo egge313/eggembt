@@ -1295,6 +1295,7 @@ Commands:
   explore MODEL    explore the reachability graph: deadlocks, livelocks, Graphviz output
   run MODEL        test a system (an agent, or the built-in simulator) against the model
   report MODEL     replay a run log and show the coverage reached so far
+  logs URL         list the named run logs in a MariaDB database, or delete one
   diff OLD NEW     compare two specification versions and report what changed
   compare MODEL    mutual overlap of two run logs' coverage (Jaccard, CSV for plots)
   export MODEL     write the model as standard PNML, with the eggembt extras as comments
@@ -1340,7 +1341,16 @@ contradicted the model or hung.
 is an agent whose instrumentation is gdb itself, not a wrapper's own reports.
 It starts the SUT under gdb, maps the model's labels to breakpoints
 (`--observe coffee.served=brew_coffee`), and turns each breakpoint stop into
-an `Observed` event. `--input coin=coin` writes a stimulus to the SUT's
+an `Observed` event. `--observe` may be repeated for one label, so a function
+and a source line that the optimiser kept apart are both set; a candidate
+that does not resolve is a warning as long as another candidate for that
+label did. `--command LABEL=GDB-COMMAND` adds a gdb command that runs at every
+breakpoint hit of the label, in the order given: `print credit`,
+`set var credit=42`, `bt`, and any other console command work. The SUT stays
+stopped while they run, and their console output (gdb's stdout and stderr)
+becomes the event's `note` in the run log; only then does the driver resume
+the inferior. The commands may inspect or modify the SUT, so a breakpoint can
+do more than observe. `--input coin=coin` writes a stimulus to the SUT's
 terminal (a pty), and `--stdout-events` reports the SUT's own lines as events.
 A signal stop becomes a `Died` event, and the post-mortem is
 collected with gdb: the stack (`-stack-list-frames`) plus a real core file
@@ -1488,7 +1498,8 @@ Output:
 | `--no-color` | plain text |
 
 A run log is a file or a **named log in a MariaDB database**. The same URL
-works with `run --log`, `report --log`, `compare`, and `--reuse-log`:
+works with `run --log`, `report --log`, `compare`, `--reuse-log`, and the
+`logs` maintenance command:
 
     mariadb://[user[:password]@]host[:port]/database[/log][?socket=PATH]
 
@@ -1503,6 +1514,16 @@ asks in SQL ("which runs crashed?", "which spec version?") are answerable
 without parsing the JSON. A password is redacted from every message, and
 without libmariadb the URL is refused with a clear message while files work
 unchanged.
+
+**Maintenance without SQL.** `eggembt logs URL [--delete] [--json FILE]` lists
+the named logs and keeps the client out of the daily loop. Without a log in
+the URL it shows every log in the database with its run count, creation time,
+and graph fingerprint; a log in the URL narrows the listing to that one.
+`--delete` removes the log named in the URL and, through the schema's
+`ON DELETE CASCADE`, every run stored in it. The log must be named explicitly:
+a URL that merely omits the log would mean `default`, and that is refused, so
+a typo cannot delete the wrong log. `--json FILE` writes the listing, or the
+deleted name and its run count, for scripts.
 
 Inspection (`report` only; §10.5):
 
@@ -2205,6 +2226,13 @@ A long run keeps its last 20 steps and says so (`... > pin.accepted ...
 parentheses. The steps come from the log, so an event run shows its events
 instead of a path. Asking for a run the log does not have prints
 `the log has 4 run(s), no run 99` and is not an error.
+
+An event may carry a **note**, free text the agent attached to it. The gdb
+agent puts the stdout and stderr of its breakpoint commands there (§8.2), so
+the evidence behind an observation stays beside that observation in the run
+log. The tracker ignores the note for tracking and replay; the file backend
+and the MariaDB backend both keep it with the event, and the full JSON of a
+run preserves it verbatim.
 
 `report --json FILE` writes `runs_replayed`, `coverage` and
 `fixed_disproved`: the fixed claims the recorded spontaneous crashes

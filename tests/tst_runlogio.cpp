@@ -157,8 +157,9 @@ struct TstRunLogIO {
 
         PersistedRun run;
         run.initialMarking = "start";
-        run.events = {SutEvent{EventKind::Stimulated, "door.open", 0}, SutEvent{EventKind::Observed, "door.opened", 1250},
-                      SutEvent{EventKind::Quiescent, {}, 9000}};
+        run.events = {SutEvent{EventKind::Stimulated, "door.open", 0, {}},
+                      SutEvent{EventKind::Observed, "door.opened", 1250, "$1 = 42\n"},
+                      SutEvent{EventKind::Quiescent, {}, 9000, {}}};
         run.outcome = RunOutcome::Deviation;
         run.detail = "missing output";
 
@@ -178,6 +179,10 @@ struct TstRunLogIO {
         T_COMPARE(back.events[0].label, std::string("door.open"));
         T_COMPARE(back.events[0].timestampMs, std::int64_t(0));
         T_COMPARE(back.events[1].timestampMs, std::int64_t(1250));
+        // DeepSeek V4.1 Flash: an agent annotation survives the round trip
+        // (v0.1.3 item 2); an event without one stays empty.
+        T_COMPARE(back.events[1].note, std::string("$1 = 42\n"));
+        T_COMPARE(back.events[0].note, std::string());
         T_COMPARE(back.events[2].timestampMs, std::int64_t(9000));
         T_COMPARE(back.events[2].kind, EventKind::Quiescent);
         T_VERIFY(back.events[2].label.empty());
@@ -302,6 +307,9 @@ struct TstRunLogIO {
         T_COMPARE(u.port, 3307u);
         T_COMPARE(u.database, std::string("specs"));
         T_COMPARE(u.log, std::string("nightly/runs"));
+        // DeepSeek V4.1 Flash: the URL named its log, so maintenance may
+        // delete it (v0.1.3 item 1.2).
+        T_VERIFY(u.explicitLog);
         T_COMPARE(u.socket, std::string("/tmp/my.sock"));
         // The password never appears in the display name.
         T_VERIFY(u.display.find("s3cr") == std::string::npos);
@@ -317,7 +325,15 @@ struct TstRunLogIO {
         T_COMPARE(u.port, 3306u);
         T_COMPARE(u.database, std::string("specs"));
         T_COMPARE(u.log, std::string("default"));
+        // DeepSeek V4.1 Flash: no log was named, so "default" is implicit and
+        // must never be deleted by a URL that merely omits the log.
+        T_VERIFY(!u.explicitLog);
         T_COMPARE(u.display, std::string("mariadb://localhost/specs/default"));
+
+        u = parseRunLogUrl("mariadb://localhost/specs/");
+        T_VERIFY2(u.valid, minitest::cstr(u.error));
+        T_COMPARE(u.log, std::string("default"));
+        T_VERIFY(!u.explicitLog);
 
         u = parseRunLogUrl("mariadb://[::1]:3307/db/log");
         T_VERIFY2(u.valid, minitest::cstr(u.error));

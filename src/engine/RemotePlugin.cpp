@@ -46,7 +46,7 @@ void RemotePlugin::onLine(const std::shared_ptr<Shared> &shared, const std::stri
             // acknowledgeEvent() answer with the number the agent knows.
             std::uint64_t qseq = 0;
             const bool pushed =
-                queue->push(SutEvent{m.kind, m.label, m.timestampMs}, &qseq, m.syncEvent)
+                queue->push(SutEvent{m.kind, m.label, m.timestampMs, m.note}, &qseq, m.syncEvent)
                 == EventQueue::PushResult::Ok;
             std::lock_guard<std::mutex> lock(shared->mutex);
             if (pushed && m.syncEvent && shared->events == queue)

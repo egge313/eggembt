@@ -43,6 +43,11 @@ std::string runLine(const PersistedRun &r)
             eo.set("kind", JsonValue::string(toString(e.kind)));
             if (!e.label.empty())
                 eo.set("label", JsonValue::string(e.label));
+            // DeepSeek V4.1 Flash: an agent annotation travels with its event,
+            // so a debugger command's output survives in the run log (v0.1.3
+            // item 2). It is free text and never parsed by the tracker.
+            if (!e.note.empty())
+                eo.set("note", JsonValue::string(e.note));
             if (e.timestampMs != 0)
                 eo.set("t", JsonValue::number(static_cast<double>(e.timestampMs)));
             events.push(eo);
@@ -140,6 +145,7 @@ bool runFromJson(const JsonValue &o, PersistedRun &r, std::string *err)
                 return false;
             }
             e.label = stringOf(ev, "label");
+            e.note = stringOf(ev, "note");  // DeepSeek V4.1 Flash: agent annotation
             if (const JsonValue *t = ev.find("t"))
                 e.timestampMs = static_cast<std::int64_t>(t->asNumber());
             r.events.push_back(std::move(e));
@@ -427,6 +433,104 @@ RunLogReadResult readRunLog(const std::string &path)
             return result;
         }
         result.contents.runs.push_back(std::move(run));
+    }
+    result.ok = true;
+    return result;
+}
+
+// DeepSeek V4.1 Flash: list the named logs of a database (v0.1.3 item 1.2).
+// The left join counts the runs of each log without a second query per row; a
+// database where the schema was never created simply has no logs.
+RunLogListResult listRunLogs(const std::string &path)
+{
+    RunLogListResult result;
+    RunLogUrl url;
+    MariaDb db;
+    std::string error;
+    if (!connectLog(path, &url, &db, &error)) {
+        result.error = error;
+        return result;
+    }
+
+    std::string sql =
+        "SELECT l.name, l.graph, DATE_FORMAT(l.created_at, '%Y-%m-%d %H:%i:%s'), COUNT(r.seq)"
+        " FROM eggembt_logs l LEFT JOIN eggembt_runs r ON r.log_name = l.name";
+    if (url.explicitLog)
+        sql += " WHERE l.name=" + db.literal(url.log);
+    sql += " GROUP BY l.name, l.graph, l.created_at ORDER BY l.name";
+
+    std::vector<std::vector<std::string>> rows;
+    if (!db.select(sql, &rows, &error)) {
+        if (db.lastErrorWasMissingTable()) {
+            result.ok = true;
+            result.schemaMissing = true;
+            return result;
+        }
+        result.error = url.display + ": " + error;
+        return result;
+    }
+    for (const std::vector<std::string> &row : rows) {
+        if (row.size() < 4)
+            continue;
+        RunLogInfo info;
+        info.name = row[0];
+        info.graph = row[1];
+        info.createdAt = row[2];
+        info.runs = std::strtoull(row[3].c_str(), nullptr, 10);
+        result.logs.push_back(std::move(info));
+    }
+    result.ok = true;
+    return result;
+}
+
+// DeepSeek V4.1 Flash: delete one explicitly named log (v0.1.3 item 1.2). The
+// schema's ON DELETE CASCADE removes its runs with it.
+RunLogDeleteResult deleteRunLog(const std::string &path)
+{
+    RunLogDeleteResult result;
+    RunLogUrl url;
+    MariaDb db;
+    std::string error;
+    if (!connectLog(path, &url, &db, &error)) {
+        result.error = error;
+        return result;
+    }
+    if (!url.explicitLog) {
+        result.error = "a log to delete must be named in the URL, for example mariadb://HOST/DATABASE/LOG";
+        return result;
+    }
+
+    const std::string logName = db.literal(url.log);
+    std::vector<std::vector<std::string>> rows;
+    if (!db.select("SELECT name FROM eggembt_logs WHERE name=" + logName, &rows, &error)) {
+        if (db.lastErrorWasMissingTable()) {
+            result.missing = true;
+            result.error = "no run log named \"" + url.log + "\" in " + url.display;
+            return result;
+        }
+        result.error = url.display + ": " + error;
+        return result;
+    }
+    if (rows.empty()) {
+        result.missing = true;
+        result.error = "no run log named \"" + url.log + "\" in " + url.display;
+        return result;
+    }
+    if (!db.select("SELECT COUNT(*) FROM eggembt_runs WHERE log_name=" + logName, &rows, &error)) {
+        result.error = url.display + ": " + error;
+        return result;
+    }
+    if (!rows.empty() && !rows[0].empty())
+        result.runs = std::strtoull(rows[0][0].c_str(), nullptr, 10);
+
+    if (!db.exec("DELETE FROM eggembt_logs WHERE name=" + logName, &error)) {
+        if (db.lastErrorWasMissingTable()) {
+            result.missing = true;
+            result.error = "no run log named \"" + url.log + "\" in " + url.display;
+            return result;
+        }
+        result.error = url.display + ": " + error;
+        return result;
     }
     result.ok = true;
     return result;

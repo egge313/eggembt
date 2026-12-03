@@ -38,4 +38,8 @@ int cmdExport(const std::vector<std::string> &args, std::ostream &out, std::ostr
 // format, so a PNML net can be annotated for testing (doku section 40).
 int cmdImport(const std::vector<std::string> &args, std::ostream &out, std::ostream &err);
 
+// DeepSeek V4.1 Flash: database maintenance without the SQL client (v0.1.3
+// item 1.2): list the named run logs, or delete one named in the URL.
+int cmdLogs(const std::vector<std::string> &args, std::ostream &out, std::ostream &err);
+
 }  // namespace cli

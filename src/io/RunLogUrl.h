@@ -29,6 +29,10 @@ struct RunLogUrl {
     unsigned port = 3306;
     std::string database;
     std::string log;
+    // DeepSeek V4.1 Flash: true when the URL named the log itself rather than
+    // falling back to "default" (v0.1.3). Destructive maintenance refuses an
+    // implicit default, so no command can delete a log the user did not name.
+    bool explicitLog = false;
     std::string socket;
     std::string display;  // password redacted
 };

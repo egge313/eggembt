@@ -239,6 +239,7 @@ RunLogUrl parseRunLogUrl(const std::string &url)
     if (!percentDecode(rawDatabase, &out.database, &out.error) ||
         !percentDecode(rawLog, &out.log, &out.error))
         return out;
+    out.explicitLog = !out.log.empty();  // DeepSeek V4.1 Flash: v0.1.3
     if (out.log.empty())
         out.log = kDefaultLog;
 

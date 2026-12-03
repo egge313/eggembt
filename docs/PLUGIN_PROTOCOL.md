@@ -191,10 +191,14 @@ the campaign (three aborted runs in a row by default).
 | `t`     | no       | capture timestamp in milliseconds, from your own clock; the tracker only compares timestamps within one run |
 | `seq`   | no       | event number within the run, starting at 0, increasing by one for every event; an `ack` names it |
 | `sync`  | no       | `true`: the agent is holding the SUT at this event until the `ack` for this `seq` arrives |
+| `note`  | no       | free text recorded with the event: the agent's evidence, never interpreted by the tracker |
 
 An agent that holds the SUT sends `seq` on every event of the run, so the
 tracker and the agent number the stream the same way; the second line above is
-the synchronized form of the first.
+the synchronized form of the first. A `note` is for the record, not for the
+model: it travels into the run log beside the event and survives replay, but
+it affects no coverage, belief, or verdict. The `gdb-agent` uses it for the
+stdout and stderr of the gdb commands it runs at a breakpoint.
 
 Rules that matter more than the fields:
 

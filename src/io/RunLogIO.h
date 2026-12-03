@@ -46,6 +46,37 @@ struct RunLogReadResult {
 // the database (v0.1.2 item 3). Both backends return the same contents.
 RunLogReadResult readRunLog(const std::string &path);
 
+// DeepSeek V4.1 Flash: database maintenance (v0.1.3 item 1.2). A URL that
+// names a log in its path limits the listing to it; `--delete` requires such
+// an explicit name, so the implicit "default" can never be destroyed by a
+// typo. Both helpers only speak to a `mariadb://` URL.
+struct RunLogInfo {
+    std::string name;
+    std::string graph;
+    std::string createdAt;
+    unsigned long long runs = 0;
+};
+
+struct RunLogListResult {
+    bool ok = false;
+    // The schema has not been created in this database: there are no logs yet,
+    // which is an empty list, not an error.
+    bool schemaMissing = false;
+    std::string error;
+    std::vector<RunLogInfo> logs;
+};
+
+RunLogListResult listRunLogs(const std::string &path);
+
+struct RunLogDeleteResult {
+    bool ok = false;
+    bool missing = false;  // no such log (or no schema yet)
+    std::string error;
+    unsigned long long runs = 0;
+};
+
+RunLogDeleteResult deleteRunLog(const std::string &path);
+
 class RunLogWriter {
 public:
     RunLogWriter();
