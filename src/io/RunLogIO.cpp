@@ -4,8 +4,10 @@
 #include "io/MariaDb.h"
 #include "io/RunLogUrl.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
+#include <map>
 #include <sstream>
 #include <system_error>
 
@@ -53,6 +55,22 @@ std::string runLine(const PersistedRun &r)
             events.push(eo);
         }
         o.set("events", events);
+    }
+
+    // DeepSeek V4.1 Flash: every certainly credited transition visit, with
+    // the event interval that carried it (v0.1.4 item 5). An old log has no
+    // such array and still replays exactly.
+    if (!r.timings.empty()) {
+        JsonValue timings = JsonValue::array();
+        for (const PersistedTransitionTiming &t : r.timings) {
+            JsonValue to = JsonValue::object();
+            to.set("transition", JsonValue::string(t.transition));
+            to.set("ms", JsonValue::number(static_cast<double>(t.durationMs)));
+            if (!t.measured)
+                to.set("measured", JsonValue::boolean(false));
+            timings.push(std::move(to));
+        }
+        o.set("timings", timings);
     }
 
     o.set("outcome", JsonValue::string(toString(r.outcome)));
@@ -155,6 +173,17 @@ bool runFromJson(const JsonValue &o, PersistedRun &r, std::string *err)
     if (!parseOutcome(stringOf(o, "outcome"), r.outcome)) {
         *err = "missing or unknown \"outcome\"";
         return false;
+    }
+    // DeepSeek V4.1 Flash: transition visit statistics (v0.1.4 item 5).
+    if (const JsonValue *timings = o.find("timings")) {
+        for (const JsonValue &tv : timings->items()) {
+            PersistedTransitionTiming rec;
+            rec.transition = stringOf(tv, "transition");
+            if (const JsonValue *ms = tv.find("ms"))
+                rec.durationMs = static_cast<std::uint64_t>(ms->asNumber());
+            rec.measured = !(tv.find("measured") && !tv.find("measured")->asBool());
+            r.timings.push_back(std::move(rec));
+        }
     }
     r.detail = stringOf(o, "detail");
     r.note = stringOf(o, "note");
@@ -267,6 +296,23 @@ constexpr const char *kSchema[] = {
     " PRIMARY KEY (log_name, seq),"
     " CONSTRAINT eggembt_runs_log FOREIGN KEY (log_name)"
     "   REFERENCES eggembt_logs(name) ON DELETE CASCADE"
+    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+
+    // DeepSeek V4.1 Flash: per-run transition statistics (v0.1.4 item 5).
+    // One row per transition and run, so a weekly report is a GROUP BY over
+    // visits and measured durations; deleting a run or log cascades.
+    "CREATE TABLE IF NOT EXISTS eggembt_transitions ("
+    " log_name VARCHAR(191) NOT NULL,"
+    " seq BIGINT UNSIGNED NOT NULL,"
+    " transition_id VARCHAR(255) NOT NULL,"
+    " visits BIGINT UNSIGNED NOT NULL,"
+    " measured BIGINT UNSIGNED NOT NULL,"
+    " total_ms BIGINT UNSIGNED NOT NULL,"
+    " min_ms BIGINT UNSIGNED NOT NULL,"
+    " max_ms BIGINT UNSIGNED NOT NULL,"
+    " PRIMARY KEY (log_name, seq, transition_id),"
+    " CONSTRAINT eggembt_transitions_run FOREIGN KEY (log_name, seq)"
+    "   REFERENCES eggembt_runs(log_name, seq) ON DELETE CASCADE"
     ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"};
 
 bool connectLog(const std::string &path, RunLogUrl *url, MariaDb *db, std::string *error)
@@ -536,6 +582,52 @@ RunLogDeleteResult deleteRunLog(const std::string &path)
     return result;
 }
 
+TransitionStatsResult listTransitionStats(const std::string &path)
+{
+    TransitionStatsResult result;
+    RunLogUrl url;
+    MariaDb db;
+    std::string error;
+    if (!connectLog(path, &url, &db, &error)) {
+        result.error = error;
+        return result;
+    }
+
+    std::string sql =
+        "SELECT transition_id, SUM(visits), SUM(measured), SUM(total_ms),"
+        " COALESCE(MIN(CASE WHEN measured > 0 THEN min_ms END), 0),"
+        " COALESCE(MAX(CASE WHEN measured > 0 THEN max_ms END), 0)"
+        " FROM eggembt_transitions";
+    if (url.explicitLog)
+        sql += " WHERE log_name=" + db.literal(url.log);
+    sql += " GROUP BY transition_id ORDER BY SUM(visits) DESC, transition_id";
+
+    std::vector<std::vector<std::string>> rows;
+    if (!db.select(sql, &rows, &error)) {
+        if (db.lastErrorWasMissingTable()) {
+            result.ok = true;
+            result.schemaMissing = true;
+            return result;
+        }
+        result.error = url.display + ": " + error;
+        return result;
+    }
+    for (const std::vector<std::string> &row : rows) {
+        if (row.size() < 6)
+            continue;
+        TransitionStat stat;
+        stat.transition = row[0];
+        stat.visits = std::strtoull(row[1].c_str(), nullptr, 10);
+        stat.measured = std::strtoull(row[2].c_str(), nullptr, 10);
+        stat.totalMs = std::strtoull(row[3].c_str(), nullptr, 10);
+        stat.minMs = std::strtoull(row[4].c_str(), nullptr, 10);
+        stat.maxMs = std::strtoull(row[5].c_str(), nullptr, 10);
+        result.stats.push_back(std::move(stat));
+    }
+    result.ok = true;
+    return result;
+}
+
 RunLogWriter::RunLogWriter() = default;
 
 RunLogWriter::~RunLogWriter()
@@ -721,6 +813,61 @@ bool RunLogWriter::append(const PersistedRun &run, std::string *error)
             if (error)
                 *error = dbDisplay_ + ": " + err;
             return false;
+        }
+
+        // DeepSeek V4.1 Flash: aggregate the run's certainly credited
+        // transition visits into one row per transition (v0.1.4 item 5).
+        // `measured` counts the visits whose event interval was known;
+        // total/min/max cover only those, so an unmeasured visit never
+        // pulls the average toward zero.
+        struct Agg {
+            std::uint64_t visits = 0;
+            std::uint64_t measured = 0;
+            std::uint64_t total = 0;
+            std::uint64_t min = 0;
+            std::uint64_t max = 0;
+        };
+        std::map<std::string, Agg> stats;
+        for (const PersistedTransitionTiming &timing : run.timings) {
+            if (!MariaDb::storable(timing.transition)) {
+                if (error)
+                    *error = dbDisplay_ + ": a transition id contains a NUL byte and cannot be stored";
+                return false;
+            }
+            Agg &a = stats[timing.transition];
+            ++a.visits;
+            if (timing.measured) {
+                if (a.measured == 0) {
+                    a.min = timing.durationMs;
+                    a.max = timing.durationMs;
+                } else {
+                    a.min = std::min(a.min, timing.durationMs);
+                    a.max = std::max(a.max, timing.durationMs);
+                }
+                ++a.measured;
+                a.total += timing.durationMs;
+            }
+        }
+        if (!stats.empty()) {
+            std::string insert = "INSERT INTO eggembt_transitions"
+                                 " (log_name, seq, transition_id, visits, measured, total_ms, min_ms, max_ms)"
+                                 " VALUES ";
+            bool first = true;
+            for (const auto &entry : stats) {
+                if (!first)
+                    insert += ", ";
+                first = false;
+                const Agg &a = entry.second;
+                insert += "(" + db_->literal(dbLogName_) + ", " + std::to_string(dbNextSeq_) + ", "
+                          + db_->literal(entry.first) + ", " + std::to_string(a.visits) + ", "
+                          + std::to_string(a.measured) + ", " + std::to_string(a.total) + ", "
+                          + std::to_string(a.min) + ", " + std::to_string(a.max) + ")";
+            }
+            if (!db_->exec(insert, &err)) {
+                if (error)
+                    *error = dbDisplay_ + ": " + err;
+                return false;
+            }
         }
         ++dbNextSeq_;
         return true;

@@ -35,7 +35,11 @@ inline constexpr RunId kNoRun = 0xFFFFFFFFu;
 enum class RunOutcome {
     Open,          // run in progress
     Completed,     // ended normally (target marking reached or tester stopped)
-    Deadlock,
+    // DeepSeek V4.1 Flash: the SUT stayed silent in a model deadlock
+    // (v0.1.4 item 8). The model's own deadlocks keep that name; only the
+    // run-time outcome is called quiescence, because the silence may also be
+    // a slow operation or too tight a timer. Legacy logs say "deadlock".
+    Quiescence,
     Livelock,
     ErrorReached,  // ended in an error marking
     Deviation,     // SUT behaved in a way the specification does not allow
@@ -55,6 +59,19 @@ struct ElementCoverage {
 struct RunStep {
     EdgeId edge;
     StateId target;
+};
+
+// DeepSeek V4.1 Flash: one certainly credited transition visit and how long
+// the event interval that carried it lasted (v0.1.4 item 5). `measured` is
+// false when the visit was credited without an event clock (a silent step
+// resolved only by a settle, a replay, or the first event of a run). The
+// duration is the interval between the event that last moved the SUT and the
+// event that identified this step, so it includes transport and timer grain;
+// it is an upper bound on the firing time, not a profiler sample.
+struct TransitionTiming {
+    TransitionIndex transition = kNoTransition;
+    std::uint64_t durationMs = 0;
+    bool measured = false;
 };
 
 // A post-mortem collected during a run.
@@ -110,6 +127,11 @@ struct RunRecord {
     // although their edge stayed ambiguous.
     std::vector<StateId> states;
     std::vector<TransitionIndex> transitions;
+
+    // DeepSeek V4.1 Flash: aligned one-to-one with `transitions`; the
+    // database aggregates these into per-transition visit and duration
+    // statistics (v0.1.4 item 5).
+    std::vector<TransitionTiming> transitionTimings;
 
     // GLM-5.3-Flash: the crash entry ("t:<id>" / "m:<name>") this run's
     // spontaneous death was attributed to, when the outcome is sut_crashed.
@@ -185,7 +207,9 @@ public:
     // Follows `edge` from the run's current state. Returns false, changing
     // nothing, if no run is open or the edge does not leave the current
     // state (or the current state is not expanded yet).
-    bool step(EdgeId edge);
+    // `durationMs`/`measured` annotate the transition visit (v0.1.4 item 5);
+    // replays pass nothing, live callers pass the event interval.
+    bool step(EdgeId edge, std::uint64_t durationMs = 0, bool measured = false);
 
     void endRun(RunOutcome outcome, std::string detail = {});
 
@@ -221,8 +245,9 @@ public:
     // false means the transition's hit is credited separately with
     // creditTransition (used for observed events whose edge is ambiguous
     // but whose transition is certain).
-    void creditDefinite(StateId state, EdgeId via, bool countTransition = true);
-    void creditTransition(TransitionIndex t);
+    void creditDefinite(StateId state, EdgeId via, bool countTransition = true,
+                        std::uint64_t durationMs = 0, bool measured = false);
+    void creditTransition(TransitionIndex t, std::uint64_t durationMs = 0, bool measured = false);
 
     // Visits that lie on some but not all paths consistent with the observations.
     void addAmbiguousState(StateId s);

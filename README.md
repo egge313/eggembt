@@ -9,20 +9,24 @@ through test campaigns, watching every event against the model.
 eggembt check    MODEL           check a model for errors: deadlocks, livelocks, ...
 eggembt explore  MODEL           explore the reachability graph (--dot for Graphviz)
 eggembt run      MODEL --simulate | --agent "CMD" | --connect H:P | --listen | --stdio
+eggembt campaign MODEL           the same, repeated until covered or a limit is hit
 eggembt report   MODEL --log RUNS.jsonl [--runs | --trace N] [--dot FILE]
-eggembt logs     URL [--delete] list or delete named MariaDB run logs
+eggembt logs     URL [--delete | --transitions] named MariaDB run logs and their statistics
 eggembt diff     OLD NEW         compare two specification versions
 eggembt agent-sim MODEL           the built-in simulated SUT, speaking the plug-in protocol
 ```
 
-A campaign runs repeatedly until the model's transitions, edges, states and
-places are covered and every target (error markings, deadlocks, livelocks) is
-satisfied or deliberately avoided. Events that the model does not allow are
-deviations; a system gone silent at the wrong moment is a quiescence failure;
-cycles that make no progress are livelocks, found statically and at run time.
-Every run is recorded as JSON lines — in a file, or in a named log in a MariaDB
-database — and can be replayed into a later session, so coverage continues
-where a previous session stopped.
+`eggembt run` performs exactly one run. `eggembt campaign` runs repeatedly
+until the model's transitions, edges, states and places are covered and every
+target (error markings, specification deadlocks, livelocks) is satisfied or
+deliberately avoided. Events that the model does not allow are deviations; a
+system gone silent at the wrong moment is a quiescence failure; cycles that
+make no progress are livelocks, found statically and at run time. Every run is
+recorded as JSON lines — in a file, or in a named log in a MariaDB database —
+and can be replayed into a later session, so coverage continues where a
+previous session stopped. The run log also records each certainly credited
+transition visit and the event interval that carried it; the database
+aggregates those visits and durations per transition for weekly reports.
 
 ## Layout
 
@@ -404,7 +408,7 @@ path for each of the three components (ATM, session, database).
 Try it:
 
     eggembt check examples/atm.json
-    eggembt run examples/atm.json --simulate --sim-seed 5 --max-runs 45 --quiescence 40
+    eggembt campaign examples/atm.json --simulate --sim-seed 5 --max-runs 45 --quiescence 40
 
 Tested in `cli_test.sh` (scenario `atm-visit`). The suite stands at 14 CTest
 entries — 13 unit suites plus `cli_test.sh` (27 scenarios) — all green.
@@ -1334,3 +1338,68 @@ product version is `v0.1.3` in `src/Version.h`, `cli_test.sh`, `INSTALL.md`,
 `publication/kettunen2026.tex`, and `publication/README.md`. `journal.md` §51
 records the step, and the publication gains its account of the debugger agent
 and the database backend.
+
+### DeepSeek V4.1 Flash — v0.1.4: one run or a campaign, quiescence, transition statistics, and the semantics of testing
+
+`eggembt run` now performs exactly one run, and `eggembt campaign` repeats
+until coverage, a target policy, or a limit ends the campaign (the default is
+still 20 runs). Both commands share `runCommand`; `run` forces one run and
+rejects any other `--max-runs` with a usage error that names `campaign`, while
+`campaign` keeps the old multi-run behaviour. The help text, every example,
+`cli_test.sh`, and the MariaDB test were split along the same line. A single
+run is the right unit for one scripted encounter, a regression reproduction,
+or a CI smoke test; a campaign is the right unit for coverage.
+
+The run-time outcome previously called `deadlock` is now `quiescence`. The tool
+observes silence and narrows the belief; only when every remaining marking is
+an ordinary dead end of the model does the run end in `quiescence`. The model's
+own deadlocks, `--deadlock-policy`, the `deadlocks:` line of `check`, and the
+Graphviz analyses keep the word `deadlock`, because there it is a property of
+the specification. Old run logs that say `"deadlock"` still parse as the new
+outcome, and `--dump-on-deadlock` is accepted as an alias for
+`--dump-on-quiescence`.
+
+Every certainly credited transition visit now carries an event interval: the
+time from the event that last moved the SUT to the event that identified the
+step. The run log stores the list as `timings`; a visit credited without an
+event clock (a settle, a replay, the first event) is marked unmeasured and
+excluded from averages. The MariaDB backend aggregates one
+`eggembt_transitions` row per run and transition with visits, measured count,
+total, minimum, and maximum milliseconds. `eggembt logs URL --transitions`
+prints the same sums without SQL, and a URL without a log sums every log in
+the database. The interval includes transport, scheduling, and timer grain, so
+it is an upper bound on firing time, not a profiler sample.
+
+The debugger agent now names the kind of death. A signal stop becomes a
+`Died` event whose label is, for example, `SIGSEGV (Segmentation fault)`; a
+normal exit, an exit by signal, and an unknown stop reason are distinguished
+too. The event's note keeps gdb's full stop record (reason, signal, meaning,
+core field, exit code, and breakpoint number), so the outcome detail, the
+console report, the JSON report, and the run log all say what happened.
+
+The publication's testing-strategy chapter was rewritten around the questions
+a test architect actually decides: the test question, the oracle, the coverage
+criterion, run selection, stopping, regression, and the evidence trail. A new
+chapter on the semantics of testing compares the tool with Tretmans's ioco:
+both accept an output or quiescence only if some specification state after the
+trace allows it, but eggembt samples traces with a coverage-guided campaign
+rather than generating a canonical ioco test suite, and it adds target and
+error policies that are test purposes rather than conformance verdicts. The
+chapter lists what the code does not implement — a formal conformance
+relation, suspension-trace closure, input-enabledness and refusal handling,
+test-case verdicts, data and real-time actions, and a test hypothesis or fault
+model — and what a conformance mode would need.
+
+Help output is capped at 79 columns. A buffering wrapper reflows the whole
+help text, merges hard-wrapped continuation lines, and preserves option-column
+hanging indents, so `eggembt help` and every `eggembt help COMMAND` fit a
+standard terminal even when redirected. When standard output or standard error
+is a terminal, every other human-readable line is folded at 79 columns too;
+the fold keeps the original line as a unit and indents each continuation two
+spaces beyond it, so a table row does not absorb its neighbour. Machine
+documents from `export` and `import`, and the plug-in protocol on standard
+output, are never folded. The suite is still 21 CTest entries: 19 unit suites,
+`cli_test.sh` with 57 scenarios, and `mariadb_test.sh` with transition
+statistics and cascade-deletion checks. The product version is `v0.1.4` in
+`src/Version.h`, `cli_test.sh`, `INSTALL.md`, `publication/kettunen2026.tex`,
+and `publication/README.md`; `journal.md` §52 records the step.

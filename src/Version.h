@@ -61,6 +61,13 @@
 // v0.1.3 (3 December 2026): database log maintenance (`logs`), several
 // breakpoint locations per label, and repeatable gdb command sequences whose
 // console output is recorded with the observed event (journal §51).
+//
+// v0.1.4 (4 December 2026): `run` is one run and `campaign` repeats, the
+// debugger agent names signals and crash kinds, per-transition visit and
+// firing-interval statistics in the run log and MariaDB, the publication's
+// testing-strategy and testing-semantics chapters, the run-time outcome
+// renamed from deadlock to quiescence, and help output capped at 79 columns
+// (journal §52).
 #pragma once
 
-#define EGGEMBT_VERSION "v0.1.3"
+#define EGGEMBT_VERSION "v0.1.4"

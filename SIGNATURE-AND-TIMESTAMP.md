@@ -4,7 +4,9 @@ The sources and documents of a snapshot of this project were archived,
 signed with a public key, and officially timestamped using the Sectigo
 Qualified Time Stamping Signer.
 
-The timestamp is: Sun 29 Nov 2026 11:52:56 AM EET
+The signature timestamp is: Sun 29 Nov 2026 11:52:56 AM EET
+Time verified timestamp is: Nov 29 09:53:10 2026 GMT
+
 
 The timestamp and signature will be part of the eggembt system from version v0.1.0.
 

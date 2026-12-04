@@ -19,10 +19,20 @@
 #include "engine/CoverageDb.h"
 #include "engine/Events.h"
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
 namespace pn {
+
+// DeepSeek V4.1 Flash: one certainly credited transition visit in the form
+// the run log keeps it (v0.1.4 item 5). A transition id is portable across
+// graphs; the duration is the event interval described at TransitionTiming.
+struct PersistedTransitionTiming {
+    std::string transition;
+    std::uint64_t durationMs = 0;
+    bool measured = false;
+};
 
 struct PersistedRun {
     std::string initialMarking;             // name in net.initialMarkings
@@ -32,6 +42,10 @@ struct PersistedRun {
     std::string detail;
     std::string note;
     std::vector<DumpRecord> dumps;          // ascending stepIndex (steps of a path run, events of an event run)
+    // DeepSeek V4.1 Flash: one record per certainly credited transition visit,
+    // in firing order (v0.1.4 item 5). Path replays and old logs may have
+    // none; the database aggregates what is present.
+    std::vector<PersistedTransitionTiming> timings;
 
     // GLM-5.3-Flash: the crash entry ("t:<id>" / "m:<name>") this run's
     // spontaneous death was attributed to, when the outcome is sut_crashed

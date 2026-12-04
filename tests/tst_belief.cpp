@@ -172,8 +172,8 @@ static void testDeadlockOnQuiescence()
         tr.beginRun(0);
         CHECK(tr.onEvent(stim("go")).status == StepStatus::Ok);
         const StepResult r = tr.onEvent(quiet());
-        CHECK(r.status == (qTarget ? StepStatus::Ok : StepStatus::Deadlock));
-        tr.endRun(qTarget ? RunOutcome::Completed : RunOutcome::Deadlock);
+        CHECK(r.status == (qTarget ? StepStatus::Ok : StepStatus::Quiescence));
+        tr.endRun(qTarget ? RunOutcome::Completed : RunOutcome::Quiescence);
     }
 }
 

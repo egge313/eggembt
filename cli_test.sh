@@ -54,7 +54,7 @@ hasnt() { ! grep -q -- "$1" "$TMP/out" || fail "output unexpectedly has \"$1\"";
 
 begin version
 # DeepSeek V4.1 Flash: the version follows the git branch (doku section 20).
-run 0 "$EGGEMBT" version && has "^eggembt v0[.]1[.]3$"
+run 0 "$EGGEMBT" version && has "^eggembt v0[.]1[.]4$"
 
 # GLM-5.3-Flash: the credits, byte for byte as Egge asked for them.
 begin credits
@@ -98,12 +98,12 @@ begin pots
 run 0 "$EGGEMBT" check "$POTS" --no-color \
     && has "34 places" && has "22 transitions" && has "deadlocks: 0" \
     && has "talking, busy" && has "pots_error, pots_no_answer"
-run 0 "$EGGEMBT" run "$POTS" --simulate --sim-seed 5 --max-runs 80 --quiescence 40 --no-color \
+run 0 "$EGGEMBT" campaign "$POTS" --simulate --sim-seed 5 --max-runs 80 --quiescence 40 --no-color \
     && has "coverage complete" && has "transitions  22 of 22" \
     && has "pots_error" && has "pots_no_answer"
 # The fixed claim is metadata: it does not change the reachability graph, and
 # a clean simulated campaign must not pretend to disprove it.
-run 0 "$EGGEMBT" run "$POTS" --simulate --sim-seed 5 --max-runs 80 --quiescence 40 --quiet \
+run 0 "$EGGEMBT" campaign "$POTS" --simulate --sim-seed 5 --max-runs 80 --quiescence 40 --quiet \
     --json "$TMP/pots.json"
 grep -qF '"fixed_disproved":[]' "$TMP/pots.json" \
     || fail "a clean POTS campaign should report no disproved claim"
@@ -115,7 +115,7 @@ grep -qF '"fixed_disproved":[]' "$TMP/pots.json" \
 begin pnml-model
 run 0 "$EGGEMBT" check "$PNML" && has "coffee-pnml" && has "5 transitions" && has "deadlocks: 1"
 run 0 "$EGGEMBT" check "$PNML" --strict && has "coffee-pnml"
-run 0 "$EGGEMBT" run "$PNML" --simulate --quiescence 40 --no-color \
+run 0 "$EGGEMBT" campaign "$PNML" --simulate --quiescence 40 --no-color \
     && has "coverage complete" && has "transitions  5 of 5" && has "milestone transitions 1"
 
 begin export
@@ -277,13 +277,13 @@ cat >"$TMP/strategy.json" <<'EOF'
 EOF
 run 0 "$EGGEMBT" check "$TMP/strategy.json" --no-explore \
     && has "strategy: goals coverage, errors avoid"
-run 0 "$EGGEMBT" run "$TMP/strategy.json" --simulate --quiescence 40 --max-runs 2 --no-color \
+run 0 "$EGGEMBT" campaign "$TMP/strategy.json" --simulate --quiescence 40 --max-runs 2 --no-color \
     && has "strategy: goals coverage, errors avoid" && has "evaporation: per suggestion"
-run 0 "$EGGEMBT" run "$TMP/strategy.json" --simulate --quiescence 40 --max-runs 2 --quiet \
+run 0 "$EGGEMBT" campaign "$TMP/strategy.json" --simulate --quiescence 40 --max-runs 2 --quiet \
     --json "$TMP/strategy.json.out"
 grep -qF '"strategy":{"goals":"coverage","errors":"avoid"}' "$TMP/strategy.json.out" \
     || fail "json does not report the model's strategy"
-run 0 "$EGGEMBT" run "$TMP/strategy.json" --simulate --quiescence 40 --max-runs 2 --quiet \
+run 0 "$EGGEMBT" campaign "$TMP/strategy.json" --simulate --quiescence 40 --max-runs 2 --quiet \
     --goal-priority targets --error-priority seek --json "$TMP/strategy-cli.json"
 grep -qF '"strategy":{"goals":"targets","errors":"seek"}' "$TMP/strategy-cli.json" \
     || fail "the command line does not override both strategy halves"
@@ -315,15 +315,15 @@ begin budget
 # stops the campaign at a normal run boundary; the exit code stays 0 and the
 # report says why. A generous one changes nothing. Bad durations are usage
 # errors.
-run 0 "$EGGEMBT" run "$DRINKS" --simulate --quiescence 40 --max-runs 50 --budget 1ms --no-color \
+run 0 "$EGGEMBT" campaign "$DRINKS" --simulate --quiescence 40 --max-runs 50 --budget 1ms --no-color \
     && has "time budget reached"
-run 0 "$EGGEMBT" run "$DRINKS" --simulate --quiescence 40 --max-runs 50 --budget 1ms --quiet \
+run 0 "$EGGEMBT" campaign "$DRINKS" --simulate --quiescence 40 --max-runs 50 --budget 1ms --quiet \
     --json "$TMP/budget.json"
 grep -qF '"stop_reason":"time budget reached"' "$TMP/budget.json" \
     || fail "json does not report the budget stop"
 grep -qF '"time_budget_ms":1' "$TMP/budget.json" || fail "json does not report the budget"
 grep -qF '"budget_reached":' "$TMP/budget.json" || fail "json lacks per-run budget_reached"
-run 0 "$EGGEMBT" run "$DRINKS" --simulate --quiescence 40 --max-runs 2 --budget 5s --no-color \
+run 0 "$EGGEMBT" campaign "$DRINKS" --simulate --quiescence 40 --max-runs 2 --budget 5s --no-color \
     && has "coverage complete" && hasnt "time budget reached"
 run 0 "$EGGEMBT" run "$DRINKS" --simulate --quiescence 40 --max-runs 1 --budget 1500ms --quiet
 run 2 "$EGGEMBT" run "$DRINKS" --simulate --budget 0 && has "positive duration"
@@ -396,10 +396,10 @@ cat >"$TMP/crashy.json" <<'EOF'
  "markings":{"initial":[{"name":"start","tokens":{"ready":1}}],
              "target":[{"name":"idle","tokens":{"ready":1}}]}}
 EOF
-run 0 "$EGGEMBT" run "$TMP/crashy.json" --simulate --seed 7 --sim-seed 3 --max-runs 12 --no-color \
+run 0 "$EGGEMBT" campaign "$TMP/crashy.json" --simulate --seed 7 --sim-seed 3 --max-runs 12 --no-color \
     && has "the crash was attributed to t:strike (deterministic: 1 attempt(s), 1 crash(es))" \
     && has "Crash predictions" && has "t:strike    always      deterministic  1         1        0 / 1"
-run 0 "$EGGEMBT" run "$TMP/crashy.json" --simulate --seed 7 --sim-seed 3 --max-runs 12 --quiet --json "$TMP/cr.json"
+run 0 "$EGGEMBT" campaign "$TMP/crashy.json" --simulate --seed 7 --sim-seed 3 --max-runs 12 --quiet --json "$TMP/cr.json"
 grep -q '"crash_level":0.94' "$TMP/cr.json" && grep -q '"crash_attempts":6' "$TMP/cr.json" \
     && grep -q '"prediction":"always"' "$TMP/cr.json" && grep -q '"status":"deterministic"' "$TMP/cr.json" \
     || fail "json does not report the crash experiment"
@@ -417,7 +417,7 @@ cat >"$TMP/plain.json" <<'EOF'
  "markings":{"initial":[{"name":"start","tokens":{"a":1}}],
              "target":[{"name":"visited","tokens":{"b":1}}]}}
 EOF
-run 0 "$EGGEMBT" run "$TMP/plain.json" --simulate --sim-seed 5 --sim-crash-after 2 --max-runs 8 --no-color \
+run 0 "$EGGEMBT" campaign "$TMP/plain.json" --simulate --sim-seed 5 --sim-crash-after 2 --max-runs 8 --no-color \
     && has "the crash was attributed to t:back (exhausted: 6 attempt(s), 5 crash(es))" \
     && has "the ant colony marked the crash site as repellent" \
     && has "t:back      implicit    exhausted  6         5        -"
@@ -437,7 +437,7 @@ cat >"$TMP/fixed.json" <<'EOF'
              "target":[{"name":"visited","tokens":{"b":1}}]}}
 EOF
 rm -f "$TMP/fixed.jsonl"
-run 0 "$EGGEMBT" run "$TMP/fixed.json" --simulate --sim-seed 5 --sim-crash-after 1 \
+run 0 "$EGGEMBT" campaign "$TMP/fixed.json" --simulate --sim-seed 5 --sim-crash-after 1 \
     --max-runs 2 --quiescence 40 --log "$TMP/fixed.jsonl" \
     --json "$TMP/fixed-out.json" --no-color \
     && has "fixed disproved go (go): fixed #bug-1" \
@@ -492,7 +492,7 @@ begin atm-visit
 run 0 "$EGGEMBT" check "$EXAMPLES/atm.json" && has "atm" && has "initial markings: atm-lobby, atm-drivein, atm-branch" \
     && has "target markings:  visit-done, visit-aborted" && has "error markings:   card-swallowed"
 rm -f "$TMP/atm.jsonl"
-run 0 "$EGGEMBT" run "$EXAMPLES/atm.json" --simulate --sim-seed 5 --max-runs 45 --quiescence 40 \
+run 0 "$EGGEMBT" campaign "$EXAMPLES/atm.json" --simulate --sim-seed 5 --max-runs 45 --quiescence 40 \
     --log "$TMP/atm.jsonl" --quiet --json "$TMP/atm.json" \
     && has "the good target marking 'visit-done' was reached"
 grep -q '"stop_reason":"the good target marking '"'"'visit-done'"'"' was reached"' "$TMP/atm.json" \
@@ -510,7 +510,7 @@ for a in atm-lobby atm-drivein atm-branch; do
     grep -q "\"initial\":\"$a\"" "$TMP/atm.jsonl" || fail "the run log never started at $a"
 done
 # and the crash post-mortems are on the console
-run 0 "$EGGEMBT" run "$EXAMPLES/atm.json" --simulate --sim-seed 5 --max-runs 45 --quiescence 40 --no-color \
+run 0 "$EGGEMBT" campaign "$EXAMPLES/atm.json" --simulate --sim-seed 5 --max-runs 45 --quiescence 40 --no-color \
     && has "Post-mortems" && has "dump-" && has "unpredictable transitions 1" \
     && has "priced by the way in"
 
@@ -550,9 +550,9 @@ grep -q '"ant_seed":1' "$TMP/seed-a.json" || fail "json does not report the ant 
 begin time-and-overlap
 # GLM-5.3-Flash: testing time next to coverage, and how much the runs of a
 # campaign overlap.
-run 0 "$EGGEMBT" run "$ELEVATOR" --simulate --quiescence 40 --max-runs 3 --no-color \
+run 0 "$EGGEMBT" campaign "$ELEVATOR" --simulate --quiescence 40 --max-runs 3 --no-color \
     && has "Time  campaign" && has "events/s" && has "mean pairwise Jaccard"
-run 0 "$EGGEMBT" run "$ELEVATOR" --simulate --quiescence 40 --max-runs 3 --quiet --json "$TMP/time.json"
+run 0 "$EGGEMBT" campaign "$ELEVATOR" --simulate --quiescence 40 --max-runs 3 --quiet --json "$TMP/time.json"
 grep -q '"duration_ms":[0-9]' "$TMP/time.json" && grep -q '"wall_ms":[0-9]' "$TMP/time.json" \
     && grep -q '"events_per_s":[0-9]' "$TMP/time.json" && grep -q '"mean_pairwise"' "$TMP/time.json" \
     || fail "json lacks the time and overlap criteria"
@@ -561,10 +561,10 @@ begin compare
 # GLM-5.3-Flash: the mutual overlap of two campaigns' coverage (Jaccard
 # index): the same log against itself is 100%, two logs compare per run pair,
 # and --csv writes every pair for plots.
-run 0 "$EGGEMBT" run "$ELEVATOR" --simulate --quiescence 40 --max-runs 3 --seed 1 --quiet --log "$TMP/cmp-a.jsonl" >/dev/null
+run 0 "$EGGEMBT" campaign "$ELEVATOR" --simulate --quiescence 40 --max-runs 3 --seed 1 --quiet --log "$TMP/cmp-a.jsonl" >/dev/null
 run 0 "$EGGEMBT" compare "$ELEVATOR" "$TMP/cmp-a.jsonl" "$TMP/cmp-a.jsonl" --no-color \
     && has "campaigns as a whole: transitions 100%"
-run 0 "$EGGEMBT" run "$ELEVATOR" --simulate --quiescence 40 --max-runs 3 --seed 2 --quiet --log "$TMP/cmp-b.jsonl" >/dev/null
+run 0 "$EGGEMBT" campaign "$ELEVATOR" --simulate --quiescence 40 --max-runs 3 --seed 2 --quiet --log "$TMP/cmp-b.jsonl" >/dev/null
 run 0 "$EGGEMBT" compare "$ELEVATOR" "$TMP/cmp-a.jsonl" "$TMP/cmp-b.jsonl" --no-color --csv "$TMP/ov.csv" \
     && has "Overlap" && has "run against run" && has "transition overlap"
 grep -q '^group,i,j,transitions,states,edges' "$TMP/ov.csv" || fail "csv lacks its header"
@@ -578,7 +578,7 @@ begin deviation-is-a-failure
 run 1 "$EGGEMBT" run "$DRINKS" --simulate --quiescence 40 --sim-deviate-after 2 --max-runs 1 && has "deviation" && has "Findings"
 
 begin snapshot-dump-of-a-jam
-run 0 "$EGGEMBT" run "$ELEVATOR" --simulate --quiescence 40 --max-runs 2 --sim-weight obstruct=0 --sim-weight clear=0 --sim-weight closed_ev=0 && has "post-mortem" && has "Post-mortems" && has "dump-1.snapshot"
+run 0 "$EGGEMBT" campaign "$ELEVATOR" --simulate --quiescence 40 --max-runs 2 --sim-weight obstruct=0 --sim-weight clear=0 --sim-weight closed_ev=0 && has "post-mortem" && has "Post-mortems" && has "dump-1.snapshot"
 run 0 "$EGGEMBT" run "$ELEVATOR" --simulate --quiescence 40 --max-runs 1 --sim-weight obstruct=0 --sim-weight clear=0 --sim-weight closed_ev=0 --sim-no-snapshot && has "cannot snapshot"
 
 begin run-log-continues-and-reports
@@ -619,7 +619,7 @@ run 0 "$EGGEMBT" check "$FILE_SERVER" --no-color \
     && has "13 places" && has "12 transitions" && has "deadlocks: 1" \
     && has "target markings:  all-done" && has "error markings:   fs-hung"
 if [ -n "$FILE_SERVER_AGENT" ] && [ -x "$FILE_SERVER_AGENT" ]; then
-    run 0 "$EGGEMBT" run "$FILE_SERVER" --agent "$FILE_SERVER_AGENT" \
+    run 0 "$EGGEMBT" campaign "$FILE_SERVER" --agent "$FILE_SERVER_AGENT" \
         --quiescence 40 --max-runs 20 --log-file "$TMP/file-server.jsonl" --no-color \
         && has "the good target marking 'all-done' was reached"
 else
@@ -664,7 +664,7 @@ begin debugger-agent
 if [ -n "$GDB_AGENT" ] && [ -x "$GDB_AGENT" ] && [ -n "$GDB_DEMO_SUT" ] && [ -x "$GDB_DEMO_SUT" ]; then
     mkdir -p "$TMP/cores"
     GDB_AGENT_CMD="$GDB_AGENT --program $GDB_DEMO_SUT --dump-dir $TMP/cores --observe coffee.served=brew_coffee --input coin=coin --input brew=brew --input crash=crash"
-    run 0 "$EGGEMBT" run "$GDB_MODEL" --agent "$GDB_AGENT_CMD" --quiescence 400 \
+    run 0 "$EGGEMBT" campaign "$GDB_MODEL" --agent "$GDB_AGENT_CMD" --quiescence 400 \
         --seed 3 --max-runs 2 --log "$TMP/gdb.jsonl" --no-color \
         && has "run 1    sut_crashed" && has "the SUT died: SIGSEGV" \
         && has "the crash was attributed to t:crash" \
@@ -673,8 +673,12 @@ if [ -n "$GDB_AGENT" ] && [ -x "$GDB_AGENT" ] && [ -n "$GDB_DEMO_SUT" ] && [ -x 
     # attribution and the post-mortem stack.
     grep -q '"label":"coffee.served"' "$TMP/gdb.jsonl" \
         || fail "the run log has no breakpoint observation of coffee.served"
-    grep -q '"kind":"died","label":"SIGSEGV"' "$TMP/gdb.jsonl" \
+    # DeepSeek V4.1 Flash: the death names its signal and gdb's meaning, and
+    # the note keeps the full stop record (v0.1.4 item 4).
+    grep -q '"kind":"died","label":"SIGSEGV' "$TMP/gdb.jsonl" \
         || fail "the run log has no SIGSEGV death"
+    grep -q 'Segmentation fault' "$TMP/gdb.jsonl" \
+        || fail "the SIGSEGV death does not carry gdb's signal meaning"
     grep -q '"crash_attribution":"t:crash"' "$TMP/gdb.jsonl" \
         || fail "the crash was not attributed to t:crash in the run log"
     grep -q '"stack":"#0' "$TMP/gdb.jsonl" \
@@ -736,7 +740,7 @@ read line
 echo '{"type":"run_started","ok":true}'
 exit 0
 EOF
-run 3 "$EGGEMBT" run "$DRINKS" --agent "sh $TMP/dying-agent.sh" --max-runs 3 --poll 5 --idle-timeout 3000 && has "connection to the agent" && has "aborted"
+run 3 "$EGGEMBT" campaign "$DRINKS" --agent "sh $TMP/dying-agent.sh" --max-runs 3 --poll 5 --idle-timeout 3000 && has "connection to the agent" && has "aborted"
 
 begin tcp-tool-listens-agent-connects
 "$EGGEMBT" run "$DRINKS" --listen 127.0.0.1:0 --quiescence 40 --accept-timeout 20 >"$TMP/listen.out" 2>&1 &
@@ -863,7 +867,7 @@ begin inspection
 # DeepSeek V4.1 Flash: post-campaign inspection (doku section 21). The views read
 # the recording -- the traces and the coverage from the log's own steps, the
 # pheromone rebuilt from it -- so inspecting never changes the campaign.
-run 0 "$EGGEMBT" run "$ATM" --simulate --max-runs 4 --tsuffix 4 --log "$TMP/inspect.log" \
+run 0 "$EGGEMBT" campaign "$ATM" --simulate --max-runs 4 --tsuffix 4 --log "$TMP/inspect.log" \
     --json "$TMP/inspect.json" --coverage-elements --dump-pheromone "$TMP/inspect-pheromone.json" \
     && has "Pheromone written to"
 grep -q '"states":\[' "$TMP/inspect.json" || fail "--coverage-elements lacks the states"
@@ -1097,7 +1101,7 @@ run 0 "$EGGEMBT" diff "$TMP/specs/swap-old.json" "$TMP/specs/swap-new.json" \
 grep -qF '"crash_fixed_swap":true' "$TMP/specs/swap.json" \
     || fail "diff json lacks the crash/fixed swap flag"
 rm -f "$TMP/specs/swap-runs.jsonl"
-run 0 "$EGGEMBT" run "$TMP/specs/swap-old.json" --simulate --seed 7 --sim-seed 3 \
+run 0 "$EGGEMBT" campaign "$TMP/specs/swap-old.json" --simulate --seed 7 --sim-seed 3 \
     --max-runs 2 --quiescence 40 --log "$TMP/specs/swap-runs.jsonl" --quiet
 run 2 "$EGGEMBT" run "$TMP/specs/swap-new.json" --simulate \
     --previous "$TMP/specs/swap-old.json" --reuse-log "$TMP/specs/swap-runs.jsonl" \
@@ -1175,7 +1179,7 @@ run 0 "$EGGEMBT" diff "$TMP/specs/atm-original.json" "$TMP/specs/atm-seq-swap.js
     && has 'transition card_read: label "card.read" -> "pin.accepted"' \
     && has 'transition pin_ok: label "pin.accepted" -> "card.read"'
 rm -f "$TMP/specs/atm-old.jsonl"
-run 0 "$EGGEMBT" run "$TMP/specs/atm-original.json" --simulate --sim-seed 5 --max-runs 4 \
+run 0 "$EGGEMBT" campaign "$TMP/specs/atm-original.json" --simulate --sim-seed 5 --max-runs 4 \
     --quiescence 40 --log "$TMP/specs/atm-old.jsonl" --quiet
 # Swapping sequential labels: the old runs that observed a moved label no
 # longer replay, so the event record still guards part of the semantics.

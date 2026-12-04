@@ -85,7 +85,9 @@ enum class StepStatus {
     Ok,
     Deviation,  // the SUT did, or failed to do, something the model does not allow
     Preempted,  // a stimulus that is not enabled in any possible state (not the SUT's fault)
-    Deadlock,   // quiescent in a model deadlock
+    // DeepSeek V4.1 Flash: the SUT stayed silent in a model deadlock
+    // (v0.1.4 item 8). The run-time outcome is quiescence, not a deadlock.
+    Quiescence,
     Livelock    // run-time livelock; unlike Deviation the event WAS applied to the belief
 };
 
@@ -214,6 +216,10 @@ private:
         std::vector<EventEdge> eventEdges;  // edges of the event, from the previous layer
         std::vector<EventEdge> silentEdges; // silent steps taken inside this layer
         std::vector<StateId> states;        // the belief, sorted
+        // DeepSeek V4.1 Flash: the event interval that produced this layer
+        // (v0.1.4 item 5); identity (quiescence) layers leave it unmeasured.
+        std::uint64_t durationMs = 0;
+        bool durationMeasured = false;
     };
 
     struct Applied {
@@ -279,6 +285,11 @@ private:
     // stepped, if any (see definiteErrorTransition). Reset by quiescence and
     // beginRun: a quiescence step is not a transition step.
     std::optional<TransitionIndex> certainStep_;
+
+    // DeepSeek V4.1 Flash: the interval from the previous event to this one,
+    // attached to the transition visits this event credits (v0.1.4 item 5).
+    std::uint64_t stepDurationMs_ = 0;
+    bool stepDurationMeasured_ = false;
 
     // GLM-5.3-Flash: the command-carrying transitions the resolved stretches
     // ruled out (see ruledOutCommands).

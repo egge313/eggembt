@@ -249,7 +249,7 @@ what is worth noting:
   where the run lands. `resume` without post arcs continues where the `pause`
   suspended the run. `stop` and `pause` only close the gate. While paused only
   `resume`, `stop`, and `restart` are offered; while stopped only `start` and
-  `restart`; silence is expected (no deadlock, no idle abort). A model with an
+  `restart`; silence is expected (no quiescence failure, no idle abort). A model with an
   arc-less `start` or `restart` begins every run with the gate down, so the
   campaign presses that control before it tests anything. The words are
   case-sensitive and reserved only on controllable transitions: on an
@@ -311,10 +311,11 @@ served and the machine **idle** again.
 
 ```
 Model  drink-machine
-  4 places, 6 transitions (4 inputs, 2 outputs, 0 traced, and 0 silent internal)
+  4 places, 6 transitions (4 inputs, 2 outputs, 0 traced and 0 silent internal)
   initial markings: start
   target markings:  idle
   error markings:   none
+  strategy: goals balanced, errors balanced
 
 Reachability graph
   4 states, 6 edges (explored completely)
@@ -403,11 +404,13 @@ answer in it.
   contains exactly one, and `check` warns about it:
 
   ```
+  warning examples/heartbeat-livelock.json: $.markings.target: no target markings: every specification deadlock will end a run as quiescence
   Model  heartbeat-livelock
-    2 places, 2 transitions (0 inputs, 2 outputs, 0 traced, and 0 silent internal)
+    2 places, 2 transitions (0 inputs, 2 outputs, 0 traced and 0 silent internal)
     initial markings: start
     target markings:  none
     error markings:   none
+    strategy: goals balanced, errors balanced
 
   Reachability graph
     2 states, 2 edges (explored completely)
@@ -415,13 +418,12 @@ answer in it.
     terminal cycles without a target marking (livelocks): 1
   warning 1 terminal cycle(s) without a target marking found: by definition livelocks of the specification
   warning an initial marking lies inside such a cycle: declare a target marking (e.g. the idle state), otherwise every move counts as entering a livelock and is vetoed
-  warning examples/heartbeat-livelock.json: $.markings.target: no target markings: every deadlock will be reported as an error
   ```
 
   These are findings about the **model**, found before any SUT is touched.
   Fixing them is model work: declare a target marking, break the cycle, add
   the missing output. §6.12 explains how these static findings relate to the
-  run outcomes `deadlock` and `livelock`.
+  run outcomes `quiescence` and `livelock`.
 
 `eggembt explore MODEL --dot` writes the reachability graph for Graphviz, so
 you can look at it. `eggembt explore MODEL --net-dot FILE` instead draws the
@@ -453,18 +455,21 @@ of §7 hash.
 
 **Run.** A **run** is one encounter with the SUT: start in an initial
 marking, interact — send inputs, watch outputs — and end. Every end has a
-name (§6, §10): `completed`, `deviation`, `deadlock`, `livelock`,
+name (§6, §10): `completed`, `deviation`, `quiescence`, `livelock`,
 `error_reached`, `sut_crashed`, `aborted`.
 
-**Campaign.** A **campaign** is everything one `eggembt run` invocation does: a
-sequence of runs (by default up to `--max-runs 20`) until the coverage is
-complete or a limit is hit. Each run starts from an initial marking and is
+**Campaign.** A **campaign** is everything one `eggembt campaign` invocation
+does: a sequence of runs (by default up to `--max-runs 20`) until the coverage
+is complete or a limit is hit. Each run starts from an initial marking and is
 steered — the colony and the suggester decide which input to send next.
+`eggembt run` is the same machinery stopped after exactly one run: its
+`--max-runs` must be 1, and a larger number is a usage error that names
+`eggembt campaign`.
 
-**Round.** A **round** is one invocation of the campaign. `eggembt run` with
-`--log FILE` *continues* an earlier round: the log holds every run of every
-round, the new invocation replays them, and the pheromone teaching of the
-earlier rounds is rebuilt, toned down (§7.3). `FILE` may also be a
+**Round.** A **round** is one invocation of the campaign. `eggembt campaign`
+with `--log FILE` *continues* an earlier round: the log holds every run of
+every round, the new invocation replays them, and the pheromone teaching of
+the earlier rounds is rebuilt, toned down (§7.3). `FILE` may also be a
 `mariadb://` URL (§8.3): the rounds then continue in the named log of a
 MariaDB database instead of a file. One warning about the word:
 the console line `ant colony: 9 round(s), 180 ant walk(s)` counts the
@@ -505,8 +510,9 @@ Two kinds, with different jobs:
 Targets also give the tester a vocabulary of "good" situations, and the
 absence of them has a consequence you should know (it is one of the warnings
 in §3.2): with no target markings declared, *every* deadlock of the model is
-reported as an error, because there is nothing left that counts as a
-legitimate end.
+a fault target. The campaign seeks it once like any other target, and a
+quiescent SUT there ends the run as `quiescence`, because nothing in the
+model declares that dead end a legitimate finish.
 
 Targets have a complement. Egge's open item said (quoted in its original
 wording; the concept is now spelled "off-target" after the rename):
@@ -586,15 +592,18 @@ Read it as a dialogue: the tester waited for `coffee.served`, the SUT said
 report gives you both halves of the question. `--dump-on-deviation` can
 collect a post-mortem at the moment of the contradiction.
 
-### 6.5 Run-time deadlocks — `deadlock`
+### 6.5 Run-time quiescence — `quiescence`
 
 The SUT goes silent — and silence is meaningful, because the tool reports
 **quiescence**: after `--quiescence` milliseconds without any event (default
-500), the agent says "nothing more will come". If the reached markings are
-deadlocks of the model, the run is stranded exactly where the model says
-nothing can happen: a run-time deadlock. The outcome is `deadlock`;
-`--dump-on-deadlock` collects a post-mortem. A silent SUT where the model
-expects output is *not* this outcome — §6.12 sorts the four terms out.
+500), the agent says "nothing more will come". If every marking still
+possible is an ordinary deadlock of the model, the run is stranded exactly
+where the model says nothing can happen. The outcome is `quiescence`, not
+`deadlock`: the tool observed silence, it did not prove a deadlock. The
+silence may equally be a forever loop, a slow operation, or a quiescence
+timer that fired too early. `--dump-on-quiescence` collects a post-mortem;
+`--dump-on-deadlock` is still accepted as the old alias. A silent SUT where
+the model expects output is *not* this outcome — §6.12 sorts the terms out.
 
 ### 6.6 Run-time livelocks — `livelock`
 
@@ -658,7 +667,7 @@ tool exits 4 instead.
 
 ### 6.10 Catastrophe pheromones — what a found error teaches
 
-Every fault found in the SUT (a crash, a run stranded in a deadlock) marks
+Every fault found in the SUT (a crash, a run stranded in quiescence) marks
 the **way in** as repellent on the reachability graph: the base deposit is
 3.0, *priced by the way in* — it grows by 0.25 per input the run spent
 getting there, counted up to 8 inputs, all capped at the pheromone ceiling
@@ -751,26 +760,29 @@ credibility, 0.5–1.0; 1.0 would make certainty unreachable) and
 experiment state travels with the run log, so a continued campaign picks the
 experiments up where they stood.
 
-### 6.12 Specification vs SUT: deadlock, livelock, and the cycles in between
+### 6.12 Specification deadlock vs SUT quiescence
 
 `deadlock` and `livelock` are the oldest words in the tool and the easiest to
 misread, because each names two different things: a shape in the **model**
 (the specification and its reachability graph), and a behaviour of the **SUT**
-in one run. The report uses each word for only some of those combinations.
-This section separates them, then follows the consequences through the
-strongly connected components of the graph.
+in one run. The report keeps `deadlock` for the model and calls the run-time
+silence `quiescence`. This section separates them, then follows the
+consequences through the strongly connected components of the graph.
 
 | term | level | meaning in one line |
 |------|-------|---------------------|
 | **specification deadlock** | model | a reachable ordinary marking with no enabled transition |
-| **SUT deadlock** | run | the real system stops while the model still expects progress |
+| **SUT quiescence** | run | the real system goes silent; this may be a deadlock, a loop, a slow operation, or a tight timer |
 | **specification livelock** | model | a terminal cycle without a target marking — the model may spin forever |
 | **SUT livelock** | run | the SUT keeps sending events, but a run makes no progress for the timeout |
 
-The outcome `deadlock` is the narrow overlap of the first two: the SUT is
-silent *and* the model agrees that nothing can happen. The outcome `livelock`
-is the fourth, measured against a timeout. The static findings appear in
-`check` and `explore`, not as run outcomes.
+The outcome `quiescence` is the narrow overlap of the first two: the SUT is
+silent *and* every marking the tool can still believe is an ordinary
+deadlock. The outcome `livelock` is the fourth, measured against a timeout.
+The static findings appear in `check` and `explore`, not as run outcomes.
+Calling the run-time outcome quiescence matters because the observation is
+weaker than the name: only the model's agreement lets the tool narrow the
+belief to dead ends.
 
 **Specification deadlock.** A specification deadlock is a reachable marking
 of kind `Normal` in which no transition is enabled. "Normal" is the technical
@@ -790,16 +802,17 @@ reached.
 `--deadlock-policy` defaults to `once`: the campaign steers into a deadlock
 once to confirm the SUT can reach it, then marks its states forbidden and
 plans around it (§8.5). Only if the SUT is quiescent exactly in such an
-ordinary dead end does the run end as `deadlock`, with the detail "the SUT is
-quiescent in a state where the model has a deadlock". That outcome is a
-failure exit (1); `--dump-on-deadlock` collects a post-mortem.
+ordinary dead end does the run end as `quiescence`, with the detail "the SUT
+is quiescent in a state where the model has a deadlock". That outcome is a
+failure exit (1); `--dump-on-quiescence` collects a post-mortem.
 
-**SUT deadlock.** This is the everyday phrase, not a report status: the real
-system stops making progress. What the tool reports depends on what the model
-expected at that moment:
+**SUT quiescence.** This is the observation, not the verdict: the real system
+went silent and the quiescence timer expired. What the tool reports depends
+on what the model expected at that moment:
 
 - **The model is deadlocked too.** The quiescence report narrows the belief
-  to ordinary dead ends, so the run ends as `deadlock` — the model agrees.
+  to ordinary dead ends, so the run ends as `quiescence` — the model agrees
+  that nothing could happen.
 - **Every possible state requires output or an internal step.** Silence is a
   contradiction, not a deadlock: the run ends as `deviation` with "no output
   arrived, but the model requires one in every possible state". This is the
@@ -811,13 +824,15 @@ expected at that moment:
 - **The model waits for an input.** Silence is normal here; the SUT is
   waiting for the tester. The campaign sends the next input. If the SUT never
   acknowledges it, `--ack-timeout` ends the run as `aborted`.
-- **The belief is ambiguous.** The `deadlock` verdict requires every state
+- **The belief is ambiguous.** The `quiescence` verdict requires every state
   still possible after the quiescence report to be an ordinary dead end. One
   remaining target state, one remaining error state, or one enabled
   controllable transition there prevents it.
 
-Read `deadlock` as "the SUT stopped exactly where the model said nothing could
-happen", not as "the SUT stopped".
+Read `quiescence` as "the SUT stopped, and the model agrees nothing could
+happen there", not as "the SUT has a deadlock". A forever loop inside one
+state, a slow operation, and a timer that fired too early look identical on
+the wire; §12.6 says how to tune the timer.
 
 **Specification livelock.** The static form is a **terminal cycle**: a
 strongly connected component (SCC) that
@@ -915,7 +930,7 @@ non-terminal SCC is never a livelock.
 | cyclic, has an exit | either | none — not terminal | an ordinary loop; the run-time watch may still flag a SUT that refuses the exit |
 | cyclic, terminal | no | specification livelock | warning; a certain one is a livelock target, sought once and then forbidden |
 | cyclic, terminal | yes | none — legitimate steady state | not a deadlock; a plain target does not end a run, an intentional one ends the campaign |
-| one state, no edge, nothing enabled | no, `Normal` | specification deadlock | deadlock target; a quiescent SUT there ends the run as `deadlock` |
+| one state, no edge, nothing enabled | no, `Normal` | specification deadlock | deadlock target; a quiescent SUT there ends the run as `quiescence` |
 | one state, no edge, nothing enabled | target or error | none | a target is a legitimate end; an error is `error_reached`; neither is a deadlock |
 | one state, only a self-loop | no | specification livelock | not a deadlock (the self-loop is enabled); same livelock-target handling |
 
@@ -977,13 +992,13 @@ test still counts internal edges like any other edge.
   If yes, put a **target marking** in it — a milestone is not enough. If no,
   break the cycle or add the missing output or exit. An initial marking
   inside it is urgent.
-- Run ends `deviation` with "no output arrived": the SUT stopped where the
-  model expected output. That is an SUT deadlock in the everyday sense, but
-  the report calls it a deviation.
+- Run ends `deviation` with "no output arrived": the SUT went silent where the
+  model expected output. That is the everyday hung-SUT case, but the report
+  calls it a deviation.
 - Run ends `aborted` with "no event from the SUT": silence outlasted the idle
-  timeout before any quiescence verdict; infrastructure by classification.
-- Run ends `deadlock`: the SUT stopped exactly at a model deadlock; the model
-  agrees, and the run is failed there.
+  timeout before any quiescence report; infrastructure by classification.
+- Run ends `quiescence`: the SUT stopped exactly at a model deadlock; the
+  model agrees, and the run is failed there.
 - Run ends `livelock`: the SUT kept talking without progress long enough.
   Check the timeout first — it is a heuristic. A static terminal cycle is a
   likely place for it, but neither necessary nor sufficient.
@@ -1288,30 +1303,50 @@ install it — prerequisites, `cmake --install`, platform notes, troubleshooting
 ### 8.1 The commands
 
 ```
+eggembt v0.1.4 - model-based testing with Petri-net specifications
+
 Usage: eggembt <command> [options]
 
 Commands:
   check MODEL      validate a model and show what it describes
-  explore MODEL    explore the reachability graph: deadlocks, livelocks, Graphviz output
-  run MODEL        test a system (an agent, or the built-in simulator) against the model
+  explore MODEL    explore the reachability graph: deadlocks, livelocks,
+                   Graphviz output
+  run MODEL        one test run against a system (an agent, or the built-in
+                   simulator)
+  campaign MODEL   test runs until everything explored is covered or a limit is
+                   hit
   report MODEL     replay a run log and show the coverage reached so far
   logs URL         list the named run logs in a MariaDB database, or delete one
   diff OLD NEW     compare two specification versions and report what changed
-  compare MODEL    mutual overlap of two run logs' coverage (Jaccard, CSV for plots)
-  export MODEL     write the model as standard PNML, with the eggembt extras as comments
-  import MODEL     convert PNML or JSON to the eggembt JSON model, ready for annotation
-  agent-sim MODEL  serve a simulated SUT over standard input/output (an agent for 'run')
+  compare MODEL    mutual overlap of two run logs' coverage (Jaccard, CSV for
+                   plots)
+  export MODEL     write the model as standard PNML, with the eggembt extras as
+                   comments
+  import MODEL     convert PNML or JSON to the eggembt JSON model, ready for
+                   annotation
+  agent-sim MODEL  serve a simulated SUT over standard input/output (an agent
+                   for 'run')
   version          print the version
   credits          print the credits
   help [COMMAND]   this text, or help for one command
+
+Exit codes: 0 ok, 1 faults found (deviation, quiescence, livelock), 2 usage or
+model error, 3 infrastructure problems (agent, connection), 4 coverage
+incomplete (--require-complete).
 ```
+
+Help text is wrapped to 79 columns. When standard output or standard error is
+a terminal, every other human-readable line is folded at 79 columns too: the
+fold keeps the original line as a unit, and each continuation is indented two
+spaces beyond it. Machine-readable documents from `export` and `import`, and
+the plug-in protocol on standard output, are never folded.
 
 Exit codes (the help states them; they are exact):
 
 | code | meaning |
 |------|---------|
 | 0 | ok |
-| 1 | faults found — a run ended `deviation`, `deadlock`, or `livelock` |
+| 1 | faults found — a run ended `deviation`, `quiescence`, or `livelock` |
 | 2 | usage or model error (bad arguments, a model that does not load) |
 | 3 | infrastructure problems (agent, connection) |
 | 4 | coverage incomplete, with `--require-complete` |
@@ -1323,7 +1358,7 @@ contradicted the model or hung.
 
 ### 8.2 Choosing the SUT
 
-`eggembt run MODEL` needs exactly one of:
+`eggembt run MODEL` and `eggembt campaign MODEL` need exactly one of:
 
 - `--simulate` — the built-in simulated SUT, which conforms to the model.
   Start here: it proves the model end to end with no system at all.
@@ -1352,9 +1387,16 @@ becomes the event's `note` in the run log; only then does the driver resume
 the inferior. The commands may inspect or modify the SUT, so a breakpoint can
 do more than observe. `--input coin=coin` writes a stimulus to the SUT's
 terminal (a pty), and `--stdout-events` reports the SUT's own lines as events.
-A signal stop becomes a `Died` event, and the post-mortem is
-collected with gdb: the stack (`-stack-list-frames`) plus a real core file
-(`gcore`) that gdb can reopen. Nothing is added to the SUT's source, and the
+A signal stop becomes a `Died` event. Its label names the signal and gdb's
+meaning ("SIGSEGV (Segmentation fault)"), so the run's outcome detail, the
+console report, the JSON report, and the run log all say what kind of crash
+it was. The event's note keeps the full stop record: reason, signal, meaning,
+core field, exit code, and breakpoint number when present. A normal exit and
+an exit by signal are reported as different deaths, and any stop reason the
+agent does not otherwise recognise still becomes a `Died` event instead of
+leaving the session waiting. The post-mortem is collected with gdb: the stack
+(`-stack-list-frames`) plus a real core file (`gcore`) that gdb can reopen.
+Nothing is added to the SUT's source, and the
 SUT may be optimised: function-entry breakpoints survive optimisation best,
 while a fully inlined function may have no breakpoint location at all. gdb
 must be installed and must be allowed to trace its own child (a parent does
@@ -1405,7 +1447,7 @@ unexpected report differently. The full table is in
 | reports quiescence although every possible state requires output | ends as `deviation`: "no output arrived ..." |
 | reports an unknown or disabled observed event | ends as `deviation`, naming the expected labels |
 | reports an unsolicited or duplicate stimulated event | ignores it as preempted; the belief is unchanged and the run continues |
-| reports an extra quiescent event | narrows the belief to the quiet states; if they are all dead ends, the run is a `deadlock` |
+| reports an extra quiescent event | narrows the belief to the quiet states; if they are all dead ends, the run is in `quiescence` |
 | lets the SUT die without a `Died` event | a closed transport is a fault; otherwise the silence trips the idle timeout |
 | never answers `post_mortem` | waits 60 s, records the failure; a snapshot run continues without a dump, a crash request still ends the run |
 | reports events of an older run or after `stop_run` | drops them |
@@ -1419,7 +1461,7 @@ Campaign shape:
 
 | option | default | meaning |
 |--------|---------|---------|
-| `--max-runs N` | 20 | runs per campaign |
+| `--max-runs N` | 20 (campaign), 1 (run) | runs per campaign; `eggembt run` accepts only 1 and points to `eggembt campaign` otherwise |
 | `--max-events N` | 10000 | events per run; reaching it ends the run normally ("run length limit", §12.10) |
 | `--threshold N` | 1 | visits after which a state/edge counts as covered |
 | `--initial NAME` | all | start only from this initial marking; repeatable |
@@ -1450,7 +1492,7 @@ Policies and post-mortems:
 | `--livelock-policy P` | once | same for static livelocks |
 | `--satisfied-target-policy P` | veto | what a satisfied target means to the suggester: `veto` refuses moves into it and plans around it, `penalise` allows it but keeps the hazard penalty, `ignore` treats it as an ordinary state (§8.5) |
 | `--dump-on-deviation M` | none | post-mortem on a deviation: `none` \| `snapshot` \| `crash` |
-| `--dump-on-deadlock M` | none | … on a run-time deadlock |
+| `--dump-on-quiescence M` | none | … on run-time quiescence; `--dump-on-deadlock` is an accepted alias |
 | `--dump-on-livelock M` | none | … on a run-time livelock |
 | `--crash-level L` | 0.95 | credibility for "certain deterministic" crash predictions (§6.11); 0.5–1.0 |
 | `--crash-attempts N` | 6 | give-up budget of the crash experiment for crashes nobody predicted (§6.11) |
@@ -1505,25 +1547,42 @@ works with `run --log`, `report --log`, `compare`, `--reuse-log`, and the
 
 The database is required; the log name defaults to `default`. `?socket=PATH`
 selects a Unix socket instead of a TCP connection, which is how a private
-server without a fixed port is reached. `run` creates the tables
-(`eggembt_logs` and `eggembt_runs`) and the named log on first use, and
-refuses a log recorded for a different model, exactly as it refuses a file.
-Each run is one row with its initial marking, outcome, detail, note, crash
-attribution, timestamp, and the full run JSON, so the questions a project
-asks in SQL ("which runs crashed?", "which spec version?") are answerable
-without parsing the JSON. A password is redacted from every message, and
-without libmariadb the URL is refused with a clear message while files work
-unchanged.
+server without a fixed port is reached. `run` and `campaign` create the tables
+(`eggembt_logs`, `eggembt_runs`, and `eggembt_transitions`) and the named log
+on first use, and refuse a log recorded for a different model, exactly as they
+refuse a file. Each run is one row with its initial marking, outcome, detail,
+note, crash attribution, timestamp, and the full run JSON, so the questions a
+project asks in SQL ("which runs crashed?", "which spec version?") are
+answerable without parsing the JSON. A password is redacted from every
+message, and without libmariadb the URL is refused with a clear message while
+files work unchanged.
 
-**Maintenance without SQL.** `eggembt logs URL [--delete] [--json FILE]` lists
-the named logs and keeps the client out of the daily loop. Without a log in
-the URL it shows every log in the database with its run count, creation time,
-and graph fingerprint; a log in the URL narrows the listing to that one.
-`--delete` removes the log named in the URL and, through the schema's
-`ON DELETE CASCADE`, every run stored in it. The log must be named explicitly:
-a URL that merely omits the log would mean `default`, and that is refused, so
-a typo cannot delete the wrong log. `--json FILE` writes the listing, or the
-deleted name and its run count, for scripts.
+**Transition statistics.** Every certainly credited transition visit is
+recorded with the event interval that carried it: the time between the
+previous event and the event that identified the step. The interval includes
+transport, scheduling, and the timer grain, so it is an upper bound on the
+firing time rather than a profiler sample. Visits that were credited without
+a clock (the first event of a run, a settle, a replay) are stored with
+`measured: false` and excluded from the averages. The run log keeps the
+per-visit list in `timings`; the database aggregates it into one
+`eggembt_transitions` row per run and transition with visits, measured
+count, total, minimum, and maximum milliseconds. A weekly report is a
+`GROUP BY` over that table, and `eggembt logs URL --transitions` prints the
+same sums without SQL: a log in the URL limits them to that log, and a URL
+without one sums every log in the database. `--json FILE` writes the numbers
+for scripts.
+
+**Maintenance without SQL.** `eggembt logs URL [--delete | --transitions]
+[--json FILE]` lists the named logs and keeps the client out of the daily
+loop. Without a log in the URL it shows every log in the database with its run
+count, creation time, and graph fingerprint; a log in the URL narrows the
+listing to that one. `--delete` removes the log named in the URL and, through
+the schema's `ON DELETE CASCADE`, every run and transition row stored in it.
+The log must be named explicitly: a URL that merely omits the log would mean
+`default`, and that is refused, so a typo cannot delete the wrong log.
+`--transitions` switches the view to the visit and duration statistics.
+`--json FILE` writes the listing, the statistics, or the deleted name and its
+run count, for scripts.
 
 Inspection (`report` only; §10.5):
 
@@ -1555,9 +1614,10 @@ predicted, §6.11; predicted stimuli crash it as the model says),
    model, and `"log_file"` if the campaign log should live next to the
    specification (§2.3, §8.8). A result without them is hard to tie to a
    revision later.
-3. **Prove it against the simulator.** `eggembt run examples/drink-machine.json
-   --simulate --quiescence 40` — a model that cannot complete against its
-   own simulation will not complete against the real SUT.
+3. **Prove it against the simulator.** `eggembt campaign
+   examples/drink-machine.json --simulate --quiescence 40` — a model that
+   cannot complete against its own simulation will not complete against the
+   real SUT. Use `eggembt run` when one run is the question.
 4. **Point at the real system.** Wrap it in an agent (or connect to one) and
    swap `--simulate` for `--agent`/`--connect`/`--listen`. Keep the same
    model.
@@ -1623,7 +1683,7 @@ changes the errors and keeps the coverage goal priority, while
 can be given:
 
 ```
-eggembt run model.json --simulate --goal-priority targets --error-priority seek
+eggembt campaign model.json --simulate --goal-priority targets --error-priority seek
 ```
 
 The strategy is advice about *how* to test, not a property of the SUT. It is
@@ -1647,8 +1707,9 @@ This is useful when a satisfied error marking blocks the only corridor to
 behaviour that is still uncovered: `penalise` lets the campaign pay a run
 for the passage instead of giving up on what lies behind it. The phase
 transition itself is unchanged, and so are the outcomes: a run that reaches
-a satisfied error marking still ends as `error_reached`, a deadlock still
-ends as `deadlock`, and an intentional target still ends the campaign. The
+a satisfied error marking still ends as `error_reached`, a run still ends in
+`quiescence` at a model deadlock, and an intentional target still ends the
+campaign. The
 switch says whether the suggester may *choose* the move, not what happens
 afterwards. The default is the historical, safest behaviour.
 
@@ -1658,7 +1719,7 @@ mark such a transition `"rare"` (§2.3), and `--hunt-rare` makes the campaign
 spend itself on it:
 
 ```
-eggembt run model.json --agent "..." --hunt-rare
+eggembt campaign model.json --agent "..." --hunt-rare
 ```
 
 The marker takes three numbers: `p` (reported, not used), `attempts` (the
@@ -1707,7 +1768,7 @@ counts and whether hunting is on (§10.1, §10.2).
 wall-clock time, not per run:
 
 ```
-eggembt run model.json --agent "..." --budget 10m
+eggembt campaign model.json --agent "..." --budget 10m
 ```
 
 A bare number is seconds; `ms`, `s`, `m`, and `h` are accepted. The value must
@@ -1830,7 +1891,7 @@ run, and one entry per campaign. Every entry repeats the specification and
 SUT versions, the command line, and the notes, so a line stays meaningful when
 the file spans several revisions. The run verdict is the manager's word:
 `pass` (completed), `finding` (error reached), `crash` (SUT crashed),
-`fail` (deviation, deadlock, or livelock), or `aborted`. The campaign verdict is
+`fail` (deviation, quiescence, or livelock), or `aborted`. The campaign verdict is
 `complete` or `incomplete`; the entry also carries the stop reason, the run,
 fault, and crash counts, the wall-clock time, and the coverage figures.
 
@@ -1913,8 +1974,8 @@ merging. This is precisely why the comparison needs the previous
 specification: the run log names the old crash site, but only OLD says that
 the site used to be a crash prediction.
 
-A `run` can take the old specification directly:
-`eggembt run NEW --previous OLD --reuse-log OLD-RUNS.jsonl`.
+A campaign can take the old specification directly:
+`eggembt campaign NEW --previous OLD --reuse-log OLD-RUNS.jsonl`.
 
 `--previous OLD` prints the same comparison before testing. `--reuse-log`
 then replays each old run against NEW. A run that still fits contributes its
@@ -2072,7 +2133,7 @@ Runs  1 recorded  (1 completed)
 Guidance  ant colony: 9 round(s), 180 ant walk(s)
   targets: deadlock once, livelock once; coverage threshold 1
   satisfied targets: veto
-  post-mortems: on deviation none, on deadlock none, on livelock none
+  post-mortems: on deviation none, on quiescence none, on livelock none
   catastrophes: priced by the way in; unpredictable transitions 0
   milestones: deposit 1.5 per rank; milestone transitions 0
   strategy: goals balanced, errors balanced
@@ -2133,7 +2194,7 @@ Time  campaign 25.5 ms, mean run 25.4 ms (longest 25.4 ms), 313.7 events/s
 `stop_reason`, `runs`, `coverage`, `warnings`, `seed`,
 `ant_seed`, `ants`, `ant_walks`, `ant_iterations`,
 `catastrophe_time_pricing`, `coverage_threshold`, `deadlock_policy`,
-`livelock_policy`, `satisfied_target_policy`, `dump_on_deviation`, `dump_on_deadlock`,
+`livelock_policy`, `satisfied_target_policy`, `dump_on_deviation`, `dump_on_quiescence`,
 `dump_on_livelock`, `tsuffix`, `restored_pheromones`, `merge_channels`,
 `crash_level`, `crash_attempts`, `crash_predictions`, `hook_timeout`,
 `hook_runs`, `strategy`, `evaporate_between_runs`,
@@ -2197,7 +2258,7 @@ certain (§4) — renders as `...` with a legend, instead of guessing a chain.
 |---------|--------------------|------------------|
 | `completed` | coverage complete, or nothing left to seek | — |
 | `deviation` | the SUT did what the model does not know (§6.4) | 1 |
-| `deadlock` | stranded where the model cannot move (§6.5) | 1 |
+| `quiescence` | the SUT went silent where every possible model state is a dead end (§6.5) | 1 |
 | `livelock` | busy without progress (§6.6) | 1 |
 | `error_reached` | a declared error marking / error transition (§6.2, §6.3) | — (sought) |
 | `sut_crashed` | the SUT died or was crashed for a post-mortem (§6.7) | — (a catastrophe to learn from) |
@@ -2384,14 +2445,14 @@ What the number is **not**:
 | **marking** | which places hold how many tokens; **initial**, **target** (§5), **error** (§6) are named kinds of it |
 | **reachability graph** | every state the model can be in and every way to get there (§3) |
 | **state / edge** | one reachable marking / one possible firing in that graph |
-| **deadlock** | a state where nothing can fire — stuck by definition; the `deadlock` outcome needs the SUT to be silent at such an ordinary state (§6.5, §6.12) |
+| **deadlock** | a state where nothing can fire — stuck by definition; the `quiescence` outcome needs the SUT to be silent at such an ordinary state (§6.5, §6.12) |
 | **livelock** | a cycle without a legitimate exit — static (a terminal cycle) or run-time (busy without progress); the `livelock` outcome is the run-time heuristic (§6.6, §6.12) |
 | **strongly connected component (SCC)** | a maximal set of graph states in which every state reaches every other; a terminal one has no edge leaving it (§6.12) |
 | **trace** | the ordered steps of one run (§4) |
 | **definite step** | a step the tool knows exactly (certain); ambiguous stretches are credited transition-wise only |
 | **run / campaign / round** | one encounter with the SUT / all runs of one invocation / one invocation (§4) |
 | **run log** | the record every run is appended to — a file or a named log in a MariaDB database; continuing replays it (§4, §7.3, §8.3) |
-| **MariaDB run log** | the optional database backend: `mariadb://` URL, one `eggembt_logs` row per named log and one `eggembt_runs` row per run, with the full run JSON beside the queryable columns (§8.3) |
+| **MariaDB run log** | the optional database backend: `mariadb://` URL, one `eggembt_logs` row per named log, one `eggembt_runs` row per run with the full run JSON, and one `eggembt_transitions` row per run and transition for visit and duration statistics (§8.3) |
 | **campaign log** | the management-facing JSON-lines diary beside the run log: header, run and campaign entries with command line, versions, verdict, and coverage (§8.8) |
 | **specification version / SUT version** | the free-form `spec_version` and `sut_version` strings that tie a model and a campaign to a revision (§2.3, §8.8) |
 | **structural compatibility** | equal graph fingerprints: every place, arc, bound and initial marking is the same, so old pheromone is structurally reusable; labels and annotations may still differ, and replay decides whether a run fits (§8.9) |
@@ -2606,7 +2667,7 @@ only absolute rule. The hazard term is a penalty in *steps*, so a goal that
 is close enough behind a satisfied target can still win: at `balanced`, a
 certain entry costs 20 steps, which is a lot but not infinite; `ignore`
 removes even that. The run that enters the target still ends with the
-target's outcome — `error_reached`, `deadlock`, or a completed campaign for
+target's outcome — `error_reached`, `quiescence`, or a completed campaign for
 an intentional target — so the price is paid in whole runs, not just in
 suggestion steps. On a model where the satisfied target is the only
 corridor, that is the point; on a model where it is a shortcut to a place

@@ -23,7 +23,7 @@ std::string formatMarking(const Net &net, const Marking &marking)
 
 bool isFailure(RunOutcome outcome)
 {
-    return outcome == RunOutcome::Deviation || outcome == RunOutcome::Deadlock || outcome == RunOutcome::Livelock;
+    return outcome == RunOutcome::Deviation || outcome == RunOutcome::Quiescence || outcome == RunOutcome::Livelock;
 }
 
 namespace {
@@ -233,7 +233,7 @@ void printRunsAndFindings(const Console &con, const CoverageDb &db)
     for (RunId i = 0; i < db.numRuns(); ++i)
         ++counts[static_cast<int>(db.run(i).outcome)];
     con.out << "\n" << con.bold("Runs") << "  " << db.numRuns() << " recorded";
-    const RunOutcome all[] = {RunOutcome::Completed, RunOutcome::ErrorReached, RunOutcome::Deviation, RunOutcome::Deadlock,
+    const RunOutcome all[] = {RunOutcome::Completed, RunOutcome::ErrorReached, RunOutcome::Deviation, RunOutcome::Quiescence,
                               RunOutcome::Livelock, RunOutcome::SutCrashed, RunOutcome::Aborted};
     std::string parts;
     for (RunOutcome o : all)
@@ -517,7 +517,7 @@ void printBacktraces(const Console &con, const Net &net, const ReachabilityGraph
 // and how many SUT events a second of testing buys. DeepSeek V4.1 Flash:
 // every number is shown in milliseconds with sub-millisecond precision where
 // needed, so a fast campaign never reads "0.0 s" (v0.1.2 item 1).
-void printTime(const Console &con, const CampaignReport &report)
+void printTime(const Console &con, const CampaignReport &report, bool campaign)
 {
     if (report.runs.empty())
         return;
@@ -534,9 +534,12 @@ void printTime(const Console &con, const CampaignReport &report)
 
     char rateS[32];
     std::snprintf(rateS, sizeof rateS, "%.1f", perSecond);
-    con.out << "\n" << con.bold("Time") << "  campaign " << formatMillis(wall) << ", mean run "
-            << formatMillis(meanRun);
-    con.out << " (longest " << formatMillis(longest) << ")";
+    con.out << "\n" << con.bold("Time") << "  ";
+    if (campaign)
+        con.out << "campaign " << formatMillis(wall) << ", mean run " << formatMillis(meanRun)
+                << " (longest " << formatMillis(longest) << ")";
+    else
+        con.out << "run " << formatMillis(meanRun);
     con.out << ", " << rateS << " events/s\n";
 }
 
@@ -852,7 +855,7 @@ JsonValue campaignJson(const Net &net, const Session &session, const CampaignRep
     // (doku section 28). Always emitted, so the schema does not depend on it.
     o.set("satisfied_target_policy", JsonValue::string(toString(cfg.suggester.satisfiedTargets)));
     o.set("dump_on_deviation", JsonValue::string(toString(cfg.dumps.onDeviation)));
-    o.set("dump_on_deadlock", JsonValue::string(toString(cfg.dumps.onDeadlock)));
+    o.set("dump_on_quiescence", JsonValue::string(toString(cfg.dumps.onQuiescence)));
     o.set("dump_on_livelock", JsonValue::string(toString(cfg.dumps.onLivelock)));
     o.set("coverage_threshold", JsonValue::number(cfg.coverage.threshold));
     // GLM-5.3-Flash: whether the catastrophe pheromones are priced by the way

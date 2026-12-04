@@ -60,7 +60,7 @@ const char *CampaignLog::runVerdict(RunOutcome outcome)
     case RunOutcome::SutCrashed:   return "crash";
     case RunOutcome::Aborted:      return "aborted";
     case RunOutcome::Deviation:
-    case RunOutcome::Deadlock:
+    case RunOutcome::Quiescence:
     case RunOutcome::Livelock:
     case RunOutcome::Open:         return "fail";
     }
@@ -201,7 +201,7 @@ bool CampaignLog::appendCampaign(const CampaignReport &campaign, std::string *er
         fixedDisproved += run.fixedDisproved.size();
         if (run.outcome == RunOutcome::SutCrashed)
             ++crashes;
-        else if (run.outcome == RunOutcome::Deviation || run.outcome == RunOutcome::Deadlock
+        else if (run.outcome == RunOutcome::Deviation || run.outcome == RunOutcome::Quiescence
                  || run.outcome == RunOutcome::Livelock)
             ++faults;
     }

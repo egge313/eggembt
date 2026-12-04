@@ -77,6 +77,28 @@ struct RunLogDeleteResult {
 
 RunLogDeleteResult deleteRunLog(const std::string &path);
 
+// DeepSeek V4.1 Flash: the transition statistics the database aggregates per
+// run (v0.1.4 item 5). The URL's log, when named, limits the query; without
+// one the rows of every log in the database are summed. A missing schema is
+// an empty result, not an error.
+struct TransitionStat {
+    std::string transition;
+    unsigned long long visits = 0;
+    unsigned long long measured = 0;
+    unsigned long long totalMs = 0;
+    unsigned long long minMs = 0;
+    unsigned long long maxMs = 0;
+};
+
+struct TransitionStatsResult {
+    bool ok = false;
+    bool schemaMissing = false;
+    std::string error;
+    std::vector<TransitionStat> stats;
+};
+
+TransitionStatsResult listTransitionStats(const std::string &path);
+
 class RunLogWriter {
 public:
     RunLogWriter();

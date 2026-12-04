@@ -279,7 +279,7 @@ void Session::rebuildCrashExperiment(const PersistedRun &run)
 //     milestone deposit at the arrival pair of its step, one catastrophe
 //     deposit at the arrival pair of the run's end; both flat, the same
 //     amounts as the edge deposits;
-//   - a run that ended SutCrashed, and a run stranded in a recorded deadlock,
+//   - a run that ended SutCrashed, and a run stranded in recorded quiescence,
 //     mark the way into their last recorded state as repellent, priced by the
 //     way in exactly like the live deposits (AntConfig::catastropheDeposit:
 //     flat for an "unpredictable" way in, flat with --flat-catastrophe) --
@@ -1024,9 +1024,9 @@ RunReport Session::runOnce(ISutPlugin &plugin)
                 if (pump.last.modelIncomplete)
                     text += " [the explored model may be incomplete here]";
                 break;
-            case StepStatus::Deadlock:
-                o = RunOutcome::Deadlock;
-                mode = cfg_.dumps.onDeadlock;
+            case StepStatus::Quiescence:
+                o = RunOutcome::Quiescence;
+                mode = cfg_.dumps.onQuiescence;
                 break;
             case StepStatus::Livelock:
                 o = RunOutcome::Livelock;
@@ -1425,7 +1425,7 @@ RunReport Session::runOnce(ISutPlugin &plugin)
     // really suffered, and a target that is still being sought would otherwise
     // keep pulling the campaign straight back in.
     //
-    // A run that ended stranded in a deadlock teaches the same lesson: the SUT
+    // A run that ended stranded in quiescence teaches the same lesson: the SUT
     // hung there, the run is lost and someone has to recover it -- wall-clock
     // time again. (A livelock ends the run through its own outcome; if it is
     // configured to take a crash post-mortem, the crash case above covers it.)
@@ -1489,7 +1489,7 @@ RunReport Session::runOnce(ISutPlugin &plugin)
             catastropheAmount = amount;
             rep.notes.push_back(sutGone
                                     ? "the ant colony marked the crash site as repellent for the coming runs"
-                                    : "the ant colony marked the way into the deadlock as repellent for the coming runs");
+                                    : "the ant colony marked the way into the quiescent state as repellent for the coming runs");
         }
     }
     // GLM-5.3-Flash: the belief the run's final settle credits against (the

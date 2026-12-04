@@ -73,7 +73,7 @@ URL2="$BASE/runs-two?socket=$SOCK"
 SECRET="mariadb://eggembt:s3cret@localhost/eggembt_test/secret?socket=$SOCK"
 
 begin database-run
-run 0 "$EGGEMBT" run "$MODEL" --simulate --seed 3 --quiescence 40 --max-runs 3 \
+run 0 "$EGGEMBT" campaign "$MODEL" --simulate --seed 3 --quiescence 40 --max-runs 3 \
     --log "$URL1" --no-color
 has "Campaign  coverage complete" && has "Runs  1 recorded"
 
@@ -92,6 +92,24 @@ begin database-schema-and-rows
 [ "$(sql "SELECT JSON_VALID(run_json) FROM eggembt_test.eggembt_runs WHERE log_name='runs' LIMIT 1")" = "1" ] \
     || fail "the stored run JSON is not valid"
 
+begin database-transitions
+# DeepSeek V4.1 Flash: transition visit and firing-interval statistics
+# (v0.1.4 item 5). The database keeps one row per run and transition; the
+# command sums them and a log in the URL limits the sums.
+run 0 "$EGGEMBT" logs "$URL1" --transitions --json "$TMP/transitions.json" --no-color
+has "Transition statistics" && has "visits" && has "timed"
+[ "$(sql "SELECT COUNT(*) FROM eggembt_test.eggembt_transitions WHERE log_name='runs'")" -ge 1 ] \
+    || fail "no transition statistics were stored"
+[ "$(sql "SELECT SUM(visits) FROM eggembt_test.eggembt_transitions WHERE log_name='runs'")" -ge 1 ] \
+    || fail "the transition visits were not counted"
+[ "$(sql "SELECT SUM(measured) FROM eggembt_test.eggembt_transitions WHERE log_name='runs'")" -ge 1 ] \
+    || fail "no firing interval was measured"
+grep -q '"transition":' "$TMP/transitions.json" || fail "the statistics JSON has no transition"
+grep -q '"visits":' "$TMP/transitions.json" || fail "the statistics JSON has no visits"
+grep -q '"mean_ms":' "$TMP/transitions.json" || fail "the statistics JSON has no mean"
+run 0 "$EGGEMBT" logs "$BASE?socket=$SOCK" --transitions --no-color
+has "all logs" && has "Transition statistics"
+
 begin database-continues
 # A second session restores the earlier runs before appending; the display
 # name never carries a password.
@@ -107,7 +125,7 @@ has "Run log  mariadb://root@localhost/eggembt_test/runs?socket=$SOCK: $RUNS of 
     && has "Coverage" && has "Runs  $RUNS recorded"
 
 begin database-compare
-run 0 "$EGGEMBT" run "$MODEL" --simulate --seed 7 --quiescence 40 --max-runs 3 \
+run 0 "$EGGEMBT" campaign "$MODEL" --simulate --seed 7 --quiescence 40 --max-runs 3 \
     --log "$URL2" --quiet
 run 0 "$EGGEMBT" compare "$MODEL" "$URL1" "$URL2" --no-color
 has "Overlap" && has "campaigns as a whole"
@@ -168,6 +186,8 @@ has "Deleted run log" && has "retired"
     || fail "the log row was not deleted"
 [ "$(sql "SELECT COUNT(*) FROM eggembt_test.eggembt_runs WHERE log_name='retired'")" = "0" ] \
     || fail "the runs were not deleted with the log"
+[ "$(sql "SELECT COUNT(*) FROM eggembt_test.eggembt_transitions WHERE log_name='retired'")" = "0" ] \
+    || fail "the transition statistics were not deleted with the log"
 grep -q '"deleted":"retired"' "$TMP/deleted.json" || fail "the deletion JSON has no deleted log"
 run 2 "$EGGEMBT" report "$MODEL" --log "$RETIRED" --no-color
 has "no run log named \"retired\""

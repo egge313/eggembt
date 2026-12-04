@@ -8,7 +8,7 @@
 // ONE RUN, repeated until nothing is left to cover:
 //   1. start the SUT in an initial marking
 //   2. wait briefly for events, then feed every queued event to the tracker
-//   3. react to what the tracker says: a deviation, deadlock or run-time
+//   3. react to what the tracker says: a deviation, quiescence or run-time
 //      livelock ends the run (optionally with a post-mortem); entering an error
 //      marking or certainly stepping an error transition takes a post-mortem
 //      if its settings ask for one and its budget (max_dumps) allows, and a
@@ -62,7 +62,7 @@ namespace pn {
 // What to do about faults that are not error markings of the model.
 struct DumpPolicy {
     DumpMode onDeviation = DumpMode::None;
-    DumpMode onDeadlock = DumpMode::None;
+    DumpMode onQuiescence = DumpMode::None;
     DumpMode onLivelock = DumpMode::None;
 };
 

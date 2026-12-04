@@ -17,6 +17,7 @@
 \usepackage[hidelinks]{hyperref}
 \usepackage{url}
 \usepackage{graphicx} %% egge: PNG picture inclusion
+\usepackage{listings} %% egge: lstlisting
 
 \newtheorem{definition}{Definition}[section]
 \newtheorem{proposition}[definition]{Proposition}
@@ -55,6 +56,10 @@
 \newcommand{\B}{\mathbb{B}_{32}}
 \newcommand{\fir}[1]{\xrightarrow{#1}}
 \newcommand{\bool}{\{0,1\}}
+\newcommand{\after}{\operatorname{after}}
+\newcommand{\out}{\operatorname{out}}
+\newcommand{\ioco}{\operatorname{ioco}}
+\newcommand{\Straces}{\operatorname{Straces}}
 
 \title{\textbf{Ant Colony Optimization for Coverage in Model-Based Testing}}
 \author{Esa Kettunen \\
@@ -62,8 +67,8 @@
         \texttt{esa.kettunen@gmx.com}
        }
   
-\date{Draft of 3 December 2026 \\
-  {\texttt{eggembt} version \texttt{v0.1.3}}}
+\date{Draft of 4 December 2026 \\
+  {\texttt{eggembt} version \texttt{v0.1.4}}}
 
 \begin{document}
 
@@ -96,7 +101,7 @@ definitions are complemented by pseudo-code for graph generation, ant
 movement, pheromone updates, and event selection.  Every definition is
 taken from the implementation, not invented for the paper; the default
 parameters quoted here are the ones in the source at version
-\texttt{v0.1.3}.
+\texttt{v0.1.4}.
 
 The tool is intended merely as a proof of concept but it also has some
 characteristics that show how model-based testing can be integrated into
@@ -113,7 +118,8 @@ found herein.
 
 \medskip
 \noindent\textbf{Keywords:} Petri nets; model-based testing; reachability
-graph; state space; coverage; ant colony optimization; test generation.
+graph; state space; coverage; ant colony optimization; test generation;
+input-output conformance; ioco; quiescence.
 
 \tableofcontents
 
@@ -157,8 +163,10 @@ Section~\ref{sec:aco} defines the colony, Section~\ref{sec:suggester} defines
 the suggester's score, Section~\ref{sec:algorithms} restates the procedures as
 pseudo-code, Section~\ref{sec:application} revisits the campaigns recorded in
 the journal, Section~\ref{sec:strategy} collects the decisions that remain
-with the test architect, and Section~\ref{sec:implementation} maps symbols to
-the implementation.
+with the test architect, Section~\ref{sec:semantics} compares the tool with
+the ioco theory of conformance testing and names what a conformance mode would
+still need, and Section~\ref{sec:implementation} maps symbols to the
+implementation.
 The companion design record, \texttt{journal.md}, contains the engineering
 history and the reasons behind the choices.
 
@@ -1702,7 +1710,7 @@ as useful as the plug-in's ability to realise them: the tracker sends the
 marking's name in \texttt{start\_run}, and a wrapper that ignores it can start
 the SUT in the wrong state while the belief is built from the model's marking.
 The ATM's cassette levels make the rotation observable in the log, but they
-cannot make a wrapper honest.  At version \texttt{v0.1.3} a plug-in can
+cannot make a wrapper honest.  At version \texttt{v0.1.4} a plug-in can
 advertise the names it can realise in its hello, and the tracker filters the
 rotation and refuses an explicit \texttt{--initial} outside the list (journal
 \S41); the capability is a promise, not a proof.  Second, PNML cannot restore
@@ -1717,57 +1725,267 @@ JSON model remains the complete specification.  Both issues are recorded in
 
 \section{Test strategy considerations}\label{sec:strategy}
 
-The definitions and the campaigns answer what the tool computes.  A test
-architect still has to decide what to test, against which specification, and
-how much to trust what an earlier campaign learned.  This section collects
-those decisions.  It is deliberately about the boundary of the tool: the
-mathematics ends where the meaning of the specification begins.
+A test strategy is not a list of switches.  It is a chain of decisions, and
+each decision changes what a green campaign means.  The chain starts with a
+question about the product, passes through a specification and an oracle,
+chooses a coverage criterion and a stopping rule, and ends with evidence that
+another person can audit.  This chapter follows that chain for
+\texttt{eggembt}.  It says where the tool supports a decision and where the
+decision remains with the test architect.
 
-\subsection{The specification is the oracle, and its author owns the semantics}
+\subsection{From a test question to a specification}
 
-A net $N$ is used as an oracle.  A step of the SUT that the net cannot
-explain is a deviation; a marking the net declares erroneous is a finding;
-the part of the reachability graph that no run has visited is untested.  The
-state space, the target phases, and the off-target region $\Off$ are all
-derived from $N$.  If $N$ is wrong, they are wrong in the same way.  Coverage
-is a property of the reachability graph, not a proof about the SUT: an
-erroneous specification can be covered completely, and a campaign can report
-a clean verdict while testing the wrong system.
+The first question is not ``what should we cover?'' but ``what do we want to
+know?''.  A useful test question names a risk, a behaviour, or a claim about a
+change: \emph{can a user obtain a drink without paying?}, \emph{does the
+repaired withdrawal still crash on a missing database?}, \emph{does the
+protocol survive a lost message?}, \emph{can the elevator door open while the
+car is moving?}.  The answer decides the model's granularity, the targets, the
+errors, the stopping rule, and whether one run or a campaign is the right
+instrument.
 
-The boundary is easiest to see with labels.  The graph fingerprint
-$\FNV(N)$ hashes the places and their bounds, the transitions and their
-weighted normal and inhibitor arcs, and the named initial markings with their
-tokens.  It deliberately ignores labels, transition kinds, target and error
-annotations, the strategy, and the metadata.  Two specifications can
+The model is an abstraction chosen for that question, not a copy of the
+program.  A place is a distinction the question needs; a transition is an
+action the tester can stimulate or observe; a marking is a situation the
+question treats as different.  Too coarse a model hides the fault the question
+is about.  Too fine a model multiplies states that no test can distinguish and
+makes every label ambiguous.  The right abstraction is the coarsest one that
+still separates the good and the bad outcomes of the question.
+
+\texttt{eggembt} supports the translation from question to model with
+annotations rather than with a separate test-purpose language.
+\emph{Target markings} are the outcomes the campaign should reach;
+\emph{error markings} and error transitions are the hazards it should expose;
+\emph{milestones} are waypoints on a longer route; \emph{rare} transitions are
+moves the SUT makes only seldom.  The strategy keys \texttt{goals} and
+\texttt{errors} then choose how the suggester prices those annotations.  These
+are test purposes in the everyday sense: they say what the test is for.  They
+are not conformance verdicts, a distinction Section~\ref{sec:semantics} makes
+precise.
+
+The question also decides the command.  \texttt{eggembt run} performs exactly
+one run: it is the right unit for a scripted encounter, a regression
+reproduction, a smoke test in a build pipeline, or an experiment whose point
+is one trace.  \texttt{eggembt campaign} repeats runs until coverage, a target
+policy, or a limit ends the campaign: it is the right unit for exploration,
+for a fault hunt, and for the statistical evidence discussed below.  A
+campaign does not make a single run more true; it makes a different claim.
+
+\subsection{The oracle and the label contract}
+
+A net $N$ is used as an oracle.  A step of the SUT that the net cannot explain
+is a deviation; a marking the net declares erroneous is a finding; the part of
+the reachability graph that no run has visited is untested.  The state space,
+the target phases, and the off-target region $\Off$ are all derived from $N$.
+If $N$ is wrong, they are wrong in the same way.  Coverage is a property of the
+reachability graph, not a proof about the SUT: an erroneous specification can
+be covered completely, and a campaign can report a clean verdict while testing
+the wrong system.
+
+The oracle is closed-world at the label boundary.  An observed label that the
+model does not know, or that is not possible anywhere in the current belief,
+is a deviation.  Silence where every possible state requires an output is a
+deviation too.  This is a deliberate choice: the tool does not guess that an
+unknown label is a harmless tracing detail, and it does not treat a missing
+output as an inconclusive result.  The price is that the label contract must
+be written down and maintained.  Two questions belong in that contract:
+
+\begin{enumerate}[leftmargin=2.2em]
+  \item \emph{What does each label mean at the SUT boundary?}  A label is an
+        action type, not a data value.  \texttt{withdraw.request} says that a
+        withdrawal was requested; it does not say for how much.  If the amount
+        matters to the question, the model needs distinct labels or a command
+        hook that checks the payload, because the tracker compares labels.
+  \item \emph{Which internal steps are visible?}  An unlabelled internal
+        transition is silent and the belief tracker must reason about it.  A
+        traced internal transition is reported by the plug-in and behaves like
+        an output for the oracle.  The choice changes what can be covered
+        definitely and what the SUT must report.
+\end{enumerate}
+
+The graph fingerprint $\FNV(N)$ hashes places and their bounds, transitions
+and their weighted normal and inhibitor arcs, and the named initial markings
+with their tokens.  It deliberately ignores labels, transition kinds, target
+and error annotations, the strategy, and the metadata.  Two specifications can
 therefore have the same fingerprint while mapping the same observable labels
 to different transitions.  The tool can compare structure, replay recorded
 observations, and merge pheromone; it cannot decide that a label means the
 same action in the SUT.  That is a semantic judgement, and it remains the
-specification writer's and the programmer's responsibility.
+specification writer's and the programmer's responsibility.  The ATM example
+in Section~\ref{sec:strategy-evolution} shows how quietly such a change can
+pass the structural check.
 
-\subsection{Coverage, targets, and the off-target region}
+The initial marking is part of the contract too.  The tracker sends the
+marking's name in \texttt{start\_run}; a wrapper that ignores the name can
+start the SUT somewhere else while the belief is built from the model.  A
+plug-in can advertise the initial markings it can realise, and the tracker
+then rotates only over that list, but the capability is a promise, not a
+proof.  The same holds for synchronized events: the agent promises to hold the
+SUT at the named event until the acknowledgement, and the tracker trusts the
+promise when it takes a dump or resolves a belief.
+
+Quiescence has a calibration contract of its own.  The \texttt{--quiescence}
+timer says how long the agent waits before reporting silence.  Too short a
+timer turns a slow output into a false quiescence; too long a timer makes every
+hung run expensive.  The timer is a wall-clock heuristic, not a semantic
+property of the model.  A model with long-running steps needs a larger value,
+and a SUT whose worst-case response time is unknown needs a measurement, not a
+guess.  Section~\ref{sec:semantics} explains what the report can and cannot
+conclude when the timer fires.
+
+\subsection{Coverage criteria and test purposes}
 
 A campaign is complete relative to the declared targets, not relative to the
 SUT.  The coverage threshold $\theta$ says when a state or edge counts as
 covered; the target phases say when a target is still sought and when it is
-satisfied; an intentional target ends the campaign, a plain target marking
-does not.  The off-target region is recomputed from the graph and the target
-set, so changing a target changes what the colony treats as reward-free
-territory.  A target that is unreachable, or whose match is too narrow,
-keeps the campaign incomplete; a target that is too easy ends it early.  Both
-are modelling decisions, not tuning constants.
+satisfied; an intentional target ends the campaign, a plain target marking does
+not.  The off-target region is recomputed from the graph and the target set, so
+changing a target changes what the colony treats as reward-free territory.  A
+target that is unreachable, or whose match is too narrow, keeps the campaign
+incomplete; a target that is too easy ends it early.  Both are modelling
+decisions, not tuning constants.
+
+The structural criteria answer different questions, and a strategy should
+choose them deliberately:
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{0.22\textwidth}p{0.68\textwidth}@{}}
+\toprule
+criterion & question it answers \\
+\midrule
+transition coverage & has every declared action been exercised at least once? \\
+edge coverage & has every allowed successor relation been exercised? \\
+state coverage & has every modelled situation been reached? \\
+place coverage & has every local condition been marked? \\
+target coverage & has every declared good outcome been reached under its policy? \\
+error coverage & has every declared hazard been exposed under its policy? \\
+milestone coverage & has the campaign passed the declared waypoints? \\
+rare coverage & has a move with a declared low probability been seen within its attempt budget? \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The criteria are not interchangeable.  Transition coverage can be complete
+while a critical sequence is never taken; edge coverage can be complete while
+an error transition is never reached because its predecessor is never enabled.
+Target coverage is the closest to a risk-based criterion, but only if the
+targets were chosen from risks rather than from what the model happens to
+reach easily.  Milestones are useful when a long route has a legitimate
+intermediate state that deserves evidence of its own.  The rare hunt is a
+special-purpose criterion: it spends ordinary coverage to buy attempts at a
+move that the model says is unlikely, and it should be enabled only when the
+question is about that move.
 
 The strategy keys \texttt{goals} and \texttt{errors} change the suggester's
 weights and the colony's deposits; they do not change the state space.  They
-are advice about how to test, not properties of the SUT.  The phase veto is
-the only hard rule at its default: a satisfied target's markings are
-forbidden to the suggester.  The \texttt{penalise} and \texttt{ignore}
-policies trade that safety for reachability, and the price is paid in whole
-runs, not only in suggestion steps.  Section~\ref{sec:targets} defines the
-phases and Section~\ref{sec:offtarget} defines the region; the strategy
-options only choose how the colony reacts to them.
+are advice about how to test, not properties of the SUT.  The phase veto is the
+only hard rule at its default: a satisfied target's markings are forbidden to
+the suggester.  The \texttt{penalise} and \texttt{ignore} policies trade that
+safety for reachability, and the price is paid in whole runs, not only in
+suggestion steps.  Section~\ref{sec:targets} defines the phases and
+Section~\ref{sec:offtarget} defines the region; the strategy options only
+choose how the colony reacts to them.
 
-\subsection{Structural compatibility and semantic compatibility}
+\subsection{Ambiguity, certainty, and what a label can prove}
+
+The belief tracker is the part of the oracle that keeps the strategy honest.
+When one observed label can come from several transitions, all of them remain
+candidates, and the campaign records \emph{ambiguous} coverage for the elements
+that lie on some but not all candidate paths.  Only a step that the belief pins
+down is credited definitely.  This is not a defect of the colony.  It is the
+tracker refusing to claim knowledge that the SUT did not provide.
+
+The consequence for strategy is direct.  A transition that is structurally
+reachable but never definitely credited may be uncoverable with the current
+labels, not merely hard to reach.  The ATM's two silent routes into the reading
+state are the canonical example: \texttt{reader\_check} and \texttt{pad\_check}
+can never be covered definitely from outside, because the observation after
+them does not distinguish them.  The model makes the stolen-card announcement
+a traced internal step precisely to narrow the belief before the observable
+\texttt{confiscate} step, so that the error transition can be caught
+certainly.  A test architect has three honest options in such a case: add a
+visible announcement, split the labels, or accept that the element is only
+ever ambiguous and say so in the report.  Declaring it covered because a run
+``probably'' took it is not one of the options.
+
+Synchronized events are the second lever.  An agent that can hold the SUT at a
+named event gives the tracker a chance to take a dump and to resolve the belief
+before the SUT moves on.  The price is speed and a stronger promise from the
+agent.  Synchronization is a strategy choice for questions where the state at
+the event matters, not a default for every run.
+
+The off-target region is the third lever.  It is the set of expanded markings
+from which no target, sought fault, or unknown territory is reachable; it is
+reward-inaccessible and closed under successors, and its incoming edges carry a
+fixed repulsion.  A campaign that spends its runs there is not exploring; it is
+pacing a dead suburb.  Milestones and targets are how the strategy keeps the
+colony out of it.
+
+\subsection{Selecting runs, seeds, and effort}
+
+The campaign limits are part of the strategy, not an afterthought.
+\texttt{--max-runs} and \texttt{--max-events} bound the effort,
+\texttt{--budget} bounds the wall clock, and the seeds fix the tie-breaks and
+the ants.  Two campaigns with different seeds are not a controlled comparison.
+The journal's run-length experiment (Section~\ref{sec:application}) shows a
+seed-to-seed spread of $41\%$ inside one run size, larger than the $12\%$
+spread between run sizes on the mean.  A single seed is an anecdote; a
+comparison needs several seeds or a paired design.
+
+Run length is a weak coverage lever but a strong operational one.  A short run
+re-tests the initial region on every restart and pays the SUT setup often; a
+long run keeps a lesson alive but lets a wrong lesson steer more events.  The
+per-event rate can rise with run length because the restart overhead is
+amortized, while the absolute coverage can fall if the colony gets stuck.  The
+right run length depends on the SUT's setup cost and on the question, not on a
+universal constant.
+
+The seeds split into three jobs: \texttt{--seed} breaks ties in the suggester,
+\texttt{--ant-seed} drives the colony's walks, and \texttt{--sim-seed} drives
+the built-in simulator.  A regression should pin all three that matter, and a
+reported result should carry all three.  Reproducibility is not a luxury when
+the search is stochastic; it is the difference between evidence and a story.
+
+Pheromone settings are strategy too.  Per-suggestion evaporation keeps a long
+run from trusting a stale lesson; \texttt{--evaporate-between-runs} keeps a
+lesson intact inside a run but makes the campaign sensitive to run length.
+The optional T-suffix layer helps when safe and bad routes share their recent
+history; on models where they do not, it only costs memory.  \texttt{--no-ants}
+is the control condition: a campaign without the colony is the baseline that
+tells you whether the colony helps on this model at all.  None of these
+switches changes the oracle.
+
+\subsection{Stopping rules}
+
+A campaign should stop for a reason that the strategy can name.  The tool's
+reasons are coverage complete, a target policy satisfied, a run limit, an
+event limit, a wall-clock budget, a rare hunt budget, or a fault that ends the
+campaign.  Each is different evidence:
+
+\begin{itemize}[leftmargin=2.2em]
+  \item \emph{Coverage complete} means every explored edge is covered and no
+        target is left to seek.  It does not mean the SUT is correct; it means
+        the declared graph has been exercised at the declared threshold.
+  \item \emph{A satisfied target} ends the campaign when the target is
+        intentional.  That is a success of the test purpose, not a proof that
+        the rest of the system is safe.
+  \item \emph{A limit} is a budget decision.  A campaign cut short by
+        \texttt{--max-runs} or \texttt{--budget} is not complete, even if the
+        covered fraction looks high; the stop reason and the campaign log must
+        travel with the number.
+  \item \emph{A fault} may stop the campaign or may be absorbed as a target,
+        depending on the crash-credibility experiment.  A crash is a finding;
+        its reproducibility and attribution are part of the evidence, not an
+        automatic verdict about the whole SUT.
+\end{itemize}
+
+A campaign should not stop merely because no failure has appeared.  Absence of
+a deviation in a finite sample is not a proof of conformance; it is a statement
+about the runs that were performed.  The next section makes the distinction
+precise.
+
+\subsection{Evolution, regression, and reuse}\label{sec:strategy-evolution}
 
 When a specification evolves, two questions must be kept apart.
 
@@ -1778,12 +1996,12 @@ When a specification evolves, two questions must be kept apart.
         still exists.  Labels, kinds, targets, errors, the strategy, and the
         metadata may still differ.
   \item \emph{Does a recorded run still fit?}  A run log is replayed against
-        the new net: its initial marking must exist, and every recorded
-        input or observation must be possible in the state the replay has
-        reached.  A run that diverges teaches nothing.  A run that fits
-        contributes its pheromone, scaled by \texttt{--restored-pheromones},
-        but not its coverage; the old campaign's states and edges do not
-        leak into the new one.
+        the new net: its initial marking must exist, and every recorded input
+        or observation must be possible in the state the replay has reached.
+        A run that diverges teaches nothing.  A run that fits contributes its
+        pheromone, scaled by \texttt{--restored-pheromones}, but not its
+        coverage; the old campaign's states and edges do not leak into the new
+        one.
 \end{enumerate}
 
 The first is necessary for wholesale reuse, not sufficient for semantic
@@ -1795,46 +2013,42 @@ The ATM example makes the difference concrete (journal \S46).  The model has
 22 places, 22 transitions, and three initial markings.  A four-run log is
 recorded against the original model at simulator seed 5.  First, swap the
 observable labels \texttt{card.read} and \texttt{pin.accepted}.  The
-fingerprint is unchanged and the comparison reports two transition changes;
-on reuse, two of the four old runs replay and two are skipped, because those
-two observed a moved label in a marking where it is no longer possible.
-Second, swap \texttt{withdraw.request} and \texttt{card.return} instead.
-Both transitions are enabled in the marking \texttt{authed}, so both labels
-remain possible there.  The fingerprint is unchanged and all four old runs
-replay.  The second edit is semantically wrong---the withdrawal input now
-returns the card and the return input requests a withdrawal---but the tool
-cannot see it.  Structural compatibility is not semantic compatibility.
+fingerprint is unchanged and the comparison reports two transition changes; on
+reuse, two of the four old runs replay and two are skipped, because those two
+observed a moved label in a marking where it is no longer possible.  Second,
+swap \texttt{withdraw.request} and \texttt{card.return} instead.  Both
+transitions are enabled in the marking \texttt{authed}, so both labels remain
+possible there.  The fingerprint is unchanged and all four old runs replay.
+The second edit is semantically wrong---the withdrawal input now returns the
+card and the return input requests a withdrawal---but the tool cannot see it.
+Structural compatibility is not semantic compatibility.
 
 The practical rule follows from the two questions.  Bump
-\texttt{spec\_version}, read the comparison, reuse with a small campaign
-first, and compare the coverage and the campaign log before trusting a large
-merge.  If the SUT changed too, bump \texttt{sut\_version}.  Restored
-pheromone is second-hand; the default $50\%$ carry-over and
+\texttt{spec\_version}, read the comparison, reuse with a small campaign first,
+and compare the coverage and the campaign log before trusting a large merge.
+If the SUT changed too, bump \texttt{sut\_version}.  Restored pheromone is
+second-hand; the default $50\%$ carry-over and
 \texttt{--evaporate-restored-pheromones} exist for that reason.  A merge is a
 convenience, not an oracle.
 
-\subsection{One channel or both}
-
 The merge can rebuild the good channel (attract: milestones and sought
-targets), the bad channel (repel: catastrophe lessons), or both.  The flags
-are mutually exclusive.  After a SUT fix, the old bad channel may describe
-crashes that no longer exist; \texttt{--merge-good-only} keeps the goals but
-not the stale fears.  After a noisy or over-eager goal history,
+targets), the bad channel (repel: catastrophe lessons), or both.  The flags are
+mutually exclusive.  After a SUT fix, the old bad channel may describe crashes
+that no longer exist; \texttt{--merge-good-only} keeps the goals but not the
+stale fears.  After a noisy or over-eager goal history,
 \texttt{--merge-bad-only} keeps the crash lessons but not the old goals.  The
 off-target region is derived from the graph, not from the log, so it is
 unaffected by either choice.  Neither channel is validated by the merge: the
 flags decide what is remembered, not what is true.
 
-\subsection{Crash, fixed, and the direction of a merge}
-
 A crash prediction $\mathsf{crash}(t)=c$ says that the SUT may still die at
 $t$; a fixed claim $\mathsf{fixed}(t)$ says that the bug observed there is
 repaired.  The claim is not a proof.  When a run $r$ ends in a spontaneous
-death and its attribution is $\tau(r)=t$, the report marks
-$\mathsf{fixed}(t)$ as disproved.  The refutation is one-sided: a clean run
-never proves a repair, it only fails to refute the claim.  The annotation is
-metadata, so the state space, the coverage counts, and the fingerprint
-$\FNV(N)$ are unchanged by adding or removing it.
+death and its attribution is $\tau(r)=t$, the report marks $\mathsf{fixed}(t)$
+as disproved.  The refutation is one-sided: a clean run never proves a repair,
+it only fails to refute the claim.  The annotation is metadata, so the state
+space, the coverage counts, and the fingerprint $\FNV(N)$ are unchanged by
+adding or removing it.
 
 The normal direction of an evolution is a crash prediction in the old
 specification and a fixed claim in the new one.  Since $\FNV(N)$ ignores both
@@ -1842,73 +2056,471 @@ annotations, the fingerprint cannot see the change.  The comparison therefore
 inspects the pair of specifications: if $\mathsf{crash}(t)$ becomes
 $\mathsf{fixed}(t)$, or the reverse, it reports a \emph{crash/fixed swap} and
 refuses \texttt{--reuse-log}.  The reason is semantic rather than structural.
-The old pheromone teaches that $t$ leads to a catastrophe, while the new
-claim says it does not; merging the two would put the colony on both sides of
-the same statement.  The previous specification is needed for this decision,
-because the run log names the old crash site but not the annotation the new
-net gives the same transition.
+The old pheromone teaches that $t$ leads to a catastrophe, while the new claim
+says it does not; merging the two would put the colony on both sides of the
+same statement.  The previous specification is needed for this decision,
+because the run log names the old crash site but not the annotation the new net
+gives the same transition.
 
-\subsection{Prelude and interlude}
-
-A step that belongs to the setup (a \emph{prelude}) or to a passage inside
-the system (an \emph{interlude}) can be kept out of the pheromone history.
-The step still fires and still counts as coverage, but it deposits no edge or
-pair pheromone, and it does not price the way into a catastrophe.  This is a
+A step that belongs to the setup (a \emph{prelude}) or to a passage inside the
+system (an \emph{interlude}) can be kept out of the pheromone history.  The
+step still fires and still counts as coverage, but it deposits no edge or pair
+pheromone, and it does not price the way into a catastrophe.  This is a
 modelling claim: the step is not part of the behaviour the campaign should
-learn.  Marking a productive step as a prelude removes its teaching; marking
-a setup step as normal lets the colony learn the setup.  The marker changes
+learn.  Marking a productive step as a prelude removes its teaching; marking a
+setup step as normal lets the colony learn the setup.  The marker changes
 neither the state space nor the oracle.
 
-\subsection{The campaign record}
+\subsection{The evidence trail}
 
-A result is only as useful as the record that ties it to a specification and
-a SUT.  The model can declare \texttt{spec\_version} and
-\texttt{sut\_version}; the console and the JSON report carry them, and the
-campaign log repeats them in every entry.  The run log is the engine's
-replayable record of every step; the campaign log is a management-facing
-JSON-lines diary with a header, one entry per run and one per campaign, the
-command line, the verdict, and the coverage.  Notes attach a phase or a
-decision to the record.  The campaign log is append-only and refuses a file
-that is not an eggembt campaign log.  Two logs, two purposes: replay and
-audit.
+A result is only as useful as the record that ties it to a specification and a
+SUT.  The model can declare \texttt{spec\_version} and \texttt{sut\_version};
+the console and the JSON report carry them, and the campaign log repeats them
+in every entry.  The run log is the engine's replayable record of every step;
+the campaign log is a management-facing JSON-lines diary with a header, one
+entry per run and one per campaign, the command line, the verdict, and the
+coverage.  Notes attach a phase or a decision to the record.  The campaign log
+is append-only and refuses a file that is not an eggembt campaign log.  Two
+logs, two purposes: replay and audit.
 
-\subsection{Budgets, seeds, and the shape of a campaign}
+The run log can live in a file or in a named MariaDB log.  The database keeps
+one row per run with the full JSON beside the queryable columns, so the
+questions a project asks in SQL (``which runs crashed?'', ``which
+specification version?'') are answerable without parsing.  Since version
+\texttt{v0.1.4} it also keeps one row per run and transition in
+\texttt{eggembt\_transitions}: the visit count, the measured count, and the
+total, minimum, and maximum of the event interval that carried each visit.
+\texttt{eggembt logs URL --transitions} prints the same sums without SQL.  The
+interval is measured between the event that last moved the SUT and the event
+that identified the step, so it includes transport, scheduling, and timer
+grain.  It is an upper bound on firing time, not a profiler sample.  A visit
+credited without an event clock (a settle, a replay, the first event of a run)
+is stored as unmeasured and excluded from the averages.
 
-The campaign limits are part of the strategy.  \texttt{--max-runs} and
-\texttt{--max-events} bound the effort, \texttt{--budget} bounds the wall
-clock, and the seed fixes the tie-breaks and the ants.  Two campaigns with
-different seeds are not a controlled comparison; the journal's run-length
-experiment (Section~\ref{sec:application}) shows a seed-to-seed spread of
-$41\%$ inside one run size, larger than the $12\%$ spread between the run
-sizes on the mean.  Run length is a weak coverage lever, not a tuning
-constant.  The rare hunt spends coverage by design: its probability $p$ is
-descriptive, its attempt budget is the real control, and an unreachable rare
-transition keeps the campaign alive until a hard limit.  A wall-clock budget
-truncates the campaign wherever it happens to be; the stop reason and the
-campaign log record that it did.
+The crash evidence has its own trail.  A post-mortem can be a snapshot or a
+real crash dump; the debugger agent runs the SUT under gdb, turns a breakpoint
+stop into an observation, and reports a signal death with the signal and gdb's
+meaning in the event's label.  The event's note keeps the full stop record, and
+the run's outcome detail, console report, JSON report, and run log all carry
+the kind of death.  The note is evidence, not semantics: it never changes the
+belief or the verdict.  A strategy that relies on post-mortems should also
+bound the note size, because a debugger command at a hot breakpoint can
+produce more text than the runs themselves.
+
+The minimum evidence for a reproducible result is the specification version,
+the SUT version, the tool version, the graph fingerprint, the command line,
+the seeds, the stop reason, and the logs.  Without them a coverage number is an
+anecdote.  With them another person can replay the runs, compare the coverage,
+and decide whether the claim is about the SUT or about the model.
+
+\subsection{A worked strategy}
+
+The following sequence is a defensible default for a new SUT.  It is not a
+religion; a different question may start at a different row.
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{0.17\textwidth}p{0.38\textwidth}p{0.39\textwidth}@{}}
+\toprule
+phase & question and command & evidence and exit criterion \\
+\midrule
+0. Question & What risk or change is being tested?  Write it down. & one sentence, one owner, one decision it informs \\
+1. Model & Does the net say what the question needs?  \texttt{check}, \texttt{explore}. & no unexplained warnings, every target and error reachable, label contract reviewed \\
+2. Simulator & Does the model work end to end?  \texttt{campaign --simulate}. & coverage complete against the simulator, or a named limit \\
+3. Integration & Does the real SUT speak the labels?  one \texttt{run}, then a short \texttt{campaign}. & no infrastructure faults, belief plausible, quiescence timer calibrated \\
+4. Fault hunt & Which targets, errors, and rare moves matter?  \texttt{campaign} with the strategy keys. & every intentional target reached or a named obstruction; post-mortems attributed \\
+5. Evidence & What will be shown to another person?  \texttt{report}, run log, campaign log, \texttt{logs --transitions}. & versions, seeds, stop reason, coverage, definite versus ambiguous, crash notes \\
+6. Regression & What changed, and what may be reused?  \texttt{diff}, replay, merge. & fingerprint verdict, replay count, no crash/fixed swap across the merge, a fresh smoke run \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The phases are deliberately small.  A model review before a campaign is cheaper
+than a week of coverage against the wrong target.  A single \texttt{run}
+against the real SUT before a campaign catches a label or quiescence mistake
+before the colony learns from it.  A fresh smoke run after a merge catches a
+stale pheromone that the structural comparison cannot see.  The campaign is the
+expensive instrument; the strategy decides when it is worth using.
+
+\subsection{Anti-patterns}
+
+\begin{itemize}[leftmargin=2.2em]
+  \item \emph{Coverage theatre.}  A complete graph on a wrong model is a
+        complete test of the wrong system.  Read the warnings, the targets,
+        and the label contract before quoting the percentage.
+  \item \emph{The target that ends too early.}  An intentional target ends the
+        campaign.  If the target is the first easy state on the way, the
+        campaign never reaches the interesting region.  Use a milestone for
+        the waypoint and a target for the end.
+  \item \emph{Quiescence as proof of deadlock.}  The timer observes silence,
+        not a stuck program.  A slow output, a loop inside one state, and a
+        real deadlock look the same on the wire.  The model's agreement narrows
+        the belief; it does not prove the cause.
+  \item \emph{The ambiguous element declared covered.}  A ``maybe'' step is
+        not definite coverage.  Add a visible announcement, split the label,
+        or report the ambiguity.
+  \item \emph{One seed as a result.}  A single campaign is an anecdote.  A
+        comparison needs paired seeds or a distribution, and the report must
+        name the seed.
+  \item \emph{Merging across a semantic change.}  The fingerprint is a
+        structural check.  A label swap, a target change, or a crash/fixed swap
+        can pass it.  Read the comparison and the replay, not just the
+        fingerprint.
+  \item \emph{A fixed claim as proof.}  A clean run does not prove a repair;
+        it only fails to refute the claim.  Keep the one-sided language.
+  \item \emph{An unbounded note.}  A debugger command at a hot breakpoint can
+        grow the log without bound.  Decide a note budget before the campaign,
+        not after the disk fills.
+  \item \emph{The wrong command.}  \texttt{run} is one run;
+        \texttt{campaign} is the search.  A multi-run question asked with
+        \texttt{run} is a usage error, not a small campaign.
+\end{itemize}
 
 \subsection{A checklist}
 
 \begin{enumerate}[leftmargin=2.2em]
+  \item State the test question and the decision it informs.
   \item Run \texttt{check} and \texttt{explore}; read the warnings, the
         deadlocks, the livelocks, and the off-target region before testing.
+  \item Declare the targets, the errors, the milestones, and the strategy; make
+        every target reachable and every match as wide as the test question
+        allows.
+  \item Write the label contract: what each label means, which internal steps
+        are visible, which initial markings the SUT can realise, and how
+        quiescence is measured.
   \item Prove the model against the simulator with a short campaign.
-  \item Declare the targets, the errors, and the strategy; make every target
-        reachable and every match as wide as the test question allows.
+  \item Run once against the real SUT, then campaign; calibrate the quiescence
+        timer before trusting a silent run.
   \item Declare \texttt{spec\_version}, \texttt{sut\_version} and, when a
         management record is wanted, \texttt{log\_file}.
   \item Choose a seed, a run limit and a budget for the question, and record
         the phase in the campaign log.
+  \item Inspect definite versus ambiguous coverage; do not call an ambiguous
+        element covered.
   \item Before reusing pheromone, run the comparison with the previous
         specification and read the fingerprint verdict, the replay count and
         any crash/fixed swap.
-  \item Do not merge pheromone across a crash/fixed swap.  The two labels are
-        opposite claims about the same bug; the comparison refuses the merge
-        for that reason.
+  \item Do not merge pheromone across a crash/fixed swap or a semantic label
+        change.  The two sides are opposite claims; the comparison refuses the
+        obvious case for that reason.
   \item Treat coverage as necessary, not sufficient.  Every label change is a
         semantic claim; the specification writer and the programmer, not the
         colony, are responsible for it.
+  \item Keep the run log, the campaign log, the versions, the seeds, and the
+        stop reason together.  A result without them is an anecdote.
 \end{enumerate}
+
+\section{The semantics of testing: conformance, quiescence, and ioco}\label{sec:semantics}
+
+The previous chapter is about choosing tests.  This one is about what a test
+result means.  \texttt{eggembt} reports outcomes such as \texttt{completed},
+\texttt{deviation}, \texttt{quiescence}, \texttt{error\_reached},
+\texttt{sut\_crashed}, and \texttt{livelock}.  Those words are operational:
+they describe what happened in one run.  They are not, by themselves, a
+conformance relation between a specification and an implementation.  This
+chapter supplies the missing vocabulary, compares the tool with Tretmans's
+\emph{ioco} theory \cite{tretmans1996ioco,tretmans2008model}, and lists what
+the code would need before it could claim to be a conformance checker.
+
+\subsection{Runs, observations, and verdicts}
+
+A run is a finite trace of observations.  The tester chooses inputs, the SUT
+produces outputs, and the agent reports both; a quiescence report adds the
+observation that the SUT was silent for the timer interval.  The model is used
+as an oracle at every step: an output that no possible model state allows, or
+silence where every possible state requires an output, ends the run as a
+deviation.  A run that ends \texttt{completed} has produced no deviation in
+that trace.  It has not proved that the SUT conforms to the model, and it has
+not proved that the next trace will be clean.
+
+The distinction matters because the tool's exit code mixes two kinds of
+statement.  A deviation is a definite inconsistency under the assumptions
+below.  A \texttt{quiescence} outcome is a test-purpose failure: the SUT was
+silent at an ordinary model dead end, and the campaign treats that dead end as
+a fault unless a target marking declares it legitimate.  An
+\texttt{error\_reached} outcome is a declared hazard that the campaign sought,
+not necessarily a conformance failure.  A \texttt{sut\_crashed} or
+\texttt{aborted} outcome is outside the conformance question: the first is a
+death, the second an infrastructure or timing failure.  A \texttt{livelock}
+outcome is a run-time progress heuristic, not a fairness verdict.  The command
+returns 1 for the faults it treats as faults; that is a testing policy, not a
+theorem.
+
+\subsection{Input-output transition systems}
+
+The standard theory starts from labelled transition systems with a partition
+of the labels into inputs and outputs, and with silent internal steps.
+
+\begin{definition}[Input-output transition system]
+An \emph{input-output transition system} (IOTS) is a tuple
+$p=(S,I,U,\to,s_0)$ where $S$ is a set of states, $I$ and $U$ are disjoint
+sets of input and output labels, $\to\;\subseteq S\times(I\cup U\cup\{\tau\})
+\times S$ is the transition relation, $\tau$ is the silent action, and
+$s_0\in S$ is the initial state.  An implementation is assumed
+\emph{input-enabled}: for every $s\in S$ and $a\in I$ there is an $s'$ with
+$s\fir{a}s'$.  A specification need not be input-enabled.
+\end{definition}
+
+Write $s\fir{a}s'$ for a transition, and extend the relation to words in the
+usual way.  A state is \emph{quiescent} when no output and no internal
+transition is enabled; inputs may still be enabled.  Let $\delta$ be a fresh
+label that denotes quiescence.  The \emph{suspension automaton} of $p$ adds a
+transition $s\fir{\delta}s$ at every quiescent state, and $\Straces(p)$ is the
+set of traces of that automaton over $I\cup U\cup\{\delta\}$.  For a trace
+$\sigma$, let $p\after\sigma$ be the set of states reachable from $s_0$ by
+$\sigma$, and let
+\[
+  \out(p\after\sigma)
+  =\{\,a\in U\cup\{\delta\}:\exists s\in p\after\sigma,\ s\fir{a}\,\}.
+\]
+The set is the set of outputs, including the quiescence observation, that the
+specification allows after $\sigma$.
+
+\subsection{The ioco relation}
+
+\begin{definition}[Input-output conformance]
+For an implementation $i$ and a specification $s$,
+\[
+  i \ioco s
+  \quad\Longleftrightarrow\quad
+  \forall \sigma\in\Straces(s):\;
+  \out(i\after\sigma)\subseteq\out(s\after\sigma).
+\]
+\end{definition}
+
+In words: after every suspension trace that the specification permits, every
+output the implementation can produce must be one that the specification
+permits, and if the implementation can be quiescent then the specification
+must permit quiescence too.  The implementation may be more deterministic than
+the specification, and it may refuse an output that the specification allows;
+ioco does not require every allowed output to occur.  It does require that no
+forbidden output and no forbidden quiescence occurs.  The relation is
+one-sided in that sense, and that is why a test can fail on an observation but
+cannot pass on the absence of one.
+
+Test generation from ioco builds a test case as a tree of inputs and observed
+outputs, with a quiescence observation at the leaves, and assigns verdicts to
+the leaves.  For a finite specification and an input-enabled implementation,
+the canonical test suite is sound and exhaustive under the test hypothesis
+that the implementation can be modelled by an IOTS and that observations are
+reliable \cite{tretmans2008model}.  The qualifier is essential: without the
+hypothesis, a finite test suite cannot establish conformance for an arbitrary
+implementation.
+
+\subsection{Eggembt as an input-output tester}
+
+The net can be read as an IOTS.  A reachable marking is a state; a
+controllable transition is an input; an observable transition is an output; a
+traced internal transition is also an output, because the plug-in reports it;
+an unlabelled internal transition is $\tau$.  The chosen initial marking is
+$s_0$.  A target or error marking is not part of the IOTS; it is a test
+purpose layered on top.  A quiescent state is a marking with no enabled output
+or internal transition, exactly as in the definition; enabled inputs do not
+destroy quiescence.
+
+The belief set $B$ is the tool's approximation of $p\after\sigma$.  It starts
+from the chosen initial marking, follows the observed outputs and the silent
+closure, and narrows at a quiescence report to the states that are quiet.  When
+the SUT emits an output $b$, the tracker accepts it if $b$ is enabled in some
+state of $B$ and rejects it as a deviation otherwise.  When the SUT reports
+quiescence, the tracker accepts it if some state of $B$ is quiet and rejects it
+as a deviation if none is.  Those are exactly the membership tests for
+$\out(p\after\sigma)$ in the definition, for the particular trace $\sigma$
+that the run has followed.  The campaign does not enumerate all traces; it
+samples them.
+
+This gives a useful one-sided result.
+
+\begin{proposition}[A deviation is a witness]\label{prop:deviation}
+Assume that (A1) every visible SUT action is reported with the label the model
+uses, and no visible action is lost; (A2) a quiescence report means that no
+output or internal action occurred before the timer; (A3) the run started in
+the model's chosen initial marking; and (A4) the belief closure matches the
+net's silent closure.  If a run ends in \texttt{deviation}, then the SUT is not
+ioco-conformant to the net read as an IOTS.
+\end{proposition}
+
+\begin{proof}[Proof sketch]
+A deviation is raised at the first observation that is not in the current
+output set: either an output $b$ that is enabled in no state of $B$, or a
+quiescence report when no state of $B$ is quiet.  Under A1--A4, $B$ is
+$p\after\sigma$ for the recorded trace $\sigma$, so the observation is an
+output in $i\after\sigma$ that is not in $\out(p\after\sigma)$.  That is
+exactly the inclusion violation of the ioco definition.
+\end{proof}
+
+The proposition is deliberately conditional.  A wrong label mapping, a lost
+event, a premature quiescence timer, or a belief bug breaks one of the
+assumptions, and then the deviation may be an artefact rather than a
+non-conformance.  The assumptions are the test hypothesis of this tool.  They
+are not checked by the code; they are the price of a black-box observation.
+
+The converse is not true.  A \texttt{quiescence} outcome at an ordinary model
+dead end is not a deviation, because $\delta$ is in the specification's output
+set there; ioco would accept the observation.  The run still exits 1 because
+the campaign's test purpose treats an unintended dead end as a fault.  The same
+gap appears at \texttt{error\_reached}: an error marking is a declared hazard,
+not an ioco violation.  And a \texttt{completed} run is not a pass certificate;
+it is one sampled suspension trace on which no violation was seen.
+
+\subsection{Where the two theories part company}
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{0.22\textwidth}p{0.66\textwidth}@{}}
+\toprule
+ioco & \texttt{eggembt} \\
+\midrule
+a conformance relation between an implementation and a specification &
+a coverage-guided fault hunt against a Petri-net oracle with test purposes \\
+one initial state, inputs and outputs, silent $\tau$ &
+several named initial markings, controllable/observable/internal transitions, labels \\
+quantifies over all suspension traces of the specification &
+samples suspension traces with a stochastic campaign \\
+canonical test generation, sound and exhaustive under a test hypothesis &
+ant-colony search, heuristic and seed-dependent, with no completeness claim \\
+assumes an input-enabled implementation &
+does not check input-enabledness; a refused input becomes an abort or a timeout \\
+$\delta$ is an output of the suspension automaton &
+quiescence is a timer observation that narrows the belief \\
+nondeterminism is a set of states after a trace &
+nondeterminism is a belief set; definite coverage is stronger than ioco \\
+pass, fail, and inconclusive verdicts per test case &
+run outcomes and process exit codes; targets and errors add policy \\
+no targets, errors, or milestones &
+targets, errors, and milestones are first-class annotations \\
+untimed, data-free labels in the basic theory &
+untimed, data-free labels too; command hooks are external oracles \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The table is not a scorecard.  The two theories answer different questions.
+ioco asks whether every behaviour of the implementation is allowed by the
+specification.  \texttt{eggembt} asks how much of a declared graph can be
+exercised, which hazards can be reached, and what evidence a campaign can
+produce.  A conformance checker with no test selection is impractical on a
+large graph; a coverage-guided tester with no conformance relation cannot
+claim more than the traces it ran.  The honest position is that
+\texttt{eggembt} is the second kind of tool, with a one-sided soundness result
+for deviations.
+
+\subsection{What the code does not implement}
+
+The comparison identifies concrete gaps.  They are listed here as engineering
+work, not as defects hidden behind the word ``testing''.
+
+\begin{enumerate}[leftmargin=2.2em]
+  \item \emph{A conformance relation and a verdict.}  There is no
+        \texttt{conforms} or \texttt{ioco} command, no relation computed over
+        the graph, and no pass/fail verdict for a specification--implementation
+        pair.  The campaign reports run outcomes, not conformance.
+  \item \emph{Suspension-trace exploration.}  The belief tracker follows the
+        events of one run.  It does not enumerate the suspension traces of the
+        specification, close a belief under all inputs, outputs, and $\delta$,
+        or build the canonical tester.  The one-trace membership test is
+        implemented; the universal quantification is not.
+  \item \emph{Test cases and test purposes as automata.}  Targets, errors, and
+        milestones are markings and policies, not test-purpose automata.  There
+        is no product of the specification with a test purpose, no test tree,
+        and no per-test-case verdict.  The campaign is a search, not a test
+        suite.
+  \item \emph{Input-enabledness and refusal.}  The implementation is not
+        checked for input-enabledness, and a refused input is not a
+        conformance verdict.  It surfaces as a missing acknowledgement, a
+        fault, or a timeout, which the tool classifies as infrastructure.  An
+        ioco test suite would treat the refusal as part of the observation.
+  \item \emph{Quiescence as a timed observation.}  $\delta$ is approximated by
+        a wall-clock timer.  There is no adaptive or calibrated timer, no
+        distinction between a slow output and a quiescent state, and no timed
+        ioco.  A premature timer can manufacture a deviation; a late timer can
+        hide one.
+  \item \emph{Divergence and fairness.}  A livelock is found statically in the
+        graph or heuristically at run time with a timeout and a minimum event
+        count.  There is no treatment of divergent $\tau$-cycles, no fairness
+        assumption, and no liveness verdict in the conformance sense.
+  \item \emph{Data and real time.}  Labels are atomic.  There are no data
+        parameters, guards, clocks, or timed automata in the semantics.  A
+        command hook can check a payload or a timing, but the hook is an
+        external oracle; its result is a note, not a semantic transition.
+  \item \emph{A test hypothesis and a fault model.}  The assumptions A1--A4
+        above are implicit.  There is no mutation benchmark, no fault model,
+        and no soundness or completeness claim for the campaign.  The tool
+        cannot say which faults it would have caught.
+  \item \emph{Output values and rich oracles.}  The oracle compares labels.
+        It does not compare output values, timing bounds, or data state unless
+        a command hook does so.  A label such as \texttt{withdraw.request} is
+        an action type, not a transaction record.
+  \item \emph{Guaranteed coverage and optimal selection.}  The colony is a
+        heuristic.  Some elements may be definitely uncoverable because of
+        belief ambiguity, some runs may be wasted, and the campaign has no
+        guarantee that a feasible element will be covered within a budget.
+  \item \emph{Implementation learning and counterexamples.}  The tool does not
+        infer a model from the SUT, refine the specification from a
+        counterexample, or learn which inputs distinguish candidate states.
+        The belief tracker reasons forward from the model; it does not learn
+        the model.
+\end{enumerate}
+
+\subsection{What a conformance mode would require}
+
+A conformance mode would not need to replace the campaign; it would need to
+add a second, more disciplined layer beside it.
+
+\begin{enumerate}[leftmargin=2.2em]
+  \item Define the IOTS view of the net in code, including $\delta$, the
+        silent closure, and the suspension traces.  The belief tracker already
+        contains most of the closure; the missing part is the enumeration and
+        the explicit output set.
+  \item Implement a canonical tester or a test-purpose product for the finite
+        graph.  A test purpose automaton would replace the ad hoc target
+        markings, and the product would yield test trees with pass, fail, and
+        inconclusive leaves.
+  \item Add an input-enabledness assumption and a refusal verdict.  The agent
+        protocol already reports a refused input as a fault; the conformance
+        layer would need to distinguish a refusal from an infrastructure
+        failure.
+  \item Calibrate quiescence and state the timed assumption.  A measured
+        worst-case response time, a per-label timer, or a timed-ioco extension
+        would be needed before $\delta$ could be trusted under load.
+  \item Add a fault model and a mutation benchmark.  Without one, the tool
+        cannot say which faults the test suite would catch.  A small set of
+        seeded faults in the example SUTs would turn the claim into a
+        measurement.
+  \item Keep the campaign as the sampling and fault-hunting instrument.  The
+        conformance layer would answer ``is this trace allowed?''; the campaign
+        would answer ``which traces are worth trying?''.  The two answers are
+        complementary, and the current tool already gives the second one.
+\end{enumerate}
+
+A data or real-time extension is a larger project.  It would change the
+meaning of a label, the belief representation, and the oracle at the same
+time; it should not be smuggled in as a command hook.  The present abstraction
+is honest: atomic actions, untimed transitions, and a wall-clock quiescence
+timer.  A conformance claim should be limited to that abstraction until the
+extensions exist.
+
+\subsection{Why the campaign is still the right default}
+
+The absence of a conformance verdict is not a reason to discard the tool.  A
+conformance suite and a fault hunt optimize different things.  The canonical
+tester can be exponentially large, and a full ioco suite on a ten-thousand-state
+graph is not a practical daily instrument.  The campaign explores the graph,
+prices the hazards, seeks the declared targets, reproduces crashes, and leaves
+a replayable record.  Its deviations are sound witnesses under the assumptions
+above; its completed runs are samples, not certificates.  That is a useful
+position in a software process, as long as the report says which of the two it
+is.
+
+The publication's own results support the distinction.  The fork benchmark
+shows that a coverage-guided colony can learn a route that a single edge
+channel cannot; the ATM campaign shows that targets, errors, post-mortems, and
+ambiguity can coexist in one model; the run-length experiment shows that the
+search is stochastic and that a single seed is not a result.  None of those
+experiments is a conformance proof.  They are evidence that the sampling
+strategy finds behaviour worth investigating.  A conformance mode would make
+the verdict sharper; it would not make the search unnecessary.
+
 
 \section{Parameters and correspondence to the implementation}\label{sec:implementation}
 
@@ -2012,7 +2624,7 @@ format, the post-mortem machinery, the crash-credibility experiment, the
 temporal-logic open item and the command hooks are described in
 \texttt{journal.md} and \texttt{docs/PLUGIN\_PROTOCOL.md}.  The publication is intentionally
 implementation-faithful: the defaults and the edge cases quoted here are the
-ones in the source at \texttt{v0.1.3}.  If a definition here and the code ever
+ones in the source at \texttt{v0.1.4}.  If a definition here and the code ever
 disagree, the code is the ground truth and this document should be corrected.
 
 \section{A personal comment}
@@ -2086,15 +2698,17 @@ convincingly integrated into real world software development.
 
 \section{APPENDIX I: Proof of origin and time of origin}
 
+{\tt
 {\small
-\begin{verbatim}
+\begin{lstlisting}[breaklines=true]
 PROOF OF ORIGIN BY TIMESTAMP AND CRYPTOGRAPHIC SIGNATURE
 
 The sources and documents of a snapshot of this project were archived,
 signed with a public key, and officially timestamped using the Sectigo
 Qualified Time Stamping Signer.
 
-The timestamp is: Sun 29 Nov 2026 11:52:56 AM EET
+The timestamp of the signature is: Sun 29 Nov 2026 11:52:56 AM EET
+The certified timestamp is: Nov 29 09:53:10 2026 GMT
 
 The timestamp and signature will be part of the eggembt system from version v0.1.0.
 
@@ -2167,7 +2781,8 @@ keyring first:
 gpg --import ./timestamp/egge-public-key.asc
 
 Only then would the above "gpp --verify" work.  
-\end{verbatim}
+\end{lstlisting}
 } %% end small
+} %% end tt
 
 \end{document}

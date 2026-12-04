@@ -100,7 +100,7 @@ private:
 struct PumpResult {
     std::size_t processed = 0;
     std::size_t stimulated = 0;  // how many of them were Stimulated events (acknowledged inputs)
-    // The last processed event ended the run: Deviation, Deadlock or Livelock.
+    // The last processed event ended the run: Deviation, Quiescence or Livelock.
     // The events behind it stay in the queue.
     bool runEnded = false;
     StepResult last;

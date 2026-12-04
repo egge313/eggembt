@@ -102,7 +102,7 @@ RunId CoverageDb::beginRun(StateId initial, std::string note, bool creditInitial
     return runs_.back().id;
 }
 
-bool CoverageDb::step(EdgeId e)
+bool CoverageDb::step(EdgeId e, std::uint64_t durationMs, bool measured)
 {
     if (!open_ || !rg_.isExpanded(current_))
         return false;
@@ -119,6 +119,9 @@ bool CoverageDb::step(EdgeId e)
     touch(edgeCov_[e], run.newEdges);
     ++transitionHits_[edge.transition];
     run.transitions.push_back(edge.transition);  // GLM-5.3-Flash
+    // DeepSeek V4.1 Flash: one timing per visit, aligned with `transitions`
+    // (v0.1.4 item 5).
+    run.transitionTimings.push_back({edge.transition, durationMs, measured});
     run.steps.push_back({e, edge.target});
     current_ = edge.target;
     onStateVisited(edge.target);
@@ -179,7 +182,8 @@ void CoverageDb::recordDump(DumpMode mode, std::vector<std::string> files, std::
     run.dumps.push_back(std::move(rec));
 }
 
-void CoverageDb::creditDefinite(StateId state, EdgeId via, bool countTransition)
+void CoverageDb::creditDefinite(StateId state, EdgeId via, bool countTransition,
+                                std::uint64_t durationMs, bool measured)
 {
     if (!open_)
         return;
@@ -190,8 +194,11 @@ void CoverageDb::creditDefinite(StateId state, EdgeId via, bool countTransition)
     if (via != kNoEdge) {
         touch(edgeCov_[via], run.newEdges);
         if (countTransition) {
-            ++transitionHits_[rg_.edge(via).transition];
-            run.transitions.push_back(rg_.edge(via).transition);  // GLM-5.3-Flash
+            const TransitionIndex fired = rg_.edge(via).transition;
+            ++transitionHits_[fired];
+            run.transitions.push_back(fired);  // GLM-5.3-Flash
+            // DeepSeek V4.1 Flash: keep the timing list aligned (v0.1.4 item 5).
+            run.transitionTimings.push_back({fired, durationMs, measured});
         }
         run.steps.push_back({via, state});
     }
@@ -199,11 +206,13 @@ void CoverageDb::creditDefinite(StateId state, EdgeId via, bool countTransition)
     onStateVisited(state);
 }
 
-void CoverageDb::creditTransition(TransitionIndex t)
+void CoverageDb::creditTransition(TransitionIndex t, std::uint64_t durationMs, bool measured)
 {
     if (open_) {
         ++transitionHits_[t];
         runs_.back().transitions.push_back(t);  // GLM-5.3-Flash
+        // DeepSeek V4.1 Flash: keep the timing list aligned (v0.1.4 item 5).
+        runs_.back().transitionTimings.push_back({t, durationMs, measured});
     }
 }
 

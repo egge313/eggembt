@@ -468,7 +468,7 @@ struct TstRunLogIO {
         T_COMPARE(std::string(CampaignLog::runVerdict(RunOutcome::SutCrashed)), std::string("crash"));
         T_COMPARE(std::string(CampaignLog::runVerdict(RunOutcome::Aborted)), std::string("aborted"));
         T_COMPARE(std::string(CampaignLog::runVerdict(RunOutcome::Deviation)), std::string("fail"));
-        T_COMPARE(std::string(CampaignLog::runVerdict(RunOutcome::Deadlock)), std::string("fail"));
+        T_COMPARE(std::string(CampaignLog::runVerdict(RunOutcome::Quiescence)), std::string("fail"));
         T_COMPARE(std::string(CampaignLog::runVerdict(RunOutcome::Livelock)), std::string("fail"));
     }
 

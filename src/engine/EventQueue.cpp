@@ -104,7 +104,7 @@ PumpResult pumpEvents(EventQueue &queue, BeliefTracker &tracker, std::size_t max
         if (e.event.kind == EventKind::Stimulated)
             ++result.stimulated;
         const StepStatus st = result.last.status;
-        if (st == StepStatus::Deviation || st == StepStatus::Deadlock || st == StepStatus::Livelock) {
+        if (st == StepStatus::Deviation || st == StepStatus::Quiescence || st == StepStatus::Livelock) {
             result.runEnded = true;
             break;
         }

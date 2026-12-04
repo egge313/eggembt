@@ -417,7 +417,7 @@ static void testAmbiguousCountersAreSeparate()
 
 static void testEnumStringRoundTrips()
 {
-    for (RunOutcome o : {RunOutcome::Completed, RunOutcome::Deadlock, RunOutcome::Livelock,
+    for (RunOutcome o : {RunOutcome::Completed, RunOutcome::Quiescence, RunOutcome::Livelock,
                          RunOutcome::ErrorReached, RunOutcome::Deviation, RunOutcome::SutCrashed,
                          RunOutcome::Aborted}) {
         RunOutcome back = RunOutcome::Open;

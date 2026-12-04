@@ -258,6 +258,18 @@ StepResult BeliefTracker::onEvent(const SutEvent &ev)
         db_->recordEvent(ev);
     ++eventCount_;
 
+    // DeepSeek V4.1 Flash: the interval this event took is attached to the
+    // transition visits it credits (v0.1.4 item 5). The first event only
+    // starts the clock and has no interval to attribute.
+    const std::int64_t t = std::max(ev.timestampMs, lastEventMs_);  // tolerate a clock that steps back
+    stepDurationMs_ = clockStarted_ ? static_cast<std::uint64_t>(t - lastEventMs_) : 0;
+    stepDurationMeasured_ = clockStarted_;
+    lastEventMs_ = t;
+    if (!clockStarted_) {
+        clockStarted_ = true;  // the first event only sets the baseline
+        lastProgressMs_ = t;
+    }
+
     StepResult result;
     switch (ev.kind) {
     case EventKind::Observed:
@@ -282,12 +294,6 @@ StepResult BeliefTracker::onEvent(const SutEvent &ev)
     }
 
     // --- run-time livelock watch ---------------------------------------------------
-    const std::int64_t t = std::max(ev.timestampMs, lastEventMs_);  // tolerate a clock that steps back
-    lastEventMs_ = t;
-    if (!clockStarted_) {
-        clockStarted_ = true;  // the first event only sets the baseline
-        lastProgressMs_ = t;
-    }
     switch (ev.kind) {
     case EventKind::Stimulated:
     case EventKind::Quiescent:
@@ -395,6 +401,10 @@ StepResult BeliefTracker::applyStimulusMatching(const SutEvent &ev, bool stimulu
     Layer layer;
     layer.eventEdges = std::move(a.eventEdges);
     layer.states = closure(a.targets, layer.silentEdges);
+    // DeepSeek V4.1 Flash: this event's interval belongs to the step it
+    // certainly identifies (v0.1.4 item 5).
+    layer.durationMs = stepDurationMs_;
+    layer.durationMeasured = stepDurationMeasured_;
     belief_ = layer.states;
     segment_.push_back(std::move(layer));
     maybeSettle();
@@ -434,7 +444,7 @@ StepResult BeliefTracker::handleQuiescence()
 
     if (allDead) {
         StepResult r;
-        r.status = StepStatus::Deadlock;
+        r.status = StepStatus::Quiescence;
         r.message = "the SUT is quiescent in a state where the model has a deadlock";
         return r;
     }
@@ -453,7 +463,7 @@ void BeliefTracker::landAt(StateId state, TransitionIndex via)
         return;
     settle(true);
     if (db_ && via != kNoTransition)
-        db_->creditTransition(via);
+        db_->creditTransition(via, stepDurationMs_, stepDurationMeasured_);
 
     Layer base;
     base.states = closure({state}, base.silentEdges);
@@ -518,13 +528,13 @@ StepResult BeliefTracker::handleLifecycle(const SutEvent &ev, const std::vector<
             if (pausedBelief_.size() == 1)
                 landAt(pausedBelief_.front(), chosen);
             else if (db_)
-                db_->creditTransition(chosen);
+                db_->creditTransition(chosen, stepDurationMs_, stepDurationMeasured_);
             break;
         case LifecycleAction::Stop:
         case LifecycleAction::Pause:
         case LifecycleAction::None:
             if (db_)
-                db_->creditTransition(chosen);
+                db_->creditTransition(chosen, stepDurationMs_, stepDurationMeasured_);
             break;
         }
     }
@@ -964,12 +974,16 @@ void BeliefTracker::creditSegment()
         if (live[v] && nodes[v].kind == EdgeOcc && nodes[v].event)
             layerTransitions[nodes[v].layer].push_back(rg_.edge(nodes[v].edge).transition);
     }
-    for (std::vector<TransitionIndex> &ts : layerTransitions) {
+    for (std::size_t i = 0; i < layerTransitions.size(); ++i) {
+        const std::vector<TransitionIndex> &ts = layerTransitions[i];
         if (ts.empty())
             continue;
         const bool unique = std::all_of(ts.begin(), ts.end(), [&](TransitionIndex t) { return t == ts[0]; });
-        if (unique)
-            db_->creditTransition(ts[0]);
+        if (unique) {
+            // DeepSeek V4.1 Flash: this layer's event interval is the best
+            // available upper bound on the step's firing time (v0.1.4 item 5).
+            db_->creditTransition(ts[0], segment_[i].durationMs, segment_[i].durationMeasured);
+        }
     }
 }
 

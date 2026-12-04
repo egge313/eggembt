@@ -119,6 +119,7 @@ add_executable(eggembt
     src/cli/Report.cpp
     src/cli/Args.h
     src/cli/Console.h
+    src/cli/TerminalWidth.h
 )
 target_link_libraries(eggembt PRIVATE mbt_agent mbt_core)
 

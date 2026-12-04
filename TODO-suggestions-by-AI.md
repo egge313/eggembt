@@ -670,3 +670,113 @@ v0.1.3 is mechanically complete: 21 CTest entries, 332 unit tests, 57 CLI
 scenarios, 12 database checks, and a 35-page publication. The remaining risks
 are output volume from gdb commands, the irreversibility of deletion, and the
 fact that the evidence in a note is not yet visible in the report.
+
+# Suggestions after v0.1.4 (4 December 2026)
+
+The release split the commands, renamed the run-time outcome, added transition
+statistics, enriched the debugger's deaths, capped the help width, and rewrote
+the publication's strategy and semantics chapters. The next round is about
+making the new evidence usable and the new distinctions enforceable.
+
+## IMPORTANT: show transition statistics for file logs too
+
+`logs --transitions` reads only the MariaDB backend. The run log already keeps
+`timings`, so `report MODEL --log RUNS.jsonl --transitions` could print the
+same table without a database, and `--json` could write it for scripts. This
+would make the feature available to users who never configure MariaDB, and it
+would let a test compare the file and database paths on the same runs.
+
+## IMPORTANT: a test for the 79-column promise
+
+The width check is currently a manual `awk` probe. Add a `cli_test.sh` scenario
+that loops over `help` and every `help COMMAND`, fails on a line longer than 79
+columns, and names the offending command. The wrapper is easy to break with a
+new long option, and the test is cheap. It would turn a review habit into a
+regression guard.
+
+## IMPORTANT: separate firing time from transport time
+
+The current interval runs from the event that last moved the SUT to the event
+that identified the step. It includes transport, scheduling, and timer grain,
+so it is an upper bound, not a firing time. A better measurement is available
+without changing the protocol much: the agent already stamps events with `t`,
+and the tracker knows when it sent the input. Record the send time and the
+agent's capture time, then report both the end-to-end interval and the
+input-to-output interval. Label the columns honestly; keep the current
+interval as the upper bound.
+
+## Consider percentile and windowed transition reports
+
+Mean, minimum, and maximum hide a bimodal latency. Add a histogram or the
+50th, 90th, and 99th percentiles per transition, and let `logs --transitions`
+take `--since` and `--until` (or a log filter) for a weekly report. The raw
+rows are already in `eggembt_transitions`; the work is the query and the
+display, not a schema change.
+
+## Calibrate quiescence from the measured intervals
+
+The transition statistics can warn when `--quiescence` is shorter than the
+observed upper tail of a transition's interval. A campaign could print a note
+when a measured step exceeds the timer, or when a run's quiescence outcome
+follows a transition whose maximum is close to the timer. This would turn the
+new numbers into a practical defence against false quiescence.
+
+## Surface the death kind as a field, not only a label
+
+The gdb agent now puts `SIGSEGV (Segmentation fault)` in the death label and
+the full record in the note. A report that wants to group crashes by kind
+(segfault, abort, bus error, illegal instruction, floating-point exception,
+normal exit) has to parse the label. Add a structured `crash_kind` or
+`signal` field to the event or the run report, keep the human label, and let
+the JSON consumer group without string matching.
+
+## A small conformance prototype
+
+The publication now says exactly what a conformance mode would need. A useful
+next step is a narrow prototype, not a full ioco implementation: for a finite
+graph, enumerate suspension traces up to a bound, build the canonical tester
+for one test purpose, and report pass, fail, or inconclusive per test case.
+Keep the current campaign as the sampling instrument. The prototype would test
+the claim that the belief tracker already contains most of the closure, and it
+would expose the input-enabledness and refusal questions in code rather than
+only in prose.
+
+## Unit-test the timing round trip
+
+`tests/mariadb_test.sh` covers the database path, but there is no unit test
+that a `PersistedTransitionTiming` with `measured: false` survives the JSON
+round trip, or that a log without `timings` still loads. Add a small case to
+`tst_runlogio.cpp`; it is the kind of schema detail that drifts silently.
+
+## Smaller notes
+
+- The `logs --transitions` console table prints raw milliseconds; reuse the
+  `formatMillis` helper so the units match the campaign report.
+- The help wrapper merges continuation lines by indentation and length
+  heuristics. A comment in `Commands.cpp` should state the rule, so a future
+  help edit knows what the wrapper will do.
+- The `run` usage error names `campaign`; the `campaign --help` text could
+  mention `run` once, so a reader who starts from the wrong command finds the
+  other one.
+- The publication's new ioco chapter cites Tretmans's 1996 and 2008 works;
+  a short paragraph on timed ioco and on the ISO conformance-testing framework
+  would help a reader who wants the standards context.
+
+## Bottom line
+
+v0.1.4 is mechanically complete: 21 CTest entries, 332 unit tests, 57 CLI
+scenarios, 13 database checks, and a 45-page publication. The remaining risks
+are the manual width check, the transport-inclusive timing interval, and the
+gap between the publication's conformance vocabulary and the code's sampling
+behaviour. None of them blocks this release.
+
+## Follow-up: the width guard now covers terminal reports
+
+The v0.1.4 help wrapper was only half of item 9: `run`, `campaign`, `report`,
+`check`, `diff`, and `compare` still printed lines wider than 79 columns to a
+terminal. `src/cli/TerminalWidth.h` now folds every human line when stdout or
+stderr is a TTY, while `export`/`import` documents and the stdio protocol stay
+untouched. The remaining gap is the automated regression test suggested above:
+a `cli_test.sh` scenario can run the commands through `script -qec` when
+`script` is available and skip otherwise. The manual pseudo-terminal scan is
+clean, but it is still a review habit rather than a guard.

@@ -54,7 +54,7 @@ void printBacktraces(const Console &con, const pn::Net &net, const pn::Reachabil
 // GLM-5.3-Flash: wall-clock time of a campaign (total, mean and longest run,
 // SUT events per second) -- the second goodness criterion next to coverage,
 // and the one that tells seeds apart.
-void printTime(const Console &con, const pn::CampaignReport &report);
+void printTime(const Console &con, const pn::CampaignReport &report, bool campaign = true);
 
 // GLM-5.3-Flash: how much the runs of a campaign overlap, as mean pairwise
 // Jaccard indices (one line) -- "overlap 40%" means two runs share less than

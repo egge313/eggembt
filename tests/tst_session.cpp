@@ -501,7 +501,7 @@ static void testAfterADeadlockCrashTheAntsDoTheSame()
     CHECK(with.runs[0].stimuli == 1 && with.runs[0].newEdges == 1);
     CHECK(with.runs[0].stuck);
     CHECK(!with.runs[0].notes.empty()
-          && contains(with.runs[0].notes.back(), "way into the deadlock"));
+          && contains(with.runs[0].notes.back(), "way into the quiescent state"));
     // The research window covers both corridors (six new edges) and only then
     // returns to the deadlock, whose second visit satisfies the model's
     // target: the campaign ends there, two runs instead of the colony-less

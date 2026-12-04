@@ -433,9 +433,14 @@ public:
 
     std::function<void(const std::string &)> onOutputLine;  // a line from the inferior's pty
     // reason is the MI reason ("signal-received", "exited-normally", ...);
-    // signal is the signal name when present; code is the exit code or -1;
-    // bkptno is the breakpoint number for a breakpoint stop.
-    std::function<void(const std::string &, const std::string &, int, const std::string &)> onStop;
+    // signal is the signal name when present; meaning is gdb's
+    // signal-meaning; core is the MI core field when gdb reports one; code is
+    // the exit code or -1; bkptno is the breakpoint number for a breakpoint
+    // stop. DeepSeek V4.1 Flash: the extra fields let the agent name the kind
+    // of crash instead of only its signal (v0.1.4 item 4).
+    std::function<void(const std::string &, const std::string &, const std::string &,
+                       const std::string &, int, const std::string &)>
+        onStop;
     bool debug = false;
 
     void setInterruptExpected(bool expected) { interruptExpected_ = expected; }
@@ -557,6 +562,8 @@ private:
                 return;
             const std::string reason = miField(line, "reason");
             const std::string signal = miField(line, "signal-name");
+            const std::string meaning = miField(line, "signal-meaning");
+            const std::string core = miField(line, "core");
             const std::string bkptno = miField(line, "bkptno");
             int code = -1;
             const std::string exitCode = miField(line, "exit-code");
@@ -571,7 +578,7 @@ private:
             if (reason == "signal-received" && signal == "SIGINT" && interruptExpected_.exchange(false))
                 return;  // our own interrupt, not a death
             if (onStop)
-                onStop(reason, signal, code, bkptno);
+                onStop(reason, signal, meaning, core, code, bkptno);
         }
     }
 
@@ -671,8 +678,11 @@ public:
         if (!gdb_.start(opt_.gdb, opt_.program, opt_.args, error))
             return false;
         gdb_.debug = opt_.debug;
-        gdb_.onStop = [this](const std::string &reason, const std::string &signal, int code,
-                             const std::string &bkptno) { onStopped(reason, signal, code, bkptno); };
+        gdb_.onStop = [this](const std::string &reason, const std::string &signal,
+                             const std::string &meaning, const std::string &core, int code,
+                             const std::string &bkptno) {
+            onStopped(reason, signal, meaning, core, code, bkptno);
+        };
         gdb_.onOutputLine = [this](const std::string &line) {
             if (opt_.stdoutEvents)
                 push(EventKind::Observed, line);
@@ -975,7 +985,8 @@ private:
         return events_ != nullptr;
     }
 
-    void onStopped(const std::string &reason, const std::string &signal, int code, const std::string &bkptno)
+    void onStopped(const std::string &reason, const std::string &signal, const std::string &meaning,
+                   const std::string &core, int code, const std::string &bkptno)
     {
         bool active = false;
         bool alreadyDead = false;
@@ -987,8 +998,10 @@ private:
         if (!active || alreadyDead)
             return;
         if (opt_.debug)
-            std::fprintf(stderr, "gdb-agent: stop reason=%s signal=%s code=%d bkpt=%s\n", reason.c_str(),
-                         signal.c_str(), code, bkptno.c_str());
+            std::fprintf(stderr,
+                         "gdb-agent: stop reason=%s signal=%s meaning=%s core=%s code=%d bkpt=%s\n",
+                         reason.c_str(), signal.c_str(), meaning.c_str(), core.c_str(), code,
+                         bkptno.c_str());
         if (reason == "breakpoint-hit") {
             // A plain breakpoint stops the inferior. The stop is the
             // observation, but the Observed event is pushed by the driver
@@ -1017,12 +1030,38 @@ private:
             lastStopReason_ = reason;
             lastStopSignal_ = signal;
         }
+        // DeepSeek V4.1 Flash: name the kind of death, not just its signal
+        // (v0.1.4 item 4). The label is what the session puts into the run's
+        // outcome detail and reports; the note keeps gdb's full stop record
+        // in the run log.
+        const auto signalText = [&] {
+            if (signal.empty())
+                return std::string("a signal");
+            std::string text = signal;
+            if (!meaning.empty())
+                text += " (" + meaning + ")";
+            return text;
+        };
+        const auto deathNote = [&] {
+            std::string note = "gdb stop: reason=" + reason;
+            if (!signal.empty())
+                note += " signal=" + signal;
+            if (!meaning.empty())
+                note += " meaning=" + meaning;
+            if (!core.empty())
+                note += " core=" + core;
+            if (code >= 0)
+                note += " exit-code=" + std::to_string(code);
+            if (!bkptno.empty())
+                note += " bkptno=" + bkptno;
+            return note;
+        };
         if (reason == "signal-received") {
             {
                 std::lock_guard<std::mutex> lock(mutex_);
                 dead_ = true;
             }
-            push(EventKind::Died, signal.empty() ? std::string("signal") : signal);
+            push(EventKind::Died, signal.empty() ? std::string("signal") : signalText(), deathNote());
             return;
         }
         if (reason == "exited-normally" || reason == "exited") {
@@ -1030,7 +1069,8 @@ private:
                 std::lock_guard<std::mutex> lock(mutex_);
                 dead_ = true;
             }
-            push(EventKind::Died, "process exited" + (code >= 0 ? " with code " + std::to_string(code) : ""));
+            push(EventKind::Died,
+                 "process exited" + (code >= 0 ? " with code " + std::to_string(code) : ""), deathNote());
             return;
         }
         if (reason == "exited-signalled") {
@@ -1038,9 +1078,19 @@ private:
                 std::lock_guard<std::mutex> lock(mutex_);
                 dead_ = true;
             }
-            push(EventKind::Died, signal.empty() ? std::string("process exited on a signal")
-                                                : "process exited on " + signal);
+            push(EventKind::Died,
+                 signal.empty() ? std::string("process exited on a signal")
+                                : "process exited on " + signalText(),
+                 deathNote());
+            return;
         }
+        // Any other stop reason is still a death: do not leave the session
+        // waiting for an event that will never come.
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            dead_ = true;
+        }
+        push(EventKind::Died, "gdb stop: " + reason, deathNote());
     }
 
     // The one thread that issues -exec-continue. Keeping every resume here

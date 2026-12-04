@@ -4099,3 +4099,179 @@ verbatim Appendix I, which were left untouched.
 Egge's review, commit, and push. `TODO.md~`, `SIGNATURE-AND-TIMESTAMP.md~`,
 the lock file, the duplicate file-server source, and the untracked
 `publication/svg-inkscape/` were not touched.
+
+## 52. Update: 4 December 2026 (DeepSeek V4.1 Flash)
+
+Egge's comment asks whether yesterday's items 1--2 were covered. They were:
+the spontaneous-crash attribution and the fixed-claim refutation were
+implemented, tested, documented, and committed in `v0.1.3` as `b2a51fb`
+("List MariaDB logs. Give gdb a command."). This round implements the new
+`TODO.md` items 3--9.
+
+### One run or a campaign
+
+`eggembt run` now performs exactly one run, and `eggembt campaign` performs
+the repeated search. Both commands share `runCommand`; `cmdRun` sets
+`maxRuns = 1`, and a different `--max-runs` is a usage error that says
+`eggembt run is a single run; use eggembt campaign for a campaign`.
+`cmdCampaign` keeps the old default of 20 runs and the old campaign report.
+The two command help texts differ only where the run limit differs. Every
+multi-run invocation in `cli_test.sh` and `tests/mariadb_test.sh` was moved to
+`campaign`; `run` remains for single encounters and for the argument-validation
+cases. The dispatcher, the usage synopsis, the README, `INSTALL.md`,
+`userdoc.md`, and the publication's workflow all name the split.
+
+### Quiescence instead of SUT deadlock
+
+The run-time outcome formerly called `deadlock` is now `quiescence`
+(`RunOutcome::Quiescence`). The change is deliberately narrow: the model's
+own deadlocks, `--deadlock-policy`, the `deadlocks:` line of `check`, the
+`explore` analyses, and the graph terminology keep the word, because there it
+is a property of the specification. Old run logs that say `"deadlock"` parse
+as the new outcome, so replaying a v0.1.3 log still works. `--dump-on-deadlock`
+is accepted as an alias for `--dump-on-quiescence`; the help names it as an
+alias rather than as a second option. The loader's no-target warning now says
+that every specification deadlock will end a run as quiescence. The report,
+campaign log, JSON, console, exit-code text, glossary, and tests follow the new
+word. The reason is Egge's: the tool observes silence, not a proven deadlock,
+and the model's agreement narrows the belief but does not prove the cause.
+
+### Transition visits and firing intervals
+
+Every certainly credited transition visit now travels with an event interval.
+The tracker records the time from the event that last moved the SUT to the
+event that identified the step, and `TransitionTiming` carries the transition,
+the milliseconds, and a `measured` flag. The flag is false when the visit was
+credited without an event clock: a silent step resolved only by a settle, a
+replay, or the first event of a run. The interval includes transport,
+scheduling, and the timer grain, so it is an upper bound on firing time, not a
+profiler sample; the documentation says so in those words. Timeline identity
+layers (quiescence) leave the interval unmeasured.
+
+`RunLog` stores the list as `timings`; `RunLogIO` writes and reads it in the
+JSON-lines format, and a log without the key is still valid. The MariaDB
+schema gains `eggembt_transitions`, one row per run and transition with
+`visits`, `measured`, `total_ms`, `min_ms`, and `max_ms`, keyed by
+`(log_name, seq, transition_id)` and cascading with the run. `logs URL
+--transitions` prints the sums; a log named in the URL limits the query, and a
+URL without a log sums every log in the database. `--json FILE` writes the
+same numbers for scripts. The weekly-report use case is a `GROUP BY` over the
+table, and the command exists so that it does not require an SQL client.
+
+### The debugger's deaths
+
+`gdb-agent` now labels a death by kind. A signal stop becomes a `Died` event
+with a label such as `SIGSEGV (Segmentation fault)`; a normal exit says
+`process exited with code N`, an exit by signal says `process exited on
+SIG...`, and an unrecognised stop reason still becomes `Died` with the reason
+instead of leaving the session waiting. The event's note keeps gdb's full
+stop record: reason, signal, meaning, core field, exit code, and breakpoint
+number. The session already put the death label into the outcome detail, so
+the console report, the JSON report, and the run log now all carry the kind of
+crash. `cli_test.sh` checks the label prefix and the signal meaning.
+
+### Help at 79 columns
+
+`eggembt help` and `eggembt help COMMAND` are capped at 79 columns. A
+`TerminalWrapBuffer` buffers the whole help text, merges hard-wrapped
+continuation lines, reflows prose and option descriptions, and preserves the
+option-column hanging indents. The wrapper is only used for help, so ordinary
+reports and logs are not reflowed. Every command's help was checked with
+`awk 'length($0)>79'`; the check is clean. The source text can stay readable
+without counting columns by hand.
+
+### The publication
+
+The testing-strategy chapter was rewritten as a chain of decisions: the test
+question, the specification and label contract, coverage criteria and test
+purposes, ambiguity and certainty, run and seed selection, stopping rules,
+evolution and reuse, the evidence trail, a worked strategy table,
+anti-patterns, and a checklist. It keeps the ATM structural-versus-semantic
+example, the one-sided fixed claim, and the crash/fixed merge refusal, but
+places them in the larger argument.
+
+A new chapter defines input-output transition systems, quiescence, suspension
+traces, and Tretmans's ioco relation; reads the net as an IOTS; and proves the
+one-sided result that a deviation is a witness of non-conformance under the
+tool's observation assumptions. It then separates the tool's test purposes
+from ioco verdicts: a quiescence outcome at a model dead end is ioco-allowed
+but a failed test purpose, an error marking is a declared hazard rather than
+an ioco violation, and a completed run is a sample, not a pass certificate.
+The chapter lists what the code does not implement: a conformance relation and
+verdict, suspension-trace exploration, test cases and test-purpose automata,
+input-enabledness and refusal handling, timed quiescence, divergence and
+fairness, data and real-time actions, a test hypothesis and fault model,
+output values, guaranteed coverage, and implementation learning. It closes
+with what a conformance mode would require and why the campaign remains the
+right default for a coverage-guided fault hunt.
+
+`references.bib` gains Tretmans's 1996 test-generation paper and his 2008
+model-based-testing chapter. The version and date references now say `v0.1.4`
+and 4 December 2026. The PDF was rebuilt with TeX Live 2025 (pdflatex,
+bibtex, two more pdflatex passes) and is 45 pages; the only underfull boxes are
+in the new tables, and there are no overfull boxes. Egge's Appendix I change
+to `lstlisting` with `breaklines` was kept.
+
+### Documentation
+
+`userdoc.md` gains the run/campaign split, the quiescence outcome and its
+alias, the transition-statistics paragraph and `logs --transitions`, the
+richer gdb death labels, the updated help transcript, outcome tables, and
+glossary entries. `README.md` gains the v0.1.4 section, the new synopsis lines,
+and the one-run/campaign distinction. `INSTALL.md` uses `campaign` for the
+campaign checks, prints `v0.1.4`, and documents `--transitions`. `docs/
+PLUGIN_PROTOCOL.md` adds the `died` event kind, the death-label and note
+conventions, the quiescence rows, and a checklist item for reporting a death.
+
+### Tests
+
+The full suite is still 21 CTest entries. The 19 unit suites still contain 332
+tests; the renames and the new timing plumbing did not add a test executable.
+`cli_test.sh` has 57 scenarios and 0 failures, including the split run/campaign
+cases and the richer SIGSEGV assertions. `tests/mariadb_test.sh` has 13 checks
+and passes, including the transition-statistics query, its JSON output, the
+stored visits and measured intervals, and the cascade deletion of
+`eggembt_transitions`. The full CTest run passed 21/21 on this machine.
+
+### What remains
+
+Egge's review, commit, and push. `TODO.md~`, `SIGNATURE-AND-TIMESTAMP.md~`,
+the lock file, the duplicate file-server source, and the untracked
+`publication/svg-inkscape/` were not touched.
+
+## 53. Update: 4 December 2026 (DeepSeek V4.1 Flash)
+
+### The width promise covers the reports, too
+
+The v0.1.4 width work had wrapped `eggembt help` but left ordinary reports
+alone. A terminal run of `eggembt run`, `eggembt campaign`, `eggembt report`,
+or `eggembt check` still produced lines of 80--174 columns, so the literal
+promise of `TODO.md` item 9 (``All output to a terminal shall not exceed 79
+characters'') was not yet kept. This note closes that gap.
+
+`src/cli/TerminalWidth.h` adds a small `HardWrapBuffer` and a
+`TerminalWidthGuard`. The buffer folds a physical line that is wider than 79
+columns at its last space, leaves shorter lines alone, keeps ANSI sequences
+and UTF-8 code points whole, and indents a continuation two spaces beyond the
+original line. It does not merge continuation lines; that reflow is right for
+help prose but wrong for a table or a progress line. `main` installs the
+guard on standard output and standard error only when the stream is a
+terminal (`isatty`). Pipes, captured test output, and redirected files stay
+byte-for-byte as before.
+
+Three streams are deliberately excluded. `export` and `import` without
+`--output` write their document to standard output, and `run --stdio` and
+`agent-sim` give standard output to the plug-in protocol; folding any of them
+would corrupt the document or the protocol. Help keeps its own reflowing
+wrapper and is wrapped even when redirected, so the help transcript in
+`userdoc.md` and the width checks do not depend on a terminal.
+
+The check was made through a pseudo-terminal with `script -qec` for `help`,
+`check`, `run`, `campaign`, `report`, `diff`, `compare`, `credits`, and
+`explore`; after stripping ANSI colour, no visible line exceeded 79 columns.
+The colour-bearing `Time` line measured 82 bytes but 74 visible columns, which
+is why the wrapper measures visible width rather than bytes. The full CTest
+suite still passes 21/21, with the same 332 unit tests, 57 CLI scenarios, and
+13 MariaDB checks; the existing tests capture without a terminal and therefore
+see exactly the old output. `README.md` and `userdoc.md` now state the scope
+of the promise and the machine-output exceptions.

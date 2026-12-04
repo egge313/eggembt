@@ -81,10 +81,10 @@ itself, so it already works where it was built:
 
     ./build/eggembt version
     ./build/eggembt check examples/elevator-door.json
-    ./build/eggembt run examples/drink-machine.json --simulate --quiescence 40
+    ./build/eggembt campaign examples/drink-machine.json --simulate --quiescence 40
 
 The campaign above should end `coverage complete`; `--simulate` needs no SUT
-at all.
+at all. `eggembt run` is the same machinery stopped after exactly one run.
 
 ## Install
 
@@ -107,7 +107,7 @@ user-local install, add this to `~/.profile` or `~/.bashrc`:
 
 Then check the version:
 
-    eggembt version            # eggembt v0.1.3
+    eggembt version            # eggembt v0.1.4
 
 The version follows the git branch and lives in `src/Version.h` only; there is
 no configure-time version to pass. Nothing else is installed — no libraries,
@@ -120,14 +120,14 @@ Without leaving the source tree (so `examples/` is at hand):
 
     eggembt version
     eggembt check examples/drink-machine.json
-    eggembt run examples/drink-machine.json --simulate --quiescence 40
+    eggembt campaign examples/drink-machine.json --simulate --quiescence 40
     eggembt help
 
 The run should print `coverage complete` and six of six transitions. To check
 the process boundary as well — an agent started as a child process, speaking
 the protocol over pipes — use the installed reference agent:
 
-    eggembt run examples/agents/coffee.json --agent ref-agent --quiescence 40
+    eggembt campaign examples/agents/coffee.json --agent ref-agent --quiescence 40
 
 Expected: `Testing coffee-agent against agent "ref-agent" (eggembt-ref-agent;
 ...)`, one `completed` run and `coverage complete`.
@@ -140,19 +140,23 @@ hand):
         --agent "gdb-agent --program ./build/gdb-demo-sut \
                  --observe coffee.served=brew_coffee \
                  --input coin=coin --input brew=brew --input crash=crash" \
-        --quiescence 400 --max-runs 1
+        --quiescence 400
 
 The run ends `sut_crashed`, and the report names the signal and the SUT source
-line. `gdb-agent --help` lists the mappings (`--observe`, `--command`,
+line; the death's label is the signal and gdb's meaning, for example
+`SIGSEGV (Segmentation fault)`, and the event's note keeps the full stop
+record. `gdb-agent --help` lists the mappings (`--observe`, `--command`,
 `--input`, `--dump-dir`). Both `--observe` and `--command` are repeatable;
 `--observe` may name several locations for one label, and every
 `--command LABEL=GDB-CMD` runs at that label's breakpoint and records its
 output in the event's note in the run log.
 
 To inspect the named logs of a MariaDB database without an SQL client,
-`eggembt logs URL` lists them, and `eggembt logs URL/LOG --delete` removes
-one together with its runs. The log must be named explicitly for deletion;
-a URL without a log means `default`, and that implicit target is refused.
+`eggembt logs URL` lists them, `eggembt logs URL/LOG --transitions` sums the
+transition visits and firing intervals, and `eggembt logs URL/LOG --delete`
+removes one together with its runs and statistics. The log must be named
+explicitly for deletion; a URL without a log means `default`, and that
+implicit target is refused.
 
 ## Where files are written
 

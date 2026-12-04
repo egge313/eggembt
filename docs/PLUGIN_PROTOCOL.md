@@ -1,10 +1,11 @@
 # The eggembt plug-in protocol (version 1)
 
-How the tracker (`eggembt run`, a `Session`) talks to an **agent** — a small
-program that sits next to the system under test (SUT), possibly in another
-process, on another machine, written in another language. The agent starts the
-SUT in a requested state, hands over the inputs the tracker suggests, takes
-post-mortems on request, and reports everything the SUT does as events.
+How the tracker (`eggembt run` or `eggembt campaign`, a `Session`) talks to an
+**agent** — a small program that sits next to the system under test (SUT),
+possibly in another process, on another machine, written in another language.
+The agent starts the SUT in a requested state, hands over the inputs the
+tracker suggests, takes post-mortems on request, and reports everything the
+SUT does as events.
 
 One JSON object per line. UTF-8, `\n` terminated, no raw newline inside a
 message (escape them as `\n` inside JSON strings). Both sides flush after every
@@ -185,8 +186,8 @@ the campaign (three aborted runs in a row by default).
 
 | field   | required | meaning                                                                       |
 | ------- | -------- | ----------------------------------------------------------------------------- |
-| `kind`  | yes      | `observed` (an output or traced internal step of the SUT), `stimulated` (the acknowledgement of an input), or `quiescent` (the SUT has been silent for `quiescence_ms`) |
-| `label` | see text | the label of the transition; required for `observed` and `stimulated`, absent for `quiescent` |
+| `kind`  | yes      | `observed` (an output or traced internal step of the SUT), `stimulated` (the acknowledgement of an input), `quiescent` (the SUT has been silent for `quiescence_ms`), or `died` (the SUT died on its own) |
+| `label` | see text | the label of the transition; required for `observed` and `stimulated`, absent for `quiescent`, and for `died` the death reason if known (a signal, an exit, or a stop reason) |
 | `run`   | no       | the run number, echoed from `start_run` (send it; see below)                  |
 | `t`     | no       | capture timestamp in milliseconds, from your own clock; the tracker only compares timestamps within one run |
 | `seq`   | no       | event number within the run, starting at 0, increasing by one for every event; an `ack` names it |
@@ -199,6 +200,15 @@ the synchronized form of the first. A `note` is for the record, not for the
 model: it travels into the run log beside the event and survives replay, but
 it affects no coverage, belief, or verdict. The `gdb-agent` uses it for the
 stdout and stderr of the gdb commands it runs at a breakpoint.
+
+A `died` event is a report of the SUT's own death, not a transition: send
+exactly one, then no further events for the run. Put the kind of death in the
+label, as precisely as you know it; the `gdb-agent`, for example, sends
+`SIGSEGV (Segmentation fault)` for a signal and `process exited with code N`
+for a normal exit. The note is the place for the full evidence. A normal exit
+and an exit by signal are different deaths, and an unrecognised stop reason
+should still become `died` rather than silence, because a death that is never
+reported looks like a hung SUT until a timeout fires.
 
 Rules that matter more than the fields:
 
@@ -259,12 +269,12 @@ error. The tracker's reactions:
 | never acknowledges a `stimulate` with a matching `stimulated` event | aborts the run after `--ack-timeout` (default 5 s): "the plug-in never reported the input it was asked to send" |
 | sends no `observed` event and no `quiescent` event while an output is due | aborts the run after `--idle-timeout` (default 10 s): "no event from the SUT ... although one was expected" — the tracker has no clock of its own |
 | sends `quiescent` although every possible state requires an output | ends the run as `deviation`: "no output arrived, but the model requires one in every possible state" |
-| sends `quiescent` while only some possible states are quiet | narrows the belief to those states; if all of them are model dead ends the run ends as `deadlock`, otherwise it continues |
+| sends `quiescent` while only some possible states are quiet | narrows the belief to those states; if all of them are model dead ends the run ends as `quiescence`, otherwise it continues |
 | lets the SUT die without sending `Died` | a closed connection is a fault; an in-process plug-in that stays silent trips the idle timeout instead of producing `sut_crashed` |
 | reports an `observed` label the model does not know | ends the run as `deviation`: "observed \"x\", which the model does not know" (the expected labels are listed) |
 | reports an `observed` label that exists but is not enabled in any possible belief state | ends the run as `deviation`: "observed \"x\", which is not possible in any possible state" |
 | reports an unsolicited `stimulated` event, or duplicates one | treats it as Preempted: the belief is unchanged, it is not a fault, and the run continues |
-| sends an extra `quiescent` event | same narrowing as above; a spurious report can therefore narrow the belief or produce a wrong deadlock, but never a silent ignore |
+| sends an extra `quiescent` event | same narrowing as above; a spurious report can therefore narrow the belief or produce a wrong quiescence verdict, but never a silent ignore |
 | sends events of an older run, or anything after `stop_run` | drops them |
 | floods the queue so that an event cannot be stored | aborts the run: "event queue overflow: events were lost" — an event is never dropped silently |
 | never answers `post_mortem` | waits 60 s, then records "post-mortem failed: the agent did not deliver the post-mortem in time"; a snapshot run continues without a dump, a crash request may still end the run |
@@ -343,21 +353,24 @@ messages" table above at hand while adapting any of them.
 5. After `quiescence_ms` of SUT silence, send a `quiescent` event (no label).
    The tracker has no clock of its own; without your quiescent event it cannot
    notice a SUT that fell silent while it owed an output.
-6. If `start_run` carried `sync_labels`, number every event of the run with
+6. If the SUT dies on its own, send exactly one `died` event with the best
+   label you have and the evidence in its note; send no further events of that
+   run. Do not wait for a post-mortem request before reporting the death.
+7. If `start_run` carried `sync_labels`, number every event of the run with
    `seq`, and hold the SUT after pushing a matching observed event, marked
    `"sync": true`, until the `ack` for that `seq` arrives. Advertise `"sync":
    true` in hello, and release the SUT on `stop_run`/`shutdown`/a closed
    connection even when no ack came.
-7. Acknowledge every `stimulate` with a `stimulated` event once the input has
+8. Acknowledge every `stimulate` with a `stimulated` event once the input has
    actually been handed over — not when the SUT has reacted to it.
-8. On `post_mortem`, take the dump and answer with the same `id`, the file
+9. On `post_mortem`, take the dump and answer with the same `id`, the file
    paths, and the stack if you can produce one. Never stop the SUT for a
    snapshot; after a `crash`, expect the next `start_run` to restart it.
-9. On `stop_run`, clean up and stop sending events of that run. Keep the
-   process alive: the next run starts with a new `start_run`, not a new agent.
-10. Report unrecoverable problems with `fault` instead of dying silently.
-11. On `shutdown`, exit(0).
-12. To try your agent: `eggembt run MODEL --agent "./your-agent MODEL"`, or keep it
+10. On `stop_run`, clean up and stop sending events of that run. Keep the
+    process alive: the next run starts with a new `start_run`, not a new agent.
+11. Report unrecoverable problems with `fault` instead of dying silently.
+12. On `shutdown`, exit(0).
+13. To try your agent: `eggembt run MODEL --agent "./your-agent MODEL"`, or keep it
     long-lived and use `--connect HOST:PORT` / `--listen [ADDR:]PORT`, or talk
     standard input/output with `--stdio` (the protocol then owns the pipe, so
     the tracker's human-readable output goes to stderr).

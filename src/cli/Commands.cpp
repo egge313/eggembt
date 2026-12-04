@@ -327,6 +327,158 @@ bool splitHostPort(const std::string &text, std::string &host, int &port, bool h
     return true;
 }
 
+// DeepSeek V4.1 Flash: every help line must fit a 79-column terminal
+// (v0.1.4 item 9). The buffer wraps prose and option lines as they are written,
+// preserving the option column as the hanging indent, so the help sources can
+// stay readable without counting characters by hand.
+class TerminalWrapBuffer : public std::streambuf {
+public:
+    explicit TerminalWrapBuffer(std::streambuf *dest) : dest_(dest) {}
+    ~TerminalWrapBuffer() override { emit(); }
+
+protected:
+    int_type overflow(int_type ch) override
+    {
+        if (traits_type::eq_int_type(ch, traits_type::eof()))
+            return traits_type::not_eof(ch);
+        text_ += static_cast<char>(ch);
+        return ch;
+    }
+    std::streamsize xsputn(const char *s, std::streamsize n) override
+    {
+        text_.append(s, static_cast<std::size_t>(n));
+        return n;
+    }
+
+private:
+    static constexpr std::size_t kWidth = 79;
+
+    static std::size_t indentOf(const std::string &line)
+    {
+        return line.find_first_not_of(' ');
+    }
+
+    static std::string trim(const std::string &line)
+    {
+        const std::size_t first = line.find_first_not_of(' ');
+        const std::size_t last = line.find_last_not_of(' ');
+        return first == std::string::npos ? std::string() : line.substr(first, last - first + 1);
+    }
+
+    static bool isContinuation(const std::string &previous, const std::string &line)
+    {
+        if (previous.empty() || line.empty())
+            return false;
+        const std::string beforeText = trim(previous);
+        if (beforeText.empty() || beforeText.back() == ':')
+            return false;  // a heading opens the lines under it; it does not continue
+        const std::size_t before = indentOf(previous);
+        const std::size_t now = indentOf(line);
+        if (now > before)
+            return trim(line).rfind("--", 0) != 0;
+        if (now == before && now == 0) {
+            const std::string text = trim(line);
+            return previous.size() > 60 && text.rfind("--", 0) != 0
+                   && text.rfind("eggembt ", 0) != 0 && text.rfind("Usage:", 0) != 0
+                   && text.rfind("Exit codes:", 0) != 0;
+        }
+        return false;
+    }
+
+    static std::string wrap(const std::string &line)
+    {
+        if (line.size() <= kWidth)
+            return line;
+        const std::size_t body = indentOf(line);
+        if (body == std::string::npos)
+            return line;
+        std::size_t hang = body;  // prose: continue at the margin
+        if (body == 0 && line.rfind("eggembt ", 0) == 0)
+            hang = 2;  // the usage synopsis
+        const std::size_t gap = line.find("  ", body);
+        if (gap != std::string::npos) {
+            const std::size_t text = line.find_first_not_of(' ', gap);
+            if (text != std::string::npos && text <= 40)
+                hang = text;  // an option column: align the description under it
+        }
+
+        // DeepSeek V4.1 Flash: break at the last space that fits and keep the
+        // line's own spacing, so option columns stay aligned.
+        std::string out;
+        std::size_t pos = 0;
+        while (pos < line.size()) {
+            const std::size_t margin = (pos == 0) ? kWidth : kWidth - hang;
+            if (line.size() - pos <= margin) {
+                if (pos != 0)
+                    out += std::string(hang, ' ');
+                out += line.substr(pos);
+                break;
+            }
+            std::size_t br = line.rfind(' ', pos + margin);
+            if (br == std::string::npos || br <= pos)
+                br = pos + margin;
+            if (pos != 0)
+                out += std::string(hang, ' ');
+            out += line.substr(pos, br - pos);
+            out += '\n';
+            pos = br;
+            while (pos < line.size() && line[pos] == ' ')
+                ++pos;
+        }
+        return out;
+    }
+
+    void emit()
+    {
+        if (text_.empty())
+            return;
+        std::vector<std::string> physical;
+        std::size_t start = 0;
+        for (std::size_t i = 0; i < text_.size(); ++i) {
+            if (text_[i] == '\n') {
+                physical.push_back(text_.substr(start, i - start));
+                start = i + 1;
+            }
+        }
+        if (start < text_.size())
+            physical.push_back(text_.substr(start));
+        text_.clear();
+
+        std::string logical;
+        for (const std::string &line : physical) {
+            if (line.find_first_not_of(' ') == std::string::npos) {
+                if (!logical.empty()) {
+                    const std::string wrapped = wrap(logical);
+                    dest_->sputn(wrapped.data(), static_cast<std::streamsize>(wrapped.size()));
+                    dest_->sputc('\n');
+                    logical.clear();
+                }
+                dest_->sputc('\n');
+                continue;
+            }
+            if (isContinuation(logical, line)) {
+                logical += ' ';
+                logical += trim(line);
+                continue;
+            }
+            if (!logical.empty()) {
+                const std::string wrapped = wrap(logical);
+                dest_->sputn(wrapped.data(), static_cast<std::streamsize>(wrapped.size()));
+                dest_->sputc('\n');
+            }
+            logical = line;
+        }
+        if (!logical.empty()) {
+            const std::string wrapped = wrap(logical);
+            dest_->sputn(wrapped.data(), static_cast<std::streamsize>(wrapped.size()));
+            dest_->sputc('\n');
+        }
+    }
+
+    std::streambuf *dest_;
+    std::string text_;
+};
+
 const char *kSimHelp =
     "  Simulated SUT options:\n"
     "    --sim-seed N              seed of the SUT's random choices (default 1)\n"
@@ -348,12 +500,17 @@ const char *kSimHelp =
 
 void printUsage(std::ostream &out)
 {
-    out << "eggembt " << EGGEMBT_VERSION << " - model-based testing with Petri-net specifications\n\n"
+    // DeepSeek V4.1 Flash: the usage text is written through the width buffer,
+    // so no terminal line exceeds 79 columns (v0.1.4 item 9).
+    TerminalWrapBuffer buffer(out.rdbuf());
+    std::ostream wrapped(&buffer);
+    wrapped << "eggembt " << EGGEMBT_VERSION << " - model-based testing with Petri-net specifications\n\n"
         << "Usage: eggembt <command> [options]\n\n"
         << "Commands:\n"
         << "  check MODEL      validate a model and show what it describes\n"
         << "  explore MODEL    explore the reachability graph: deadlocks, livelocks, Graphviz output\n"
-        << "  run MODEL        test a system (an agent, or the built-in simulator) against the model\n"
+        << "  run MODEL        one test run against a system (an agent, or the built-in simulator)\n"
+        << "  campaign MODEL   test runs until everything explored is covered or a limit is hit\n"
         << "  report MODEL     replay a run log and show the coverage reached so far\n"
         << "  logs URL         list the named run logs in a MariaDB database, or delete one\n"  // DeepSeek V4.1 Flash
         << "  diff OLD NEW     compare two specification versions and report what changed\n"  // DeepSeek V4.1 Flash
@@ -364,12 +521,17 @@ void printUsage(std::ostream &out)
         << "  version          print the version\n"
         << "  credits          print the credits\n"  // GLM-5.3-Flash
         << "  help [COMMAND]   this text, or help for one command\n\n"
-        << "Exit codes: 0 ok, 1 faults found (deviation, deadlock, livelock), 2 usage or model error,\n"
-        << "            3 infrastructure problems (agent, connection), 4 coverage incomplete (--require-complete).\n";
+        << "Exit codes: 0 ok, 1 faults found (deviation, quiescence, livelock),\n"
+        << "            2 usage or model error, 3 infrastructure problems (agent, connection),\n"
+        << "            4 coverage incomplete (--require-complete).\n";
 }
 
-static void printCommandHelp(std::ostream &out, const std::string &command)
+static void printCommandHelp(std::ostream &dest, const std::string &command)
 {
+    // DeepSeek V4.1 Flash: every command's help is wrapped at 79 columns
+    // (v0.1.4 item 9). The rest of this function keeps writing to `out`.
+    TerminalWrapBuffer buffer(dest.rdbuf());
+    std::ostream out(&buffer);
     if (command == "check") {
         out << "eggembt check MODEL [--strict] [--max-states N] [--no-explore] [--no-color]\n\n"
             << "Validates the model file (all problems are reported at once, with JSON paths), summarises\n"
@@ -412,17 +574,27 @@ static void printCommandHelp(std::ostream &out, const std::string &command)
             << "strategy -- is absent from the result and must be added to the JSON model.\n\n"
             << "  --output FILE   write to FILE instead of standard output\n"
             << "  --strict        treat warnings as errors (exit 2)\n";
-    } else if (command == "run") {
-        out << "eggembt run MODEL (--simulate | --agent \"CMD ARGS\" | --connect HOST:PORT | --listen [ADDR:]PORT | --stdio) [options]\n\n"
-            << "Runs test runs against a system until everything explored is covered or a limit is hit.\n\n"
+    } else if (command == "run" || command == "campaign") {
+        // DeepSeek V4.1 Flash: one implementation, two command names
+        // (v0.1.4 item 3). `run` is exactly one run; `campaign` repeats.
+        const bool single = command == "run";
+        out << "eggembt " << command
+            << " MODEL (--simulate | --agent \"CMD ARGS\" | --connect HOST:PORT"
+               " | --listen [ADDR:]PORT | --stdio) [options]\n\n"
+            << (single ? "Runs exactly one test run against a system (an agent, or the built-in simulator).\n\n"
+                       : "Runs test runs against a system until everything explored is covered or a limit is hit.\n\n")
             << "  Where the SUT is:\n"
             << "    --simulate            the built-in simulated SUT (conforms to the model; try it first)\n"
             << "    --agent \"CMD ARGS\"    start an agent program; it speaks the protocol on stdin/stdout\n"
             << "    --connect HOST:PORT   connect to an agent that listens\n"
             << "    --listen [ADDR:]PORT  wait for an agent to connect (--accept-timeout SEC, default 60)\n"
             << "    --stdio               speak the protocol on this tool's stdin/stdout (messages go to stderr)\n\n"
-            << "  Campaign:\n"
-            << "    --max-runs N          default 20          --max-events N        per run, default 10000\n"
+            << (single ? "  The run:\n" : "  Campaign:\n");
+        if (single)
+            out << "    --max-runs N          must be 1; use `eggembt campaign` for repeated runs\n";
+        else
+            out << "    --max-runs N          stop after N runs (default 20)\n";
+        out << "    --max-events N        events per run (default 10000)\n"
             << "    --quiescence MS       silence before the agent reports it (default 500)\n"
             << "    --livelock-timeout MS run-time livelock detection, 0 = off (default 0)\n"
             << "    --livelock-min-events N  default 3\n"
@@ -434,29 +606,29 @@ static void printCommandHelp(std::ostream &out, const std::string &command)
             // GLM-5.3-Flash: seed for the suggester's tie-breaks.
             << "    --seed N              seed for random tie-breaks in the input choice; 0 keeps the\n"
             << "                          deterministic order, the same seed reproduces a campaign\n"
-            << "    --no-ants             no ant-colony guidance          --ant-seed N   seed of the ants\n"
+            << "    --no-ants             no ant-colony guidance\n"
+            << "    --ant-seed N          seed of the ants' random choices\n"
             // GLM-5.3-Flash: switch the time-priced catastrophe pheromones off.
             << "    --flat-catastrophe    catastrophe pheromones stay flat instead of growing with the\n"
             << "                          way into the error state (the wall-clock pricing)\n"
-            << "    --evaporate-between-runs\n"
-            << "                          age the pheromone once per finished run instead of at every\n"
-            << "                          suggestion, so a lesson survives a long run and is still\n"
-            << "                          there when the next run needs it\n"
+            << "    --evaporate-between-runs  age the pheromone once per finished run instead\n"
+            << "                          of at every suggestion, so a lesson survives a long run\n"
+            << "                          and is still there when the next run needs it\n"
             // GLM-5.3-Flash: the T-suffix layer (doku section 16).
             << "    --tsuffix N             make the (marking, T-suffix) pairs a finer pheromone basis\n"
             << "                          beside the markings: pheromones also remember the recent\n"
             << "                          trace history they were learned under; N is the list\n"
             << "                          length, 0..8 (default 0 = off)\n"
             // GLM-5.3-Flash: the carry-over factor of the inherited pheromones.
-            << "    --restored-pheromones N\n"
-            << "                          when continuing from a run log, start with N percent of\n"
-            << "                          the earlier rounds' pheromone strength (default 50;\n"
-            << "                          100 = full strength, 0 = ignore their teaching)\n"
+            << "    --restored-pheromones N  when continuing from a run log, start with N\n"
+            << "                          percent of the earlier rounds' pheromone strength\n"
+            << "                          (default 50; 100 = full strength, 0 = ignore their\n"
+            << "                          teaching)\n"
             // DeepSeek V4.1 Flash: merge-time evaporation for restored runs.
-            << "    --evaporate-restored-pheromones\n"
-            << "                          when continuing from a run log, age the rebuilt\n"
-            << "                          pheromone once between restored runs; deposits into\n"
-            << "                          matured targets and errors are spared (default off)\n"
+            << "    --evaporate-restored-pheromones  when continuing from a run log, age\n"
+            << "                          the rebuilt pheromone once between restored runs;\n"
+            << "                          deposits into matured targets and errors are spared\n"
+            << "                          (default off)\n"
             // DeepSeek V4.1 Flash: merge only one pheromone channel (doku section 44).
             << "    --merge-good-only     when continuing from a run log, rebuild only the good\n"
             << "                          channel (milestones and sought targets), not the\n"
@@ -477,20 +649,25 @@ static void printCommandHelp(std::ostream &out, const std::string &command)
             << "                          running run; 0 (the default) means no limit\n"
             << "    --max-states N        limit of the reachability graph (default 1000000)\n"
             << "    --no-analyze          skip the static analysis of the model\n"
-            << "    --deadlock-policy P   until_covered | once | avoid (default once)   --livelock-policy P\n"
+            << "    --deadlock-policy P   until_covered | once | avoid: how a specification\n"
+            << "                          deadlock is treated (default once)\n"
+            << "    --livelock-policy P   until_covered | once | avoid: the same for a static\n"
+            << "                          livelock (default once)\n"
             // DeepSeek V4.1 Flash: the phase veto is optional (doku section 28).
-            << "    --satisfied-target-policy P\n"
-            << "                          veto | penalise | ignore: what a satisfied target means\n"
-            << "                          to the suggester (default veto = never plan into one;\n"
-            << "                          penalise = allow it but keep the hazard; ignore = treat\n"
-            << "                          it as an ordinary state)\n"
+            << "    --satisfied-target-policy P  veto | penalise | ignore: what a satisfied\n"
+            << "                          target means to the suggester (default veto = never\n"
+            << "                          plan into one; penalise = allow it but keep the\n"
+            << "                          hazard; ignore = treat it as an ordinary state)\n"
             // DeepSeek V4.1 Flash: the rare hunt (doku section 30).
             << "    --hunt-rare           hunt transitions the model marks \"rare\": they outrank\n"
             << "                          every other goal, an enabled rare move of the SUT is\n"
             << "                          given its \"wait-for\" as a dwell, and the campaign does\n"
             << "                          not call itself complete while one is unseen with\n"
             << "                          attempts left (the run/event/state limits still hold)\n"
-            << "    --dump-on-deviation M   none | snapshot | crash (default none)  (also --dump-on-deadlock, --dump-on-livelock)\n"
+            << "    --dump-on-deviation M   none | snapshot | crash (default none)\n"
+            << "    --dump-on-quiescence M  none | snapshot | crash (default none)\n"
+            << "                          --dump-on-deadlock is an accepted alias\n"
+            << "    --dump-on-livelock M    none | snapshot | crash (default none)\n"
             // GLM-5.3-Flash: the crash-prediction experiment's knobs (doku section 17).
             << "    --crash-level L       credibility level for \"certain deterministic\" crash\n"
             << "                          predictions, 0.5..1 (default 0.95; 1 = never certain)\n"
@@ -514,8 +691,9 @@ static void printCommandHelp(std::ostream &out, const std::string &command)
             << "    --log FILE            append every run to FILE; if it exists, continue from it\n"
             // DeepSeek V4.1 Flash: the database backend (v0.1.2 item 3).
             << "                          FILE may be a mariadb:// URL:\n"
-            << "                          mariadb://[user[:password]@]host[:port]/database[/log]\n"
-            << "                          ?socket=PATH selects a Unix socket; the log defaults to\n"
+            << "                          mariadb://[user[:password]@]host[:port]/\n"
+            << "                          database[/log]?socket=PATH selects a Unix socket;\n"
+            << "                          the log defaults to\n"
             << "                          \"default\". The same URL works with report, compare and\n"
             << "                          --reuse-log.\n"
             // DeepSeek V4.1 Flash: the management-facing campaign log (doku section 42).
@@ -550,14 +728,17 @@ static void printCommandHelp(std::ostream &out, const std::string &command)
             << "  --tsuffix N            rebuild the (marking, T-suffix) pairs at length N; give the campaign's --tsuffix\n";
     } else if (command == "logs") {
         // DeepSeek V4.1 Flash: database maintenance (v0.1.3 item 1.2).
-        out << "eggembt logs URL [--delete] [--json FILE] [--no-color]\n\n"
+        out << "eggembt logs URL [--delete | --transitions] [--json FILE] [--no-color]\n\n"
             << "Lists the named run logs of a MariaDB database without an SQL client: each name,\n"
             << "its number of runs, when it was created and the graph fingerprint it belongs to.\n"
             << "The URL is mariadb://[user[:password]@]host[:port]/database[/log][?socket=PATH];\n"
             << "a log in the path limits the listing to that log.\n\n"
-            << "  --delete     delete the log named in the URL and all of its runs; the log\n"
-            << "               must be named explicitly, so \"default\" is never implicit\n"
-            << "  --json FILE  write the listing (or the deletion) as JSON\n";
+            << "  --delete       delete the log named in the URL and all of its runs; the log\n"
+            << "                 must be named explicitly, so \"default\" is never implicit\n"
+            << "  --transitions  sum each transition's visits and measured firing intervals;\n"
+            << "                 a log in the URL limits the sums to that log, otherwise every\n"
+            << "                 log in the database contributes (a weekly report is a GROUP BY)\n"
+            << "  --json FILE    write the listing, the deletion or the statistics as JSON\n";
     } else if (command == "diff") {
         // DeepSeek V4.1 Flash: specification comparison (doku section 43).
         out << "eggembt diff OLD NEW [--json FILE] [--strict] [--no-color]\n\n"
@@ -1072,7 +1253,7 @@ int cmdLogs(const std::vector<std::string> &argv, std::ostream &out, std::ostrea
 {
     ArgSpec spec;
     addCommonSpec(spec);
-    spec.flags.insert("delete");
+    spec.flags.insert({"delete", "transitions"});
     spec.valued.insert("json");
     Args args;
     std::string error;
@@ -1092,6 +1273,9 @@ int cmdLogs(const std::vector<std::string> &argv, std::ostream &out, std::ostrea
     const RunLogUrl url = parseRunLogUrl(location);
     if (!url.valid)
         return usageError(con, "invalid run log URL: " + url.error, "logs");
+
+    if (args.has("delete") && args.has("transitions"))
+        return usageError(con, "--delete and --transitions are mutually exclusive", "logs");
 
     if (args.has("delete")) {
         if (!url.explicitLog)
@@ -1115,6 +1299,79 @@ int cmdLogs(const std::vector<std::string> &argv, std::ostream &out, std::ostrea
                 err << "eggembt logs: cannot write " << args.get("json") << "\n";
                 return kExitUsage;
             }
+        }
+        return kExitOk;
+    }
+
+    // DeepSeek V4.1 Flash: transition visit and duration statistics
+    // (v0.1.4 item 5). The database aggregates them per run; this view sums
+    // the named log, or every log in the database.
+    if (args.has("transitions")) {
+        if (url.explicitLog) {
+            const RunLogListResult check = listRunLogs(location);
+            if (!check.ok) {
+                err << "eggembt logs: " << check.error << "\n";
+                return kExitInfra;
+            }
+            if (check.logs.empty()) {
+                err << "eggembt logs: no run log named \"" << url.log << "\" in " << url.display << "\n";
+                return kExitUsage;
+            }
+        }
+        const TransitionStatsResult stats = listTransitionStats(location);
+        if (!stats.ok) {
+            err << "eggembt logs: " << stats.error << "\n";
+            return kExitInfra;
+        }
+        if (args.given("json")) {
+            JsonValue t = JsonValue::array();
+            for (const TransitionStat &s : stats.stats) {
+                JsonValue o = JsonValue::object();
+                o.set("transition", JsonValue::string(s.transition));
+                o.set("visits", JsonValue::number(static_cast<double>(s.visits)));
+                o.set("measured", JsonValue::number(static_cast<double>(s.measured)));
+                o.set("total_ms", JsonValue::number(static_cast<double>(s.totalMs)));
+                o.set("mean_ms", JsonValue::number(s.measured ? static_cast<double>(s.totalMs)
+                                                                    / static_cast<double>(s.measured)
+                                                              : 0.0));
+                o.set("min_ms", JsonValue::number(static_cast<double>(s.minMs)));
+                o.set("max_ms", JsonValue::number(static_cast<double>(s.maxMs)));
+                t.push(std::move(o));
+            }
+            JsonValue j = JsonValue::object();
+            j.set("url", JsonValue::string(url.display));
+            j.set("log", JsonValue::string(url.explicitLog ? url.log : std::string()));
+            j.set("transitions", std::move(t));
+            std::ofstream f(args.get("json"));
+            f << j.dump() << "\n";
+            if (!f) {
+                err << "eggembt logs: cannot write " << args.get("json") << "\n";
+                return kExitUsage;
+            }
+        }
+        out << con.bold("Transition statistics") << "  " << url.display
+            << (url.explicitLog ? "  log " + url.log : "  all logs") << "\n";
+        if (stats.stats.empty()) {
+            out << "  (no transition timings recorded)\n";
+            return kExitOk;
+        }
+        const auto padLeft = [](const std::string &s, std::size_t width) {
+            return s.size() >= width ? s : std::string(width - s.size(), ' ') + s;
+        };
+        out << "  " << padRight("transition", 24) << " " << padLeft("visits", 7) << " "
+            << padLeft("timed", 7) << " " << padLeft("total ms", 9) << " " << padLeft("mean", 7)
+            << " " << padLeft("min", 6) << " " << padLeft("max", 6) << "\n";
+        for (const TransitionStat &s : stats.stats) {
+            char mean[32];
+            std::snprintf(mean, sizeof mean, "%.1f",
+                          s.measured ? static_cast<double>(s.totalMs) / static_cast<double>(s.measured)
+                                     : 0.0);
+            const std::string id = s.transition.size() > 24 ? s.transition.substr(0, 23) + "~"
+                                                            : s.transition;
+            out << "  " << padRight(id, 24) << " " << padLeft(std::to_string(s.visits), 7) << " "
+                << padLeft(std::to_string(s.measured), 7) << " " << padLeft(std::to_string(s.totalMs), 9)
+                << " " << padLeft(mean, 7) << " " << padLeft(std::to_string(s.minMs), 6) << " "
+                << padLeft(std::to_string(s.maxMs), 6) << "\n";
         }
         return kExitOk;
     }
@@ -1644,8 +1901,16 @@ std::string outcomeWord(const Console &con, RunOutcome o)
 
 }  // namespace
 
-int cmdRun(const std::vector<std::string> &argv, std::ostream &stdoutStream, std::ostream &stderrStream)
+namespace {
+
+// DeepSeek V4.1 Flash: `run` and `campaign` share one implementation
+// (v0.1.4 item 3). `run` allows exactly one run; `campaign` runs until the
+// model is covered or a limit stops it.
+int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
+               std::ostream &stderrStream, const char *command, bool singleRun)
 {
+    const std::string commandName(command);
+    const std::string prefix = "eggembt " + commandName + ": ";
     ArgSpec spec;
     addCommonSpec(spec);
     addSimSpec(spec);
@@ -1657,7 +1922,8 @@ int cmdRun(const std::vector<std::string> &argv, std::ostream &stdoutStream, std
                         "quiescence", "livelock-timeout", "livelock-min-events", "idle-timeout", "ack-timeout", "poll",
                         "threshold", "initial", "seed", "ant-seed", "max-states", "deadlock-policy", "livelock-policy",
                         "satisfied-target-policy",  // DeepSeek V4.1 Flash: the phase veto (doku section 28)
-                        "dump-on-deviation", "dump-on-deadlock", "dump-on-livelock", "log", "json",
+                        "dump-on-deviation", "dump-on-quiescence", "dump-on-deadlock", "dump-on-livelock",
+                        "log", "json",
                         // DeepSeek V4.1 Flash: the campaign log and the previous specification (doku sections 42, 43).
                         "log-file", "log-note", "previous", "reuse-log",
                         "tsuffix", "restored-pheromones",
@@ -1669,22 +1935,22 @@ int cmdRun(const std::vector<std::string> &argv, std::ostream &stdoutStream, std
     std::string error;
     Console con = makeConsole(args, stdoutStream, stderrStream);
     if (!parseArgs(argv, spec, args, &error))
-        return usageError(con, error, "run");
+        return usageError(con, error, command);
     if (args.has("help")) {
-        printCommandHelp(stdoutStream, "run");
+        printCommandHelp(stdoutStream, command);
         return kExitOk;
     }
     if (args.positional.size() != 1)
-        return usageError(con, "expected exactly one model file", "run");
+        return usageError(con, "expected exactly one model file", command);
 
     const int modes = int(args.has("simulate")) + int(args.given("agent")) + int(args.given("connect")) +
                       int(args.given("listen")) + int(args.has("stdio"));
     if (modes != 1)
-        return usageError(con, "choose exactly one of --simulate, --agent, --connect, --listen, --stdio", "run");
+        return usageError(con, "choose exactly one of --simulate, --agent, --connect, --listen, --stdio", command);
     // DeepSeek V4.1 Flash: a merge rebuilds one channel or both, never neither
     // (doku section 44).
     if (args.has("merge-good-only") && args.has("merge-bad-only"))
-        return usageError(con, "--merge-good-only and --merge-bad-only are mutually exclusive", "run");
+        return usageError(con, "--merge-good-only and --merge-bad-only are mutually exclusive", command);
 
     // With --stdio the protocol owns standard output: everything for humans goes to standard error.
     Console log = makeConsole(args, args.has("stdio") ? stderrStream : stdoutStream, stderrStream);
@@ -1698,7 +1964,7 @@ int cmdRun(const std::vector<std::string> &argv, std::ostream &stdoutStream, std
 
     // --- configuration ---------------------------------------------------------------------
     SessionConfig cfg;
-    long long maxRuns = 20, maxEvents = 10000, quiescence = 500, livelock = 0, minEvents = 3, idle = 10000,
+    long long maxRuns = singleRun ? 1 : 20, maxEvents = 10000, quiescence = 500, livelock = 0, minEvents = 3, idle = 10000,
               ack = 5000, poll = 20, threshold = 1, antSeed = 1, maxStates = 1000000, helloTimeout = 10000,
               acceptTimeout = 60, seed = 0, tsuffix = 0, restoredPheromones = 50, crashAttempts = 6,
               hookTimeout = 60;  // GLM-5.3-Flash: synchronous command hooks
@@ -1723,7 +1989,12 @@ int cmdRun(const std::vector<std::string> &argv, std::ostream &stdoutStream, std
               args.getInt("crash-attempts", crashAttempts, 1, 1000000, &error) &&  // GLM-5.3-Flash
               args.getInt("hook-timeout", hookTimeout, 1, 3600, &error);  // GLM-5.3-Flash
     if (!ok)
-        return usageError(log, error, "run");
+        return usageError(log, error, command);
+    // DeepSeek V4.1 Flash: `run` is exactly one run (v0.1.4 item 3); a repeat is
+    // a campaign, and the user should say so.
+    if (singleRun && maxRuns != 1)
+        return usageError(log, "--max-runs must be 1: eggembt run is a single run; use eggembt campaign for a campaign",
+                          command);
     cfg.maxRuns = static_cast<std::size_t>(maxRuns);
     cfg.maxEventsPerRun = static_cast<std::size_t>(maxEvents);
     cfg.plugin.quiescenceTimeoutMs = quiescence;
@@ -1777,40 +2048,44 @@ int cmdRun(const std::vector<std::string> &argv, std::ostream &stdoutStream, std
     if (args.given("goal-priority")) {
         GoalPriority priority;
         if (!parseGoalPriority(args.get("goal-priority"), priority))
-            return usageError(log, "--goal-priority must be balanced, targets or coverage", "run");
+            return usageError(log, "--goal-priority must be balanced, targets or coverage", command);
         cfg.goalPriority = priority;
     }
     if (args.given("error-priority")) {
         ErrorPriority priority;
         if (!parseErrorPriority(args.get("error-priority"), priority))
-            return usageError(log, "--error-priority must be balanced, seek or avoid", "run");
+            return usageError(log, "--error-priority must be balanced, seek or avoid", command);
         cfg.errorPriority = priority;
     }
     // DeepSeek V4.1 Flash: the campaign's wall-clock budget (doku section 27).
     if (args.given("budget") && !parseDuration(args.get("budget"), cfg.timeBudget))
         return usageError(log, "--budget must be a positive duration: bare seconds, or ms/s/m/h (e.g. 500ms, 90s, 10m)",
-                          "run");
+                          command);
     if (args.given("deadlock-policy") && !parsePolicy(args.get("deadlock-policy"), cfg.targets.deadlock))
-        return usageError(log, "--deadlock-policy must be until_covered, once or avoid", "run");
+        return usageError(log, "--deadlock-policy must be until_covered, once or avoid", command);
     if (args.given("livelock-policy") && !parsePolicy(args.get("livelock-policy"), cfg.targets.livelock))
-        return usageError(log, "--livelock-policy must be until_covered, once or avoid", "run");
+        return usageError(log, "--livelock-policy must be until_covered, once or avoid", command);
     // DeepSeek V4.1 Flash: --satisfied-target-policy (doku section 28).
     if (args.given("satisfied-target-policy")
         && !parseSatisfiedTargetPolicy(args.get("satisfied-target-policy"), cfg.suggester.satisfiedTargets))
-        return usageError(log, "--satisfied-target-policy must be veto, penalise or ignore", "run");
-    const std::pair<const char *, DumpMode *> dumpOptions[] = {{"dump-on-deviation", &cfg.dumps.onDeviation},
-                                                                {"dump-on-deadlock", &cfg.dumps.onDeadlock},
-                                                                {"dump-on-livelock", &cfg.dumps.onLivelock}};
+        return usageError(log, "--satisfied-target-policy must be veto, penalise or ignore", command);
+    const std::pair<const char *, DumpMode *> dumpOptions[] = {
+        {"dump-on-deviation", &cfg.dumps.onDeviation},
+        // DeepSeek V4.1 Flash: the run-time outcome is quiescence (v0.1.4 item
+        // 8); the old option name stays a working alias.
+        {"dump-on-quiescence", &cfg.dumps.onQuiescence},
+        {"dump-on-deadlock", &cfg.dumps.onQuiescence},
+        {"dump-on-livelock", &cfg.dumps.onLivelock}};
     for (const auto &d : dumpOptions)
         if (args.given(d.first) && !parseDump(args.get(d.first), *d.second))
-            return usageError(log, std::string("--") + d.first + " must be none, snapshot or crash", "run");
+            return usageError(log, std::string("--") + d.first + " must be none, snapshot or crash", command);
     for (const std::string &name : args.all("initial")) {
         std::size_t index = net.initialMarkings.size();
         for (std::size_t i = 0; i < net.initialMarkings.size(); ++i)
             if (net.initialMarkings[i].name == name)
                 index = i;
         if (index == net.initialMarkings.size())
-            return usageError(log, "the model has no initial marking \"" + name + "\"", "run");
+            return usageError(log, "the model has no initial marking \"" + name + "\"", command);
         cfg.initialMarkings.push_back(index);
     }
 
@@ -1826,12 +2101,12 @@ int cmdRun(const std::vector<std::string> &argv, std::ostream &stdoutStream, std
         // creates it with this model's header.
         const RunLogReadResult r = readRunLog(logPath);
         if (!r.ok && !r.missing) {
-            log.err << "eggembt run: " << r.error << "\n";
+            log.err << prefix << r.error << "\n";
             return kExitUsage;
         }
         if (r.ok) {
             if (r.contents.fingerprint != fingerprint) {
-                log.err << "eggembt run: " << logDisplay
+                log.err << prefix << logDisplay
                         << " belongs to a different model; use another log\n";
                 return kExitUsage;
             }
@@ -1840,7 +2115,7 @@ int cmdRun(const std::vector<std::string> &argv, std::ostream &stdoutStream, std
             restored = r.contents.runs;
         }
         if (!writer.open(logPath, fingerprint, &error)) {
-            log.err << "eggembt run: " << error << "\n";
+            log.err << prefix << error << "\n";
             return kExitUsage;
         }
         cfg.runSink = [&writer, &log](const PersistedRun &run) {
@@ -1862,7 +2137,7 @@ int cmdRun(const std::vector<std::string> &argv, std::ostream &stdoutStream, std
     std::vector<std::string> campaignNotes = args.all("log-note");
     for (const std::string &note : campaignNotes)
         if (note.empty())
-            return usageError(log, "--log-note needs a non-empty text", "run");
+            return usageError(log, "--log-note needs a non-empty text", command);
 
     // --- progress -------------------------------------------------------------------------------
     cfg.progress = [&log, &campaignLog](const RunReport &r) {
@@ -1917,7 +2192,7 @@ int cmdRun(const std::vector<std::string> &argv, std::ostream &stdoutStream, std
         // claim at a crash/fixed swap, so its pheromone must not be merged
         // (doku section 46). The diff above has already named the transition.
         if (diff.hasCrashFixedSwap() && args.given("reuse-log")) {
-            log.err << log.red("eggembt run: --reuse-log refused:")
+            log.err << log.red(prefix + "--reuse-log refused:")
                     << " the specification changed a transition between \"crash\" and \"fixed\";"
                     << " the older campaign's pheromone teaches the opposite of the new claim and must not be merged\n";
             return kExitUsage;
@@ -1927,7 +2202,7 @@ int cmdRun(const std::vector<std::string> &argv, std::ostream &stdoutStream, std
             const std::string reuseDisplay = runLogDisplayName(reusePath);
             const RunLogReadResult oldLog = readRunLog(reusePath);
             if (!oldLog.ok) {
-                log.err << "eggembt run: " << oldLog.error << "\n";
+                log.err << prefix << oldLog.error << "\n";
                 return kExitUsage;
             }
             for (const std::string &w : oldLog.contents.warnings)
@@ -1965,7 +2240,7 @@ int cmdRun(const std::vector<std::string> &argv, std::ostream &stdoutStream, std
             campaignNotes.push_back(note);
         }
     } else if (args.given("reuse-log")) {
-        return usageError(log, "--reuse-log needs --previous OLD", "run");
+        return usageError(log, "--reuse-log needs --previous OLD", command);
     }
 
     for (std::size_t i = 0; i < restored.size(); ++i) {
@@ -1982,7 +2257,7 @@ int cmdRun(const std::vector<std::string> &argv, std::ostream &stdoutStream, std
     if (args.has("simulate")) {
         SimulatedSutOptions so;
         if (!buildSimOptions(args, so, net, &error))
-            return usageError(log, error, "run");
+            return usageError(log, error, command);
         ep.sim = std::make_unique<SimulatedSut>(net, so);
         ep.plugin = ep.sim.get();
         ep.description = "the built-in simulated SUT";
@@ -1995,17 +2270,17 @@ int cmdRun(const std::vector<std::string> &argv, std::ostream &stdoutStream, std
             std::string host;
             int port = 0;
             if (!splitHostPort(args.get("connect"), host, port, false))
-                return usageError(log, "--connect needs HOST:PORT", "run");
+                return usageError(log, "--connect needs HOST:PORT", command);
             ep.transport = tcpConnect(host, port, 10000, &error);
             ep.description = "agent at " + args.get("connect");
         } else if (args.given("listen")) {
             std::string host;
             int port = 0;
             if (!splitHostPort(args.get("listen"), host, port, true))
-                return usageError(log, "--listen needs [ADDR:]PORT", "run");
+                return usageError(log, "--listen needs [ADDR:]PORT", command);
             TcpListener listener;
             if (!listener.open(host, port, &error)) {
-                log.err << "eggembt run: " << error << "\n";
+                log.err << prefix << error << "\n";
                 return kExitInfra;
             }
             log.out << "Waiting for an agent on " << host << ":" << listener.port() << " ...\n" << std::flush;
@@ -2023,15 +2298,15 @@ int cmdRun(const std::vector<std::string> &argv, std::ostream &stdoutStream, std
 #endif
             ep.description = "agent on standard input/output";
         } else {
-            return usageError(log, "this option needs POSIX sockets and processes, which this build does not have; use --stdio or --simulate", "run");
+            return usageError(log, "this option needs POSIX sockets and processes, which this build does not have; use --stdio or --simulate", command);
         }
         if (!ep.transport) {
-            log.err << "eggembt run: " << error << "\n";
+            log.err << prefix << error << "\n";
             return kExitInfra;
         }
         ep.remote = std::make_unique<RemotePlugin>(*ep.transport);
         if (!ep.remote->waitForHello(std::chrono::milliseconds(helloTimeout))) {
-            log.err << "eggembt run: the agent did not say hello within " << helloTimeout << " ms\n";
+            log.err << prefix << "the agent did not say hello within " << helloTimeout << " ms\n";
             return kExitInfra;
         }
         const PluginCapabilities caps = ep.remote->capabilities();
@@ -2042,8 +2317,8 @@ int cmdRun(const std::vector<std::string> &argv, std::ostream &stdoutStream, std
 
     if (!campaignLogPath.empty()) {
         std::string e;
-        if (!campaignLog.open(campaignLogPath, net, commandLineText("run", argv), campaignNotes, &e)) {
-            log.err << "eggembt run: " << e << "\n";
+        if (!campaignLog.open(campaignLogPath, net, commandLineText(command, argv), campaignNotes, &e)) {
+            log.err << prefix << e << "\n";
             return kExitUsage;
         }
     }
@@ -2088,7 +2363,8 @@ int cmdRun(const std::vector<std::string> &argv, std::ostream &stdoutStream, std
     // --- the report -----------------------------------------------------------------------------
     for (const std::string &w : report.warnings)
         log.out << log.yellow("warning") << " " << w << "\n";
-    log.out << "\n" << log.bold("Campaign") << "  " << report.stopReason << "; " << report.runs.size() << " run(s) this session\n\n";
+    log.out << "\n" << log.bold(singleRun ? "Run" : "Campaign") << "  " << report.stopReason
+            << "; " << report.runs.size() << " run(s) this session\n\n";
     printCoverage(log, net, session.coverage());
     printRunsAndFindings(log, session.coverage());
     printFixedDisproofs(log, net, session.coverage());  // DeepSeek V4.1 Flash: doku section 46
@@ -2114,8 +2390,8 @@ int cmdRun(const std::vector<std::string> &argv, std::ostream &stdoutStream, std
     // DeepSeek V4.1 Flash: what the suggester does with a satisfied target
     // (doku section 28). Veto is the default and the historical behaviour.
     log.out << "  satisfied targets: " << toString(sessionCfg.suggester.satisfiedTargets) << "\n";
-    log.out << "  post-mortems: on deviation " << toString(sessionCfg.dumps.onDeviation) << ", on deadlock "
-            << toString(sessionCfg.dumps.onDeadlock) << ", on livelock " << toString(sessionCfg.dumps.onLivelock)
+    log.out << "  post-mortems: on deviation " << toString(sessionCfg.dumps.onDeviation) << ", on quiescence "
+            << toString(sessionCfg.dumps.onQuiescence) << ", on livelock " << toString(sessionCfg.dumps.onLivelock)
             << "\n";
 
     // GLM-5.3-Flash: the catastrophe-pheromone pricing switch, plus how many
@@ -2209,14 +2485,14 @@ int cmdRun(const std::vector<std::string> &argv, std::ostream &stdoutStream, std
 
     // GLM-5.3-Flash: the time criterion next to coverage, and how much the
     // runs of this campaign overlap.
-    printTime(log, report);
+    printTime(log, report, !singleRun);
     printOverlap(log, runOverlapMatrix(session.coverage()));
 
     if (args.given("json")) {
         std::ofstream f(args.get("json"));
         f << campaignJson(net, session, report, args.has("coverage-elements")).dump() << "\n";
         if (!f)
-            log.err << "eggembt run: cannot write " << args.get("json") << "\n";
+            log.err << prefix << "cannot write " << args.get("json") << "\n";
     }
     // DeepSeek V4.1 Flash: the pheromone dump (doku section 21), written after the
     // campaign so it holds what steered it.
@@ -2224,7 +2500,7 @@ int cmdRun(const std::vector<std::string> &argv, std::ostream &stdoutStream, std
         std::ofstream f(args.get("dump-pheromone"));
         f << pheromoneJson(net, session).dump() << "\n";
         if (!f)
-            log.err << "eggembt run: cannot write " << args.get("dump-pheromone") << "\n";
+            log.err << prefix << "cannot write " << args.get("dump-pheromone") << "\n";
         else
             log.out << "\nPheromone written to " << args.get("dump-pheromone") << "\n";
     }
@@ -2239,6 +2515,18 @@ int cmdRun(const std::vector<std::string> &argv, std::ostream &stdoutStream, std
     if (args.has("require-complete") && !report.complete)
         return kExitIncomplete;
     return kExitOk;
+}
+
+}  // namespace
+
+int cmdRun(const std::vector<std::string> &argv, std::ostream &out, std::ostream &err)
+{
+    return runCommand(argv, out, err, "run", /*singleRun=*/true);
+}
+
+int cmdCampaign(const std::vector<std::string> &argv, std::ostream &out, std::ostream &err)
+{
+    return runCommand(argv, out, err, "campaign", /*singleRun=*/false);
 }
 
 }  // namespace cli

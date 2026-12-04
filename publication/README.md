@@ -3,7 +3,7 @@
 `kettunen2026.tex` is a self-contained LaTeX article that defines, in mathematical
 terms, the Petri nets, reachability graph, coverage and target machinery, the
 off-target region, the ant-colony equations (including the T-suffix layer) and
-the suggester score used by `eggembt` at version `v0.1.3`.  The definitions
+the suggester score used by `eggembt` at version `v0.1.4`.  The definitions
 follow the implementation; the final correspondence section maps every symbol
 to its source file.
 
@@ -28,8 +28,8 @@ PATH=/usr/local/texlive/2025/bin/x86_64-linux:$PATH \
     pdflatex kettunen2026.tex
 ```
 
-The checked-in PDF was built this way on 3 December 2026 for version
-`v0.1.3` (35 pages).
+The checked-in PDF was built this way on 4 December 2026 for version
+`v0.1.4` (45 pages).
 
 The result is `kettunen2026.pdf`.  With `latexmk` installed, one command does the same:
 
@@ -68,12 +68,20 @@ tracked.
   32,252-state long-running pipeline), the ATM
   campaign, the fork benchmark, the evaporation and run-length experiments,
   the rare hunt, and the limits of the evidence;
-- a strategy chapter that separates structural from semantic compatibility,
-  states the one-sided refutation of a fixed claim, and explains why a
-  crash/fixed swap refuses a pheromone merge;
+- a strategy chapter that follows the chain from a test question to a
+  specification, an oracle, a coverage criterion, a stopping rule, and an
+  evidence trail; it separates structural from semantic compatibility, states
+  the one-sided refutation of a fixed claim, and explains why a crash/fixed
+  swap refuses a pheromone merge;
+- a chapter on the semantics of testing that defines input-output transition
+  systems, quiescence, suspension traces, and Tretmans's ioco relation, reads
+  the net as an IOTS, proves that a deviation is a one-sided witness of
+  non-conformance, and lists the conformance features the code does not
+  implement;
 - a short account of the two engineering surfaces behind the observations:
   the gdb agent's breakpoints, breakpoint commands, and per-event notes, and
-  the MariaDB run log with its `logs` maintenance command;
+  the MariaDB run log with its `logs` maintenance and transition-statistics
+  commands;
 - a table of default parameters and a symbol-to-code table.
 
 The engineering history behind the definitions, including the rename to

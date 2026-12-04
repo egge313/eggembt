@@ -11,7 +11,9 @@ const char *toString(RunOutcome o)
     switch (o) {
     case RunOutcome::Open:         return "open";
     case RunOutcome::Completed:    return "completed";
-    case RunOutcome::Deadlock:     return "deadlock";
+    // DeepSeek V4.1 Flash: v0.1.4 item 8. Old logs said "deadlock"; the
+    // reader accepts that word and maps it to quiescence.
+    case RunOutcome::Quiescence:   return "quiescence";
     case RunOutcome::Livelock:     return "livelock";
     case RunOutcome::ErrorReached: return "error_reached";
     case RunOutcome::Deviation:    return "deviation";
@@ -23,7 +25,7 @@ const char *toString(RunOutcome o)
 
 bool parseOutcome(const std::string &s, RunOutcome &out)
 {
-    static const RunOutcome all[] = {RunOutcome::Completed, RunOutcome::Deadlock,
+    static const RunOutcome all[] = {RunOutcome::Completed, RunOutcome::Quiescence,
                                      RunOutcome::Livelock,  RunOutcome::ErrorReached,
                                      RunOutcome::Deviation, RunOutcome::SutCrashed,
                                      RunOutcome::Aborted};
@@ -32,6 +34,12 @@ bool parseOutcome(const std::string &s, RunOutcome &out)
             out = o;
             return true;
         }
+    }
+    // DeepSeek V4.1 Flash: a run log written before v0.1.4 says "deadlock"
+    // for the run-time outcome. It means exactly what quiescence means now.
+    if (s == "deadlock") {
+        out = RunOutcome::Quiescence;
+        return true;
     }
     return false;
 }
@@ -82,6 +90,14 @@ PersistedRun toPersisted(const ReachabilityGraph &rg, const RunRecord &run)
         for (const RunStep &s : run.steps)
             pr.transitions.push_back(net.transitions[rg.edge(s.edge).transition].id);
     }
+    // DeepSeek V4.1 Flash: transition visit statistics travel with the run
+    // (v0.1.4 item 5). They are independent of the path/event form.
+    for (const TransitionTiming &timing : run.transitionTimings) {
+        if (timing.transition >= net.transitions.size())
+            continue;
+        pr.timings.push_back({net.transitions[timing.transition].id, timing.durationMs,
+                              timing.measured});
+    }
     return pr;
 }
 
@@ -107,13 +123,13 @@ ReplayResult replayEvents(CoverageDb &db, ReachabilityGraph &rg, const Persisted
     }
 
     // Dry run without a database: a run may only end at a Deviation or
-    // Deadlock with its last event. (A Preempted stimulus does not end a run.)
+    // Quiescence with its last event. (A Preempted stimulus does not end a run.)
     {
         BeliefTracker dry(rg, nullptr, config);
         dry.beginRun(initialIndex);
         for (std::size_t k = 0; k < pr.events.size(); ++k) {
             const StepResult r = dry.onEvent(pr.events[k]);
-            const bool ends = r.status == StepStatus::Deviation || r.status == StepStatus::Deadlock
+            const bool ends = r.status == StepStatus::Deviation || r.status == StepStatus::Quiescence
                               || r.status == StepStatus::Livelock;
             if (ends && k + 1 != pr.events.size())
                 return fail("event " + std::to_string(k) + ": replay diverged from the recording ("

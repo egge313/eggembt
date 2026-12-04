@@ -19,6 +19,9 @@ void printUsage(std::ostream &out);
 int cmdCheck(const std::vector<std::string> &args, std::ostream &out, std::ostream &err);
 int cmdExplore(const std::vector<std::string> &args, std::ostream &out, std::ostream &err);
 int cmdRun(const std::vector<std::string> &args, std::ostream &out, std::ostream &err);
+// DeepSeek V4.1 Flash: `run` is one run, `campaign` repeats until covered or
+// a limit stops it (v0.1.4 item 3).
+int cmdCampaign(const std::vector<std::string> &args, std::ostream &out, std::ostream &err);
 int cmdReport(const std::vector<std::string> &args, std::ostream &out, std::ostream &err);
 int cmdAgentSim(const std::vector<std::string> &args, std::ostream &out, std::ostream &err);
 

@@ -1157,7 +1157,8 @@ void parseMarkings(const JsonValue &root, Net &net, Diag &d)
     section("error", Role::Error, net.errorMarkings, false);
 
     if (net.targetMarkings.empty())
-        d.warning(sub(base, "target"), "no target markings: every deadlock will be reported as an error");
+        d.warning(sub(base, "target"),
+                  "no target markings: every specification deadlock will end a run as quiescence");
 }
 
 }  // namespace
