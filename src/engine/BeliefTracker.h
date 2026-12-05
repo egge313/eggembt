@@ -55,6 +55,7 @@
 #include "engine/ReachabilityGraph.h"
 
 #include <cstddef>
+#include <deque>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -125,10 +126,23 @@ public:
     // Feeds one event. The event is logged in the CoverageDb even if it turns
     // out to be a deviation. After a non-Ok status the belief is unchanged
     // (Quiescent+Deadlock narrows it), and what to do next is up to the caller.
-    StepResult onEvent(const SutEvent &ev);
+    // DeepSeek V4.1 Flash: `localMs` is the tester-side monotonic time at
+    // which the event was processed, on the same clock as noteStimulusSent
+    // (v0.1.5 item 1). -1 means "no local clock" (a replay), so the end-to-end
+    // interval stays unmeasured.
+    StepResult onEvent(const SutEvent &ev, std::int64_t localMs = -1);
+
+    // DeepSeek V4.1 Flash: remembers when the tester sent an input, so the
+    // identifying Observed event can report the end-to-end interval
+    // (v0.1.5 item 1). Send times are matched to Stimulated events per label
+    // in FIFO order; a replay never calls this, so its end-to-end stays
+    // unmeasured.
+    void noteStimulusSent(const std::string &label, std::int64_t localMs);
 
     // Credits whatever is still pending and closes the CoverageDb run.
-    void endRun(RunOutcome outcome, std::string detail = {});
+    // DeepSeek V4.1 Flash: `crashKind` is the structured death category of a
+    // spontaneous crash (v0.1.5 item 3), empty for every other outcome.
+    void endRun(RunOutcome outcome, std::string detail = {}, std::string crashKind = {});
 
     bool runActive() const { return active_; }
     std::size_t eventCount() const { return eventCount_; }
@@ -218,8 +232,14 @@ private:
         std::vector<StateId> states;        // the belief, sorted
         // DeepSeek V4.1 Flash: the event interval that produced this layer
         // (v0.1.4 item 5); identity (quiescence) layers leave it unmeasured.
+        // The split intervals are v0.1.5 item 1: input-to-output on the
+        // agent's clock and end-to-end on the tester's clock.
         std::uint64_t durationMs = 0;
         bool durationMeasured = false;
+        std::uint64_t inputToOutputMs = 0;
+        bool inputToOutputMeasured = false;
+        std::uint64_t endToEndMs = 0;
+        bool endToEndMeasured = false;
     };
 
     struct Applied {
@@ -290,6 +310,23 @@ private:
     // attached to the transition visits this event credits (v0.1.4 item 5).
     std::uint64_t stepDurationMs_ = 0;
     bool stepDurationMeasured_ = false;
+
+    // DeepSeek V4.1 Flash: the two split intervals for this event (v0.1.5
+    // item 1). Input-to-output starts at the agent's Stimulated capture,
+    // end-to-end at the tester's send; both end at this event.
+    std::uint64_t stepInputToOutputMs_ = 0;
+    bool stepInputToOutputMeasured_ = false;
+    std::uint64_t stepEndToEndMs_ = 0;
+    bool stepEndToEndMeasured_ = false;
+    EventKind lastEventKind_ = EventKind::Observed;
+    bool haveLastEventKind_ = false;
+    std::int64_t lastStimulusAgentMs_ = 0;
+    std::int64_t lastStimulusLocalMs_ = 0;
+    bool haveStimulusAgent_ = false;
+    bool haveStimulusLocal_ = false;
+    // Send times of inputs the tester has sent but the agent has not yet
+    // acknowledged, per label (FIFO).
+    std::unordered_map<std::string, std::deque<std::int64_t>> sentAt_;
 
     // GLM-5.3-Flash: the command-carrying transitions the resolved stretches
     // ruled out (see ruledOutCommands).

@@ -35,6 +35,12 @@ struct SutEvent {
     // agent puts the stdout/stderr of its breakpoint commands here, so the run
     // log keeps the debugger's evidence beside the observation that caused it.
     std::string note{};
+    // DeepSeek V4.1 Flash: a structured category for a Died event (v0.1.5
+    // item 3): "segfault", "abort", "bus-error", "illegal-instruction",
+    // "floating-point-exception", "bad-system-call", "signal", "normal-exit",
+    // or "other". Empty for every other event kind, and for an agent that
+    // does not classify its deaths. The human label stays the readable text.
+    std::string crashKind{};
 };
 
 inline const char *toString(EventKind k)

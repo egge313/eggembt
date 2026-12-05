@@ -223,6 +223,10 @@ struct RunReport {
     RunId id = kNoRun;
     RunOutcome outcome = RunOutcome::Aborted;
     std::string detail;
+    // DeepSeek V4.1 Flash: the structured category of a spontaneous death
+    // (v0.1.5 item 3), e.g. "segfault"; empty when the run did not die or the
+    // agent did not classify it. `detail` keeps the human label.
+    std::string crashKind;
     std::size_t events = 0;
     std::size_t stimuli = 0;                 // inputs sent
     std::size_t dumps = 0;                   // post-mortems collected

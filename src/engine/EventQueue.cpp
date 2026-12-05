@@ -87,15 +87,17 @@ void EventQueue::reset()
     overflowed_ = false;
 }
 
-PumpResult pumpEvents(EventQueue &queue, BeliefTracker &tracker, std::size_t max)
+PumpResult pumpEvents(EventQueue &queue, BeliefTracker &tracker, std::size_t max,
+                      std::int64_t receivedAtMs)
 {
     PumpResult result;
     SequencedEvent e;
     while (result.processed < max && queue.tryPop(e)) {
-        result.last = tracker.onEvent(e.event);
+        result.last = tracker.onEvent(e.event, receivedAtMs);
         result.lastSeq = e.seq;
         result.lastKind = e.event.kind;    // GLM-5.3-Flash
         result.lastLabel = e.event.label;  // GLM-5.3-Flash
+        result.lastCrashKind = e.event.crashKind;  // DeepSeek V4.1 Flash
         // DeepSeek V4.1 Flash: one event at a time and the producer is waiting: the
         // caller must react and acknowledge before anything else is pumped.
         result.lastNeedsAck = e.needsAck;

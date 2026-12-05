@@ -251,7 +251,10 @@ void printRunsAndFindings(const Console &con, const CoverageDb &db)
         if (!anyFinding)
             con.out << "\n" << con.bold("Findings") << "\n";
         anyFinding = true;
-        con.out << "  " << con.red("run " + std::to_string(i + 1) + "  " + toString(r.outcome)) << "  " << r.detail << "\n";
+        con.out << "  " << con.red("run " + std::to_string(i + 1) + "  " + toString(r.outcome));
+        if (!r.crashKind.empty())
+            con.out << "  [" << r.crashKind << "]";
+        con.out << "  " << r.detail << "\n";
     }
 
     bool anyDump = false;
@@ -561,6 +564,95 @@ void printOverlap(const Console &con, const OverlapMatrix &m)
             << pct(m.meanPairwise(m.edges)) << "\n";
 }
 
+void printTransitionStats(const Console &con, const TransitionStatsResult &stats,
+                          const std::string &context)
+{
+    con.out << "\n" << con.bold("Transition statistics") << "  " << context << "\n";
+    if (stats.stats.empty()) {
+        con.out << "  (no transition timings recorded)\n";
+        return;
+    }
+    const auto padLeft = [](const std::string &s, std::size_t width) {
+        return s.size() >= width ? s : std::string(width - s.size(), ' ') + s;
+    };
+    const auto mean = [](unsigned long long total, unsigned long long count) {
+        return count == 0 ? 0.0 : static_cast<double>(total) / static_cast<double>(count);
+    };
+    // DeepSeek V4.1 Flash: the upper bound keeps its v0.1.4 columns; the
+    // split intervals follow as a second table so the first stays readable
+    // (v0.1.5 item 1). All durations go through formatMillis, so the units
+    // match the campaign report.
+    con.out << "  " << padRight("transition", 20) << " " << padLeft("visits", 6) << " "
+            << padLeft("timed", 5) << " " << padLeft("total", 10) << " "
+            << padLeft("mean", 10) << " " << padLeft("min", 10) << " "
+            << padLeft("max", 10) << "\n";
+    for (const TransitionStat &s : stats.stats) {
+        const std::string id =
+            s.transition.size() > 20 ? s.transition.substr(0, 19) + "~" : s.transition;
+        con.out << "  " << padRight(id, 20) << " " << padLeft(std::to_string(s.visits), 6) << " "
+                << padLeft(std::to_string(s.measured), 5) << " "
+                << padLeft(formatMillis(static_cast<double>(s.totalMs)), 10) << " "
+                << padLeft(formatMillis(mean(s.totalMs, s.measured)), 10) << " "
+                << padLeft(formatMillis(static_cast<double>(s.minMs)), 10) << " "
+                << padLeft(formatMillis(static_cast<double>(s.maxMs)), 10) << "\n";
+    }
+    bool anySplit = false;
+    for (const TransitionStat &s : stats.stats)
+        if (s.inputMeasured > 0 || s.endMeasured > 0)
+            anySplit = true;
+    if (!anySplit)
+        return;
+    con.out << "\n  " << con.bold("Timing split") << "  (mean, n = measured intervals)\n";
+    con.out << "  " << padRight("transition", 20) << " " << padLeft("in-out ms", 16) << " "
+            << padLeft("e2e ms", 16) << "\n";
+    const auto split = [](unsigned long long total, unsigned long long count) {
+        if (count == 0)
+            return std::string("-");
+        return formatMillis(static_cast<double>(total) / static_cast<double>(count)) + " ("
+               + std::to_string(count) + ")";
+    };
+    for (const TransitionStat &s : stats.stats) {
+        const std::string id =
+            s.transition.size() > 20 ? s.transition.substr(0, 19) + "~" : s.transition;
+        con.out << "  " << padRight(id, 20) << " "
+                << padLeft(split(s.inputTotalMs, s.inputMeasured), 16) << " "
+                << padLeft(split(s.endTotalMs, s.endMeasured), 16) << "\n";
+    }
+    con.out << "  upper = event-to-event bound; in-out = agent capture to agent capture;\n"
+            << "  e2e = tester send to tester processing\n";
+}
+
+JsonValue transitionStatsJson(const TransitionStatsResult &stats)
+{
+    JsonValue t = JsonValue::array();
+    const auto mean = [](unsigned long long total, unsigned long long count) {
+        return count == 0 ? 0.0 : static_cast<double>(total) / static_cast<double>(count);
+    };
+    for (const TransitionStat &s : stats.stats) {
+        JsonValue o = JsonValue::object();
+        o.set("transition", JsonValue::string(s.transition));
+        o.set("visits", JsonValue::number(static_cast<double>(s.visits)));
+        o.set("measured", JsonValue::number(static_cast<double>(s.measured)));
+        o.set("total_ms", JsonValue::number(static_cast<double>(s.totalMs)));
+        o.set("mean_ms", JsonValue::number(mean(s.totalMs, s.measured)));
+        o.set("min_ms", JsonValue::number(static_cast<double>(s.minMs)));
+        o.set("max_ms", JsonValue::number(static_cast<double>(s.maxMs)));
+        // DeepSeek V4.1 Flash: the split aggregates (v0.1.5 item 1).
+        o.set("in_out_measured", JsonValue::number(static_cast<double>(s.inputMeasured)));
+        o.set("in_out_total_ms", JsonValue::number(static_cast<double>(s.inputTotalMs)));
+        o.set("in_out_mean_ms", JsonValue::number(mean(s.inputTotalMs, s.inputMeasured)));
+        o.set("in_out_min_ms", JsonValue::number(static_cast<double>(s.inputMinMs)));
+        o.set("in_out_max_ms", JsonValue::number(static_cast<double>(s.inputMaxMs)));
+        o.set("e2e_measured", JsonValue::number(static_cast<double>(s.endMeasured)));
+        o.set("e2e_total_ms", JsonValue::number(static_cast<double>(s.endTotalMs)));
+        o.set("e2e_mean_ms", JsonValue::number(mean(s.endTotalMs, s.endMeasured)));
+        o.set("e2e_min_ms", JsonValue::number(static_cast<double>(s.endMinMs)));
+        o.set("e2e_max_ms", JsonValue::number(static_cast<double>(s.endMaxMs)));
+        t.push(std::move(o));
+    }
+    return t;
+}
+
 JsonValue overlapJson(const OverlapMatrix &m)
 {
     JsonValue o = JsonValue::object();
@@ -763,6 +855,9 @@ JsonValue campaignJson(const Net &net, const Session &session, const CampaignRep
         JsonValue j = JsonValue::object();
         j.set("outcome", JsonValue::string(toString(r.outcome)));
         j.set("detail", JsonValue::string(r.detail));
+        // DeepSeek V4.1 Flash: the structured death category (v0.1.5 item 3);
+        // always emitted, empty when the run did not die or was not classified.
+        j.set("crash_kind", JsonValue::string(r.crashKind));
         j.set("events", JsonValue::number(static_cast<double>(r.events)));
         j.set("inputs", JsonValue::number(static_cast<double>(r.stimuli)));
         j.set("dumps", JsonValue::number(static_cast<double>(r.dumps)));

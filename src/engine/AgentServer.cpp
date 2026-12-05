@@ -165,6 +165,7 @@ void AgentServer::forward()
             m.label = e.event.label;
             m.timestampMs = e.event.timestampMs;
             m.note = e.event.note;  // DeepSeek V4.1 Flash: agent annotation (v0.1.3 item 2)
+            m.crashKind = e.event.crashKind;  // DeepSeek V4.1 Flash: v0.1.5 item 3
             {
                 // DeepSeek V4.1 Flash: number the events of the run and remember
                 // which local sequence a held event's ack must wake.

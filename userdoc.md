@@ -1303,7 +1303,7 @@ install it — prerequisites, `cmake --install`, platform notes, troubleshooting
 ### 8.1 The commands
 
 ```
-eggembt v0.1.4 - model-based testing with Petri-net specifications
+eggembt v0.1.5 - model-based testing with Petri-net specifications
 
 Usage: eggembt <command> [options]
 
@@ -1390,11 +1390,17 @@ terminal (a pty), and `--stdout-events` reports the SUT's own lines as events.
 A signal stop becomes a `Died` event. Its label names the signal and gdb's
 meaning ("SIGSEGV (Segmentation fault)"), so the run's outcome detail, the
 console report, the JSON report, and the run log all say what kind of crash
-it was. The event's note keeps the full stop record: reason, signal, meaning,
-core field, exit code, and breakpoint number when present. A normal exit and
-an exit by signal are reported as different deaths, and any stop reason the
-agent does not otherwise recognise still becomes a `Died` event instead of
-leaving the session waiting. The post-mortem is collected with gdb: the stack
+it was. The event also carries a machine-readable `crash_kind` — `segfault`,
+`abort`, `bus-error`, `illegal-instruction`, `floating-point-exception`,
+`bad-system-call`, `signal`, `normal-exit`, or `other` — so a JSON consumer
+groups deaths without parsing the label; the console puts the kind in
+brackets after the outcome. The event's note keeps the full stop record:
+reason, signal, meaning, core field, exit code, and breakpoint number when
+present. An agent that does not classify its deaths leaves the field empty.
+A normal exit and an exit by signal are reported as different deaths, and any
+stop reason the agent does not otherwise recognise still becomes a `Died`
+event instead of leaving the session waiting. The post-mortem is collected
+with gdb: the stack
 (`-stack-list-frames`) plus a real core file (`gcore`) that gdb can reopen.
 Nothing is added to the SUT's source, and the
 SUT may be optimised: function-entry breakpoints survive optimisation best,
@@ -1551,26 +1557,43 @@ server without a fixed port is reached. `run` and `campaign` create the tables
 (`eggembt_logs`, `eggembt_runs`, and `eggembt_transitions`) and the named log
 on first use, and refuse a log recorded for a different model, exactly as they
 refuse a file. Each run is one row with its initial marking, outcome, detail,
-note, crash attribution, timestamp, and the full run JSON, so the questions a
-project asks in SQL ("which runs crashed?", "which spec version?") are
-answerable without parsing the JSON. A password is redacted from every
-message, and without libmariadb the URL is refused with a clear message while
-files work unchanged.
+note, crash attribution, crash kind, timestamp, and the full run JSON, so the
+questions a project asks in SQL ("which runs crashed?", "which spec
+version?", "which kind of crash?") are answerable without parsing the JSON.
+The schema grows in place: the writer adds the v0.1.5 split and crash-kind
+columns with `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`, and a reader falls
+back to the old columns when they are not there yet, so an existing database
+keeps working. A password is redacted from every message, and without
+libmariadb the URL is refused with a clear message while files work
+unchanged.
 
 **Transition statistics.** Every certainly credited transition visit is
-recorded with the event interval that carried it: the time between the
-previous event and the event that identified the step. The interval includes
-transport, scheduling, and the timer grain, so it is an upper bound on the
-firing time rather than a profiler sample. Visits that were credited without
-a clock (the first event of a run, a settle, a replay) are stored with
+recorded with three intervals. The first is the event interval that carried
+it: the time between the previous event and the event that identified the
+step. It includes transport, scheduling, and the timer grain, so it is an
+upper bound on the firing time rather than a profiler sample. The second is
+the **input-to-output** interval: from the agent's capture of the input's
+acknowledgement to its capture of the output that identified the step, so it
+excludes the tester-to-agent and agent-to-tester transport but keeps the
+SUT's own time. The third is **end-to-end**: from the tester's send of the
+input to its processing of the identifying event, so it includes both
+transports and the scheduling around them. Each interval has its own
+measured flag: the first needs two agent events, the second needs an
+accepted input immediately before the output, and the third also needs the
+tester's send time. A spontaneous output therefore has no split intervals,
+and a replay has no end-to-end one. Visits that were credited without a
+clock (the first event of a run, a settle, a replay) are stored with
 `measured: false` and excluded from the averages. The run log keeps the
 per-visit list in `timings`; the database aggregates it into one
-`eggembt_transitions` row per run and transition with visits, measured
-count, total, minimum, and maximum milliseconds. A weekly report is a
-`GROUP BY` over that table, and `eggembt logs URL --transitions` prints the
-same sums without SQL: a log in the URL limits them to that log, and a URL
-without one sums every log in the database. `--json FILE` writes the numbers
-for scripts.
+`eggembt_transitions` row per run and transition with visits and the
+count, total, minimum, and maximum of each interval. A weekly report is a
+`GROUP BY` over that table; `eggembt logs URL --transitions` prints the same
+sums without SQL (a log in the URL limits them to that log, a URL without
+one sums every log in the database), and `eggembt report MODEL --log FILE
+--transitions` does the same from a file log's `timings`, so no database is
+needed. The console table keeps the upper bound as its first table and adds
+the two split means in a second, "Timing split" table. `--json FILE` writes
+the numbers for scripts.
 
 **Maintenance without SQL.** `eggembt logs URL [--delete | --transitions]
 [--json FILE]` lists the named logs and keeps the client out of the daily
@@ -1632,12 +1655,15 @@ predicted, §6.11; predicted stimuli crash it as the model says),
    reuses only the old runs that still replay (§8.9). A label change is a
    semantic claim, not a structural one.
 7. **Look at what happened.** `report --runs` lists every run's steps,
-   `--trace N` one run in full, `--dot` draws the graph coloured by the
-   coverage, and `--dump-pheromone` shows what the ants learned (§10.5).
+   `--trace N` one run in full, `--transitions` sums each transition's visits
+   and firing intervals from the file log, `--dot` draws the graph coloured
+   by the coverage, and `--dump-pheromone` shows what the ants learned
+   (§10.5).
 
 `eggembt report MODEL --log FILE` replays a log and shows coverage plus
-**backtraces** (§10.3); `eggembt compare MODEL LOG_A LOG_B` shows how much two
-campaigns covered the same things.
+**backtraces** (§10.3); `--transitions` adds the transition statistics
+without a database (§8.3); `eggembt compare MODEL LOG_A LOG_B` shows how much
+two campaigns covered the same things.
 
 ### 8.5 Declaring what matters: the strategy and the budget
 
@@ -2452,7 +2478,11 @@ What the number is **not**:
 | **definite step** | a step the tool knows exactly (certain); ambiguous stretches are credited transition-wise only |
 | **run / campaign / round** | one encounter with the SUT / all runs of one invocation / one invocation (§4) |
 | **run log** | the record every run is appended to — a file or a named log in a MariaDB database; continuing replays it (§4, §7.3, §8.3) |
-| **MariaDB run log** | the optional database backend: `mariadb://` URL, one `eggembt_logs` row per named log, one `eggembt_runs` row per run with the full run JSON, and one `eggembt_transitions` row per run and transition for visit and duration statistics (§8.3) |
+| **MariaDB run log** | the optional database backend: `mariadb://` URL, one `eggembt_logs` row per named log, one `eggembt_runs` row per run with the full run JSON and the crash kind, and one `eggembt_transitions` row per run and transition for visit and duration statistics (§8.3) |
+| **firing interval (upper bound)** | the event-to-event time that carried a visit; includes transport and timer grain, so it bounds the firing time rather than sampling it (§8.3) |
+| **input-to-output interval** | the agent's capture of an input acknowledgement to its capture of the identifying output; excludes the transport to and from the tester (§8.3) |
+| **end-to-end interval** | the tester's send of an input to its processing of the identifying event; includes both transports (§8.3) |
+| **crash kind** | the machine-readable death category (`segfault`, `abort`, `normal-exit`, ...) beside the human-readable label (§8.2, §8.3) |
 | **campaign log** | the management-facing JSON-lines diary beside the run log: header, run and campaign entries with command line, versions, verdict, and coverage (§8.8) |
 | **specification version / SUT version** | the free-form `spec_version` and `sut_version` strings that tie a model and a campaign to a revision (§2.3, §8.8) |
 | **structural compatibility** | equal graph fingerprints: every place, arc, bound and initial marking is the same, so old pheromone is structurally reusable; labels and annotations may still differ, and replay decides whether a run fits (§8.9) |

@@ -128,13 +128,14 @@ bool CoverageDb::step(EdgeId e, std::uint64_t durationMs, bool measured)
     return true;
 }
 
-void CoverageDb::endRun(RunOutcome outcome, std::string detail)
+void CoverageDb::endRun(RunOutcome outcome, std::string detail, std::string crashKind)
 {
     if (!open_)
         return;
     RunRecord &run = runs_.back();
     run.outcome = outcome;
     run.detail = std::move(detail);
+    run.crashKind = std::move(crashKind);  // DeepSeek V4.1 Flash: v0.1.5 item 3
     open_ = false;
     current_ = kNoState;
     node_ = kRootNode;
@@ -183,7 +184,9 @@ void CoverageDb::recordDump(DumpMode mode, std::vector<std::string> files, std::
 }
 
 void CoverageDb::creditDefinite(StateId state, EdgeId via, bool countTransition,
-                                std::uint64_t durationMs, bool measured)
+                                std::uint64_t durationMs, bool measured,
+                                std::uint64_t inputToOutputMs, bool inputToOutputMeasured,
+                                std::uint64_t endToEndMs, bool endToEndMeasured)
 {
     if (!open_)
         return;
@@ -197,8 +200,11 @@ void CoverageDb::creditDefinite(StateId state, EdgeId via, bool countTransition,
             const TransitionIndex fired = rg_.edge(via).transition;
             ++transitionHits_[fired];
             run.transitions.push_back(fired);  // GLM-5.3-Flash
-            // DeepSeek V4.1 Flash: keep the timing list aligned (v0.1.4 item 5).
-            run.transitionTimings.push_back({fired, durationMs, measured});
+            // DeepSeek V4.1 Flash: keep the timing list aligned (v0.1.4 item 5;
+            // the split fields are v0.1.5 item 1).
+            run.transitionTimings.push_back({fired, durationMs, measured, inputToOutputMs,
+                                             inputToOutputMeasured, endToEndMs,
+                                             endToEndMeasured});
         }
         run.steps.push_back({via, state});
     }
@@ -206,13 +212,18 @@ void CoverageDb::creditDefinite(StateId state, EdgeId via, bool countTransition,
     onStateVisited(state);
 }
 
-void CoverageDb::creditTransition(TransitionIndex t, std::uint64_t durationMs, bool measured)
+void CoverageDb::creditTransition(TransitionIndex t, std::uint64_t durationMs, bool measured,
+                                  std::uint64_t inputToOutputMs, bool inputToOutputMeasured,
+                                  std::uint64_t endToEndMs, bool endToEndMeasured)
 {
     if (open_) {
         ++transitionHits_[t];
         runs_.back().transitions.push_back(t);  // GLM-5.3-Flash
-        // DeepSeek V4.1 Flash: keep the timing list aligned (v0.1.4 item 5).
-        runs_.back().transitionTimings.push_back({t, durationMs, measured});
+        // DeepSeek V4.1 Flash: keep the timing list aligned (v0.1.4 item 5;
+        // the split fields are v0.1.5 item 1).
+        runs_.back().transitionTimings.push_back({t, durationMs, measured, inputToOutputMs,
+                                                  inputToOutputMeasured, endToEndMs,
+                                                  endToEndMeasured});
     }
 }
 

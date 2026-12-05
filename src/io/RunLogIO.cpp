@@ -50,6 +50,10 @@ std::string runLine(const PersistedRun &r)
             // item 2). It is free text and never parsed by the tracker.
             if (!e.note.empty())
                 eo.set("note", JsonValue::string(e.note));
+            // DeepSeek V4.1 Flash: the structured death category travels with
+            // the event (v0.1.5 item 3); the label stays the readable text.
+            if (!e.crashKind.empty())
+                eo.set("crash_kind", JsonValue::string(e.crashKind));
             if (e.timestampMs != 0)
                 eo.set("t", JsonValue::number(static_cast<double>(e.timestampMs)));
             events.push(eo);
@@ -68,6 +72,17 @@ std::string runLine(const PersistedRun &r)
             to.set("ms", JsonValue::number(static_cast<double>(t.durationMs)));
             if (!t.measured)
                 to.set("measured", JsonValue::boolean(false));
+            // DeepSeek V4.1 Flash: the split intervals (v0.1.5 item 1). Only
+            // measured ones are written, so an old reader ignores them and a
+            // log without them still loads.
+            if (t.inputToOutputMeasured) {
+                to.set("in_out_ms", JsonValue::number(static_cast<double>(t.inputToOutputMs)));
+                to.set("in_out_measured", JsonValue::boolean(true));
+            }
+            if (t.endToEndMeasured) {
+                to.set("e2e_ms", JsonValue::number(static_cast<double>(t.endToEndMs)));
+                to.set("e2e_measured", JsonValue::boolean(true));
+            }
             timings.push(std::move(to));
         }
         o.set("timings", timings);
@@ -82,6 +97,9 @@ std::string runLine(const PersistedRun &r)
     // attributed to (the rebuild cannot re-derive it from the recording).
     if (!r.crashAttribution.empty())
         o.set("crash_attribution", JsonValue::string(r.crashAttribution));
+    // DeepSeek V4.1 Flash: the structured death category (v0.1.5 item 3).
+    if (!r.crashKind.empty())
+        o.set("crash_kind", JsonValue::string(r.crashKind));
     if (!r.crashAttempts.empty()) {
         JsonValue attempts = JsonValue::array();
         for (const std::string &k : r.crashAttempts)
@@ -164,6 +182,7 @@ bool runFromJson(const JsonValue &o, PersistedRun &r, std::string *err)
             }
             e.label = stringOf(ev, "label");
             e.note = stringOf(ev, "note");  // DeepSeek V4.1 Flash: agent annotation
+            e.crashKind = stringOf(ev, "crash_kind");  // DeepSeek V4.1 Flash
             if (const JsonValue *t = ev.find("t"))
                 e.timestampMs = static_cast<std::int64_t>(t->asNumber());
             r.events.push_back(std::move(e));
@@ -182,12 +201,23 @@ bool runFromJson(const JsonValue &o, PersistedRun &r, std::string *err)
             if (const JsonValue *ms = tv.find("ms"))
                 rec.durationMs = static_cast<std::uint64_t>(ms->asNumber());
             rec.measured = !(tv.find("measured") && !tv.find("measured")->asBool());
+            // DeepSeek V4.1 Flash: the split intervals (v0.1.5 item 1); an old
+            // log has neither key and keeps both flags false.
+            if (const JsonValue *ms = tv.find("in_out_ms"))
+                rec.inputToOutputMs = static_cast<std::uint64_t>(ms->asNumber());
+            rec.inputToOutputMeasured =
+                tv.find("in_out_measured") && tv.find("in_out_measured")->asBool();
+            if (const JsonValue *ms = tv.find("e2e_ms"))
+                rec.endToEndMs = static_cast<std::uint64_t>(ms->asNumber());
+            rec.endToEndMeasured =
+                tv.find("e2e_measured") && tv.find("e2e_measured")->asBool();
             r.timings.push_back(std::move(rec));
         }
     }
     r.detail = stringOf(o, "detail");
     r.note = stringOf(o, "note");
     r.crashAttribution = stringOf(o, "crash_attribution");  // GLM-5.3-Flash
+    r.crashKind = stringOf(o, "crash_kind");                // DeepSeek V4.1 Flash
     if (const JsonValue *attempts = o.find("crash_attempts"))
         for (const JsonValue &k : attempts->items())
             r.crashAttempts.push_back(k.asString());
@@ -291,6 +321,8 @@ constexpr const char *kSchema[] = {
     " detail TEXT NOT NULL,"
     " note TEXT NOT NULL,"
     " crash_attribution VARCHAR(255) NOT NULL,"
+    // DeepSeek V4.1 Flash: the structured death category (v0.1.5 item 3).
+    " crash_kind VARCHAR(64) NOT NULL,"
     " run_json LONGTEXT NOT NULL,"
     " recorded_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,"
     " PRIMARY KEY (log_name, seq),"
@@ -310,10 +342,37 @@ constexpr const char *kSchema[] = {
     " total_ms BIGINT UNSIGNED NOT NULL,"
     " min_ms BIGINT UNSIGNED NOT NULL,"
     " max_ms BIGINT UNSIGNED NOT NULL,"
+    // DeepSeek V4.1 Flash: the split intervals (v0.1.5 item 1).
+    " input_measured BIGINT UNSIGNED NOT NULL,"
+    " input_total_ms BIGINT UNSIGNED NOT NULL,"
+    " input_min_ms BIGINT UNSIGNED NOT NULL,"
+    " input_max_ms BIGINT UNSIGNED NOT NULL,"
+    " end_measured BIGINT UNSIGNED NOT NULL,"
+    " end_total_ms BIGINT UNSIGNED NOT NULL,"
+    " end_min_ms BIGINT UNSIGNED NOT NULL,"
+    " end_max_ms BIGINT UNSIGNED NOT NULL,"
     " PRIMARY KEY (log_name, seq, transition_id),"
     " CONSTRAINT eggembt_transitions_run FOREIGN KEY (log_name, seq)"
     "   REFERENCES eggembt_runs(log_name, seq) ON DELETE CASCADE"
-    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"};
+    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+
+    // DeepSeek V4.1 Flash: the schema grew without a format bump (v0.1.5
+    // items 1 and 3). CREATE TABLE IF NOT EXISTS cannot add columns to an
+    // existing database, so the writer migrates both tables in place. The
+    // clauses are idempotent on MariaDB; an old database keeps working with
+    // zero values for the new aggregates until its next write.
+    "ALTER TABLE eggembt_runs"
+    " ADD COLUMN IF NOT EXISTS crash_kind VARCHAR(64) NOT NULL DEFAULT ''",
+
+    "ALTER TABLE eggembt_transitions"
+    " ADD COLUMN IF NOT EXISTS input_measured BIGINT UNSIGNED NOT NULL DEFAULT 0,"
+    " ADD COLUMN IF NOT EXISTS input_total_ms BIGINT UNSIGNED NOT NULL DEFAULT 0,"
+    " ADD COLUMN IF NOT EXISTS input_min_ms BIGINT UNSIGNED NOT NULL DEFAULT 0,"
+    " ADD COLUMN IF NOT EXISTS input_max_ms BIGINT UNSIGNED NOT NULL DEFAULT 0,"
+    " ADD COLUMN IF NOT EXISTS end_measured BIGINT UNSIGNED NOT NULL DEFAULT 0,"
+    " ADD COLUMN IF NOT EXISTS end_total_ms BIGINT UNSIGNED NOT NULL DEFAULT 0,"
+    " ADD COLUMN IF NOT EXISTS end_min_ms BIGINT UNSIGNED NOT NULL DEFAULT 0,"
+    " ADD COLUMN IF NOT EXISTS end_max_ms BIGINT UNSIGNED NOT NULL DEFAULT 0"};
 
 bool connectLog(const std::string &path, RunLogUrl *url, MariaDb *db, std::string *error)
 {
@@ -582,6 +641,49 @@ RunLogDeleteResult deleteRunLog(const std::string &path)
     return result;
 }
 
+TransitionStatsResult transitionStatsFromRuns(const std::vector<PersistedRun> &runs)
+{
+    TransitionStatsResult result;
+    std::map<std::string, TransitionStat> stats;
+    const auto add = [](unsigned long long value, unsigned long long &count,
+                        unsigned long long &total, unsigned long long &min,
+                        unsigned long long &max) {
+        if (count == 0) {
+            min = value;
+            max = value;
+        } else {
+            min = std::min(min, value);
+            max = std::max(max, value);
+        }
+        ++count;
+        total += value;
+    };
+    for (const PersistedRun &run : runs) {
+        for (const PersistedTransitionTiming &t : run.timings) {
+            TransitionStat &s = stats[t.transition];
+            s.transition = t.transition;
+            ++s.visits;
+            if (t.measured)
+                add(t.durationMs, s.measured, s.totalMs, s.minMs, s.maxMs);
+            if (t.inputToOutputMeasured)
+                add(t.inputToOutputMs, s.inputMeasured, s.inputTotalMs, s.inputMinMs,
+                    s.inputMaxMs);
+            if (t.endToEndMeasured)
+                add(t.endToEndMs, s.endMeasured, s.endTotalMs, s.endMinMs, s.endMaxMs);
+        }
+    }
+    for (auto &entry : stats)
+        result.stats.push_back(std::move(entry.second));
+    std::sort(result.stats.begin(), result.stats.end(),
+              [](const TransitionStat &a, const TransitionStat &b) {
+                  if (a.visits != b.visits)
+                      return a.visits > b.visits;
+                  return a.transition < b.transition;
+              });
+    result.ok = true;
+    return result;
+}
+
 TransitionStatsResult listTransitionStats(const std::string &path)
 {
     TransitionStatsResult result;
@@ -593,11 +695,34 @@ TransitionStatsResult listTransitionStats(const std::string &path)
         return result;
     }
 
+    // DeepSeek V4.1 Flash: an old database has no split columns yet (v0.1.5
+    // item 1). The writer migrates it on its next open; until then the query
+    // stays on the v0.1.4 columns and the split aggregates read as zero.
+    bool split = false;
+    {
+        std::vector<std::vector<std::string>> cols;
+        std::string colError;
+        if (db.select("SELECT COUNT(*) FROM information_schema.columns"
+                      " WHERE table_schema=DATABASE()"
+                      " AND table_name='eggembt_transitions'"
+                      " AND column_name='input_measured'",
+                      &cols, &colError)
+            && !cols.empty() && !cols[0].empty())
+            split = std::strtoull(cols[0][0].c_str(), nullptr, 10) > 0;
+    }
+
     std::string sql =
         "SELECT transition_id, SUM(visits), SUM(measured), SUM(total_ms),"
         " COALESCE(MIN(CASE WHEN measured > 0 THEN min_ms END), 0),"
-        " COALESCE(MAX(CASE WHEN measured > 0 THEN max_ms END), 0)"
-        " FROM eggembt_transitions";
+        " COALESCE(MAX(CASE WHEN measured > 0 THEN max_ms END), 0)";
+    if (split)
+        sql += ", SUM(input_measured), SUM(input_total_ms),"
+               " COALESCE(MIN(CASE WHEN input_measured > 0 THEN input_min_ms END), 0),"
+               " COALESCE(MAX(CASE WHEN input_measured > 0 THEN input_max_ms END), 0),"
+               " SUM(end_measured), SUM(end_total_ms),"
+               " COALESCE(MIN(CASE WHEN end_measured > 0 THEN end_min_ms END), 0),"
+               " COALESCE(MAX(CASE WHEN end_measured > 0 THEN end_max_ms END), 0)";
+    sql += " FROM eggembt_transitions";
     if (url.explicitLog)
         sql += " WHERE log_name=" + db.literal(url.log);
     sql += " GROUP BY transition_id ORDER BY SUM(visits) DESC, transition_id";
@@ -622,6 +747,16 @@ TransitionStatsResult listTransitionStats(const std::string &path)
         stat.totalMs = std::strtoull(row[3].c_str(), nullptr, 10);
         stat.minMs = std::strtoull(row[4].c_str(), nullptr, 10);
         stat.maxMs = std::strtoull(row[5].c_str(), nullptr, 10);
+        if (split && row.size() >= 14) {
+            stat.inputMeasured = std::strtoull(row[6].c_str(), nullptr, 10);
+            stat.inputTotalMs = std::strtoull(row[7].c_str(), nullptr, 10);
+            stat.inputMinMs = std::strtoull(row[8].c_str(), nullptr, 10);
+            stat.inputMaxMs = std::strtoull(row[9].c_str(), nullptr, 10);
+            stat.endMeasured = std::strtoull(row[10].c_str(), nullptr, 10);
+            stat.endTotalMs = std::strtoull(row[11].c_str(), nullptr, 10);
+            stat.endMinMs = std::strtoull(row[12].c_str(), nullptr, 10);
+            stat.endMaxMs = std::strtoull(row[13].c_str(), nullptr, 10);
+        }
         result.stats.push_back(std::move(stat));
     }
     result.ok = true;
@@ -794,7 +929,7 @@ bool RunLogWriter::append(const PersistedRun &run, std::string *error)
         const std::string line = runLine(run);
         const std::string payload = line.substr(0, line.size() - 1);  // no line end in a row
         for (const std::string *text : {&run.initialMarking, &run.detail, &run.note,
-                                        &run.crashAttribution, &payload}) {
+                                        &run.crashAttribution, &run.crashKind, &payload}) {
             if (!MariaDb::storable(*text)) {
                 if (error)
                     *error = dbDisplay_ + ": a run value contains a NUL byte and cannot be stored";
@@ -803,11 +938,13 @@ bool RunLogWriter::append(const PersistedRun &run, std::string *error)
         }
         const std::string sql =
             "INSERT INTO eggembt_runs"
-            " (log_name, seq, initial_marking, outcome, detail, note, crash_attribution, run_json)"
+            " (log_name, seq, initial_marking, outcome, detail, note, crash_attribution,"
+            " crash_kind, run_json)"
             " VALUES (" + db_->literal(dbLogName_) + ", " + std::to_string(dbNextSeq_) + ", "
             + db_->literal(run.initialMarking) + ", " + db_->literal(toString(run.outcome)) + ", "
             + db_->literal(run.detail) + ", " + db_->literal(run.note) + ", "
-            + db_->literal(run.crashAttribution) + ", " + db_->literal(payload) + ")";
+            + db_->literal(run.crashAttribution) + ", " + db_->literal(run.crashKind) + ", "
+            + db_->literal(payload) + ")";
         std::string err;
         if (!db_->exec(sql, &err)) {
             if (error)
@@ -820,12 +957,29 @@ bool RunLogWriter::append(const PersistedRun &run, std::string *error)
         // `measured` counts the visits whose event interval was known;
         // total/min/max cover only those, so an unmeasured visit never
         // pulls the average toward zero.
-        struct Agg {
-            std::uint64_t visits = 0;
+        struct DurationAgg {
             std::uint64_t measured = 0;
             std::uint64_t total = 0;
             std::uint64_t min = 0;
             std::uint64_t max = 0;
+            void add(std::uint64_t ms)
+            {
+                if (measured == 0) {
+                    min = ms;
+                    max = ms;
+                } else {
+                    min = std::min(min, ms);
+                    max = std::max(max, ms);
+                }
+                ++measured;
+                total += ms;
+            }
+        };
+        struct Agg {
+            std::uint64_t visits = 0;
+            DurationAgg upper;
+            DurationAgg input;  // DeepSeek V4.1 Flash: v0.1.5 item 1
+            DurationAgg end;
         };
         std::map<std::string, Agg> stats;
         for (const PersistedTransitionTiming &timing : run.timings) {
@@ -836,22 +990,20 @@ bool RunLogWriter::append(const PersistedRun &run, std::string *error)
             }
             Agg &a = stats[timing.transition];
             ++a.visits;
-            if (timing.measured) {
-                if (a.measured == 0) {
-                    a.min = timing.durationMs;
-                    a.max = timing.durationMs;
-                } else {
-                    a.min = std::min(a.min, timing.durationMs);
-                    a.max = std::max(a.max, timing.durationMs);
-                }
-                ++a.measured;
-                a.total += timing.durationMs;
-            }
+            if (timing.measured)
+                a.upper.add(timing.durationMs);
+            if (timing.inputToOutputMeasured)
+                a.input.add(timing.inputToOutputMs);
+            if (timing.endToEndMeasured)
+                a.end.add(timing.endToEndMs);
         }
         if (!stats.empty()) {
-            std::string insert = "INSERT INTO eggembt_transitions"
-                                 " (log_name, seq, transition_id, visits, measured, total_ms, min_ms, max_ms)"
-                                 " VALUES ";
+            std::string insert =
+                "INSERT INTO eggembt_transitions"
+                " (log_name, seq, transition_id, visits, measured, total_ms, min_ms, max_ms,"
+                " input_measured, input_total_ms, input_min_ms, input_max_ms,"
+                " end_measured, end_total_ms, end_min_ms, end_max_ms)"
+                " VALUES ";
             bool first = true;
             for (const auto &entry : stats) {
                 if (!first)
@@ -860,8 +1012,18 @@ bool RunLogWriter::append(const PersistedRun &run, std::string *error)
                 const Agg &a = entry.second;
                 insert += "(" + db_->literal(dbLogName_) + ", " + std::to_string(dbNextSeq_) + ", "
                           + db_->literal(entry.first) + ", " + std::to_string(a.visits) + ", "
-                          + std::to_string(a.measured) + ", " + std::to_string(a.total) + ", "
-                          + std::to_string(a.min) + ", " + std::to_string(a.max) + ")";
+                          + std::to_string(a.upper.measured) + ", "
+                          + std::to_string(a.upper.total) + ", "
+                          + std::to_string(a.upper.min) + ", "
+                          + std::to_string(a.upper.max) + ", "
+                          + std::to_string(a.input.measured) + ", "
+                          + std::to_string(a.input.total) + ", "
+                          + std::to_string(a.input.min) + ", "
+                          + std::to_string(a.input.max) + ", "
+                          + std::to_string(a.end.measured) + ", "
+                          + std::to_string(a.end.total) + ", "
+                          + std::to_string(a.end.min) + ", "
+                          + std::to_string(a.end.max) + ")";
             }
             if (!db_->exec(insert, &err)) {
                 if (error)

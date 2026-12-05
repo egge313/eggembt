@@ -84,10 +84,21 @@ RunLogDeleteResult deleteRunLog(const std::string &path);
 struct TransitionStat {
     std::string transition;
     unsigned long long visits = 0;
+    // The event-to-event upper bound (v0.1.4 item 5).
     unsigned long long measured = 0;
     unsigned long long totalMs = 0;
     unsigned long long minMs = 0;
     unsigned long long maxMs = 0;
+    // DeepSeek V4.1 Flash: the split intervals (v0.1.5 item 1). Each has its
+    // own count because not every visit has an input or a local clock.
+    unsigned long long inputMeasured = 0;
+    unsigned long long inputTotalMs = 0;
+    unsigned long long inputMinMs = 0;
+    unsigned long long inputMaxMs = 0;
+    unsigned long long endMeasured = 0;
+    unsigned long long endTotalMs = 0;
+    unsigned long long endMinMs = 0;
+    unsigned long long endMaxMs = 0;
 };
 
 struct TransitionStatsResult {
@@ -98,6 +109,12 @@ struct TransitionStatsResult {
 };
 
 TransitionStatsResult listTransitionStats(const std::string &path);
+
+// DeepSeek V4.1 Flash: the same aggregation over runs already read from a
+// file or a database (v0.1.5 item 1). `report MODEL --log FILE --transitions`
+// uses it, so file users get the table without MariaDB, and a test can
+// compare both paths on the same runs.
+TransitionStatsResult transitionStatsFromRuns(const std::vector<PersistedRun> &runs);
 
 class RunLogWriter {
 public:

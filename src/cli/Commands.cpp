@@ -582,7 +582,8 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             << " MODEL (--simulate | --agent \"CMD ARGS\" | --connect HOST:PORT"
                " | --listen [ADDR:]PORT | --stdio) [options]\n\n"
             << (single ? "Runs exactly one test run against a system (an agent, or the built-in simulator).\n\n"
-                       : "Runs test runs against a system until everything explored is covered or a limit is hit.\n\n")
+                       : "Runs test runs against a system until everything explored is covered or a limit is hit.\n"
+                         "`eggembt run` is the one-run form of this command.\n\n")
             << "  Where the SUT is:\n"
             << "    --simulate            the built-in simulated SUT (conforms to the model; try it first)\n"
             << "    --agent \"CMD ARGS\"    start an agent program; it speaks the protocol on stdin/stdout\n"
@@ -710,7 +711,7 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             << kSimHelp;
     } else if (command == "report") {
         out << "eggembt report MODEL --log FILE [--json FILE] [--runs | --trace N] [--no-color]\n"
-            << "              [--dot FILE] [--net-dot FILE] [--coverage-elements]\n"
+            << "              [--dot FILE] [--net-dot FILE] [--coverage-elements] [--transitions]\n"
             << "              [--dump-pheromone FILE] [--tsuffix N]\n\n"
             << "Replays the run log into the model and shows the coverage reached, what is still uncovered,\n"
             << "the error markings with their budgets, and the findings of the recorded runs.\n"
@@ -724,6 +725,9 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             << "  --net-dot FILE       write the Petri net itself for Graphviz, coloured by which places\n"
             << "                       and transitions the campaign reached\n"
             << "  --coverage-elements  add every known state and edge with its hits to --json FILE\n"
+            // DeepSeek V4.1 Flash: the file-log counterpart of logs --transitions.
+            << "  --transitions        print each transition's visits and firing intervals from the log,\n"
+            << "                       without a database (the same table as `logs --transitions`)\n"
             << "  --dump-pheromone FILE  write the colony's pheromone (per edge and T-suffix pair) as JSON\n"
             << "  --tsuffix N            rebuild the (marking, T-suffix) pairs at length N; give the campaign's --tsuffix\n";
     } else if (command == "logs") {
@@ -1324,24 +1328,10 @@ int cmdLogs(const std::vector<std::string> &argv, std::ostream &out, std::ostrea
             return kExitInfra;
         }
         if (args.given("json")) {
-            JsonValue t = JsonValue::array();
-            for (const TransitionStat &s : stats.stats) {
-                JsonValue o = JsonValue::object();
-                o.set("transition", JsonValue::string(s.transition));
-                o.set("visits", JsonValue::number(static_cast<double>(s.visits)));
-                o.set("measured", JsonValue::number(static_cast<double>(s.measured)));
-                o.set("total_ms", JsonValue::number(static_cast<double>(s.totalMs)));
-                o.set("mean_ms", JsonValue::number(s.measured ? static_cast<double>(s.totalMs)
-                                                                    / static_cast<double>(s.measured)
-                                                              : 0.0));
-                o.set("min_ms", JsonValue::number(static_cast<double>(s.minMs)));
-                o.set("max_ms", JsonValue::number(static_cast<double>(s.maxMs)));
-                t.push(std::move(o));
-            }
             JsonValue j = JsonValue::object();
             j.set("url", JsonValue::string(url.display));
             j.set("log", JsonValue::string(url.explicitLog ? url.log : std::string()));
-            j.set("transitions", std::move(t));
+            j.set("transitions", transitionStatsJson(stats));
             std::ofstream f(args.get("json"));
             f << j.dump() << "\n";
             if (!f) {
@@ -1349,30 +1339,9 @@ int cmdLogs(const std::vector<std::string> &argv, std::ostream &out, std::ostrea
                 return kExitUsage;
             }
         }
-        out << con.bold("Transition statistics") << "  " << url.display
-            << (url.explicitLog ? "  log " + url.log : "  all logs") << "\n";
-        if (stats.stats.empty()) {
-            out << "  (no transition timings recorded)\n";
-            return kExitOk;
-        }
-        const auto padLeft = [](const std::string &s, std::size_t width) {
-            return s.size() >= width ? s : std::string(width - s.size(), ' ') + s;
-        };
-        out << "  " << padRight("transition", 24) << " " << padLeft("visits", 7) << " "
-            << padLeft("timed", 7) << " " << padLeft("total ms", 9) << " " << padLeft("mean", 7)
-            << " " << padLeft("min", 6) << " " << padLeft("max", 6) << "\n";
-        for (const TransitionStat &s : stats.stats) {
-            char mean[32];
-            std::snprintf(mean, sizeof mean, "%.1f",
-                          s.measured ? static_cast<double>(s.totalMs) / static_cast<double>(s.measured)
-                                     : 0.0);
-            const std::string id = s.transition.size() > 24 ? s.transition.substr(0, 23) + "~"
-                                                            : s.transition;
-            out << "  " << padRight(id, 24) << " " << padLeft(std::to_string(s.visits), 7) << " "
-                << padLeft(std::to_string(s.measured), 7) << " " << padLeft(std::to_string(s.totalMs), 9)
-                << " " << padLeft(mean, 7) << " " << padLeft(std::to_string(s.minMs), 6) << " "
-                << padLeft(std::to_string(s.maxMs), 6) << "\n";
-        }
+        printTransitionStats(con, stats,
+                             url.display
+                                 + (url.explicitLog ? "  log " + url.log : "  all logs"));
         return kExitOk;
     }
 
@@ -1431,7 +1400,9 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
     ArgSpec spec;
     addCommonSpec(spec);
     // DeepSeek V4.1 Flash: the inspection views (doku section 21).
-    spec.flags.insert({"runs", "coverage-elements"});
+    // `--transitions` shows the file log's timings without MariaDB (v0.1.5
+    // item 1, the file-log statistics suggestion).
+    spec.flags.insert({"runs", "coverage-elements", "transitions"});
     spec.valued.insert({"log", "json", "trace", "dot", "net-dot", "dump-pheromone", "tsuffix"});
     Args args;
     std::string error;
@@ -1490,6 +1461,15 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
     printCrashPredictions(con, session.coverage());  // GLM-5.3-Flash
     printHookRuns(con, session.coverage());  // GLM-5.3-Flash
 
+    // DeepSeek V4.1 Flash: the file-log counterpart of `logs --transitions`
+    // (v0.1.5 item 1). The aggregation reads the log's own timings, so it
+    // works for a JSON-lines file and for a mariadb:// log alike.
+    TransitionStatsResult transitionStats;
+    if (args.has("transitions")) {
+        transitionStats = transitionStatsFromRuns(log.contents.runs);
+        printTransitionStats(con, transitionStats, logName);
+    }
+
     // DeepSeek V4.1 Flash: the inspection views (doku section 21). Traces come from
     // the log's own steps, so they show what was recorded, not a re-derivation.
     long long traceRun = 0;
@@ -1531,6 +1511,9 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
         // DeepSeek V4.1 Flash: the fixed claims the recorded crashes disproved
         // (doku section 46), re-derived from the run log's attributions.
         j.set("fixed_disproved", fixedDisproofsJson(*net, session.coverage()));
+        // DeepSeek V4.1 Flash: the transition table for scripts (v0.1.5 item 1).
+        if (args.has("transitions"))
+            j.set("transitions", transitionStatsJson(transitionStats));
         std::ofstream f(args.get("json"));
         f << j.dump() << "\n";
         if (!f) {

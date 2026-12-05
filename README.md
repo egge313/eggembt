@@ -10,7 +10,7 @@ eggembt check    MODEL           check a model for errors: deadlocks, livelocks,
 eggembt explore  MODEL           explore the reachability graph (--dot for Graphviz)
 eggembt run      MODEL --simulate | --agent "CMD" | --connect H:P | --listen | --stdio
 eggembt campaign MODEL           the same, repeated until covered or a limit is hit
-eggembt report   MODEL --log RUNS.jsonl [--runs | --trace N] [--dot FILE]
+eggembt report   MODEL --log RUNS.jsonl [--runs | --trace N] [--transitions] [--dot FILE]
 eggembt logs     URL [--delete | --transitions] named MariaDB run logs and their statistics
 eggembt diff     OLD NEW         compare two specification versions
 eggembt agent-sim MODEL           the built-in simulated SUT, speaking the plug-in protocol
@@ -25,8 +25,11 @@ make no progress are livelocks, found statically and at run time. Every run is
 recorded as JSON lines — in a file, or in a named log in a MariaDB database —
 and can be replayed into a later session, so coverage continues where a
 previous session stopped. The run log also records each certainly credited
-transition visit and the event interval that carried it; the database
-aggregates those visits and durations per transition for weekly reports.
+transition visit and three firing intervals: the event-to-event upper bound,
+the agent-side input-to-output time, and the tester-side end-to-end time. The
+database aggregates those visits and durations per transition for weekly
+reports, and a spontaneous death carries a structured crash kind beside its
+human-readable label.
 
 ## Layout
 
@@ -1403,3 +1406,65 @@ output, are never folded. The suite is still 21 CTest entries: 19 unit suites,
 statistics and cascade-deletion checks. The product version is `v0.1.4` in
 `src/Version.h`, `cli_test.sh`, `INSTALL.md`, `publication/kettunen2026.tex`,
 and `publication/README.md`; `journal.md` §52 records the step.
+
+### DeepSeek V4.1 Flash — v0.1.5: file-log statistics, split firing intervals, structured crash kinds, and the long-running campaign
+
+`eggembt report MODEL --log FILE --transitions` now prints the per-transition
+visit and firing-interval statistics from a file log, with no database. It
+uses the same `transitionStatsFromRuns()` aggregation as the MariaDB path and
+the same printer and JSON builder, so `report --transitions` and `logs URL
+--transitions` agree on the same runs. `cli_test.sh` checks the table and the
+split counts, and `tests/mariadb_test.sh` compares the two JSON arrays byte
+for byte.
+
+The firing interval is split into three measured views. The existing
+event-to-event interval stays the upper bound (`durationMs`). The
+**input-to-output** interval (`inputToOutputMs`) runs from the agent's capture
+of the input acknowledgement to its capture of the output that identifies the
+step; it removes the transport to and from the tester but keeps the SUT's own
+time. The **end-to-end** interval (`endToEndMs`) runs on the tester's clock
+from the send of the input to its processing of the identifying event; it
+includes both transports and their scheduling. Each view has its own measured
+flag, because a spontaneous output has no input to start from, and a replay
+has no tester send time. The console keeps the upper-bound table and adds a
+"Timing split" table; the JSON and MariaDB rows carry all three. The database
+schema grows in place with `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`, and a
+reader falls back to the old columns when they are absent, so an existing log
+keeps working. Old run logs without the split fields load with the split
+unmeasured.
+
+A death now carries a structured category beside its human-readable label.
+The protocol's `died` event accepts `crash_kind`; the run log, run report,
+JSON, and MariaDB `crash_kind` column carry it, and the console prints it in
+brackets after the outcome. The canonical values are `segfault`, `abort`,
+`bus-error`, `illegal-instruction`, `floating-point-exception`,
+`bad-system-call`, `signal`, `normal-exit`, and `other`. The debugger agent
+maps gdb's stop reasons and signals into them; an agent that does not classify
+its deaths leaves the field empty.
+
+The 79-column promise now has a regression test. `help-width` walks every
+command named by the bare `eggembt help` listing and fails on any line wider
+than 79 columns, so a new command is covered without editing the list.
+`tty-width` runs `check` and `run` through `script -qec` to exercise the
+terminal-only fold, and skips cleanly when `script(1)` is not available.
+
+The long-running contribution was tuned again under a fixed 120-second
+budget. The best configuration is the plain campaign: `--goal-priority
+coverage`, ants on, and neither `--tsuffix` nor `--evaporate-between-runs`.
+It completed 55 runs, reached 2,044 of 32,252 markings (6.3%) and 2,203 of
+43,002 edges (5.1%), covered all 138 transitions, and processed 28.8
+events/s. A T-suffix of four completed 46 runs and reached 1,784 markings and
+1,917 edges (24.2 events/s); between-run evaporation completed 50 runs and
+reached 1,699 markings and 1,841 edges (25.3 events/s). Without ants the
+campaign completed 61 runs but reached only 1,473 markings and 1,650 edges and
+left 30 transitions uncovered (30.8 events/s): more runs do not compensate
+for weaker per-run exploration. The fresh-state yield of the winning
+configuration was still about 28 markings per run over its last ten runs, so
+the budget, not saturation, ended it. The publication's model list records
+the result.
+
+The suite is 21 CTest entries: 19 unit suites with 334 tests, `cli_test.sh`
+with 59 scenarios, and `mariadb_test.sh` with 14 checks. The product version
+is `v0.1.5` in `src/Version.h`, `cli_test.sh`, `INSTALL.md`,
+`publication/kettunen2026.tex`, and `publication/README.md`; the publication
+is 46 pages, and `journal.md` §54 records the step.

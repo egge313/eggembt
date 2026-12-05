@@ -5,6 +5,7 @@
 #include "engine/Json.h"
 #include "engine/OverlapAnalysis.h"
 #include "engine/Session.h"
+#include "io/RunLogIO.h"
 #include "model/NetDiff.h"
 
 #include <string>
@@ -60,6 +61,14 @@ void printTime(const Console &con, const pn::CampaignReport &report, bool campai
 // Jaccard indices (one line) -- "overlap 40%" means two runs share less than
 // half of what they cover, i.e. the steering explored more than it repeated.
 void printOverlap(const Console &con, const pn::OverlapMatrix &m);
+
+// DeepSeek V4.1 Flash: per-transition visit and timing statistics (v0.1.4
+// item 5; the split intervals are v0.1.5 item 1). The same table serves the
+// MariaDB `logs --transitions` query and `report --log FILE --transitions`,
+// so the two paths cannot drift. `context` is the log display name.
+void printTransitionStats(const Console &con, const pn::TransitionStatsResult &stats,
+                          const std::string &context);
+pn::JsonValue transitionStatsJson(const pn::TransitionStatsResult &stats);
 
 // DeepSeek V4.1 Flash: the recorded trace of a run (doku section 21): the initial
 // marking, then every step in firing order. `onlyRun` is 1-based, 0 = every

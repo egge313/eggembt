@@ -120,6 +120,8 @@ std::string encodeMessage(const ProtocolMessage &m)
             o.set("label", JsonValue::string(m.label));
         if (!m.note.empty())  // DeepSeek V4.1 Flash: agent annotation (v0.1.3 item 2)
             o.set("note", JsonValue::string(m.note));
+        if (!m.crashKind.empty())  // DeepSeek V4.1 Flash: v0.1.5 item 3
+            o.set("crash_kind", JsonValue::string(m.crashKind));
         o.set("t", JsonValue::number(static_cast<double>(m.timestampMs)));
         o.set("seq", JsonValue::number(static_cast<double>(m.seq)));  // DeepSeek V4.1 Flash
         if (m.syncEvent)
@@ -229,6 +231,7 @@ bool decodeMessage(const std::string &line, ProtocolMessage &out, std::string *e
         if (m.kind != EventKind::Quiescent && m.label.empty())
             return setError(error, "an observed or stimulated event needs a \"label\"");
         m.note = optString(o, "note");  // DeepSeek V4.1 Flash: agent annotation (v0.1.3 item 2)
+        m.crashKind = optString(o, "crash_kind");  // DeepSeek V4.1 Flash: v0.1.5 item 3
         m.timestampMs = optInt(o, "t", 0);
         m.seq = optInt(o, "seq", 0);  // DeepSeek V4.1 Flash: 0 for a tracker that does not send it
         if (const JsonValue *v = o.find("sync"))

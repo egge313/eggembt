@@ -487,6 +487,13 @@ RunReport Session::runOnce(ISutPlugin &plugin)
         return rep;
     }
     const Clock::time_point startedAt = Clock::now();  // GLM-5.3-Flash: run duration
+    // DeepSeek V4.1 Flash: the tester-side clock the split timing uses
+    // (v0.1.5 item 1). It is monotonic and relative to the run, like the
+    // agent's event stamps, but never mixed with them.
+    const auto localMs = [&startedAt] {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - startedAt)
+            .count();
+    };
     // DeepSeek V4.1 Flash: a direct runOnce with a budget gets its own deadline;
     // runCampaign already set the campaign-wide one.
     const bool ownDeadline = !deadline_ && cfg_.timeBudget.count() > 0;
@@ -585,6 +592,9 @@ RunReport Session::runOnce(ISutPlugin &plugin)
     // empty when nothing was credited (unattributed: a catastrophe at once).
     bool diedSpontaneously = false;
     std::string deathAttribution;
+    // DeepSeek V4.1 Flash: the structured death category of that Died event
+    // (v0.1.5 item 3); kept here because the pump result is loop-local.
+    std::string deathKind;
 
     // GLM-5.3-Flash: the predicted MARKINGS this run already counted an
     // attempt for (one attempt per run, at the first certain moment).
@@ -888,6 +898,7 @@ RunReport Session::runOnce(ISutPlugin &plugin)
                 if (plugin.stimulate(label, &err)) {
                     ++pending;
                     sentAt = Clock::now();
+                    tracker_.noteStimulusSent(label, localMs());
                     ++rep.stimuli;
                     if (dwellTransition < net_.transitions.size()
                         && suppressesPheromone(net_.transitions[dwellTransition].pheromoneRole))
@@ -913,7 +924,7 @@ RunReport Session::runOnce(ISutPlugin &plugin)
         // report -- ends a rare dwell early (doku section 30).
         bool dwellActivity = false;
         for (;;) {
-            const PumpResult one = pumpEvents(queue_, tracker_, 1);
+            const PumpResult one = pumpEvents(queue_, tracker_, 1, localMs());
             if (one.processed == 0)
                 break;
             pump.processed += one.processed;
@@ -922,6 +933,7 @@ RunReport Session::runOnce(ISutPlugin &plugin)
             pump.last = one.last;
             pump.lastKind = one.lastKind;
             pump.lastLabel = one.lastLabel;
+            pump.lastCrashKind = one.lastCrashKind;  // DeepSeek V4.1 Flash
             pump.lastNeedsAck = one.lastNeedsAck;  // DeepSeek V4.1 Flash
             pump.lastAckSeq = one.lastAckSeq;
             // The SUT took a move the model knew about: credit its label. A
@@ -1059,6 +1071,8 @@ RunReport Session::runOnce(ISutPlugin &plugin)
         // once, as every crash has always been.
         if (sawDied) {
             diedSpontaneously = true;
+            rep.crashKind = pump.lastCrashKind;  // DeepSeek V4.1 Flash: v0.1.5 item 3
+            deathKind = pump.lastCrashKind;
             crashCursorFrozen = true;  // GLM-5.3-Flash: the experiment of this run is closed
             // The death batch never reaches the per-event marking attempts
             // below (the run ends here), so the predicted markings the SUT
@@ -1359,6 +1373,7 @@ RunReport Session::runOnce(ISutPlugin &plugin)
             if (plugin.stimulate(s.label, &err)) {
                 ++pending;
                 sentAt = Clock::now();
+                tracker_.noteStimulusSent(s.label, localMs());
                 ++rep.stimuli;
                 if (s.transition < net_.transitions.size()
                     && suppressesPheromone(net_.transitions[s.transition].pheromoneRole))
@@ -1496,7 +1511,7 @@ RunReport Session::runOnce(ISutPlugin &plugin)
     // tracker clears its belief in endRun, so the hooks fired afterwards read
     // this copy: a credit is a fact about the run, not about the tracker).
     const std::vector<StateId> finalBelief = tracker_.belief();
-    tracker_.endRun(outcome, detail);
+    tracker_.endRun(outcome, detail, diedSpontaneously ? deathKind : std::string());
 
     // GLM-5.3-Flash: the run's final settle (inside endRun) may still have
     // credited the last segment's definite steps, so the cascade is brought

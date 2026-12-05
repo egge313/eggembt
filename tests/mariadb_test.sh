@@ -110,6 +110,24 @@ grep -q '"mean_ms":' "$TMP/transitions.json" || fail "the statistics JSON has no
 run 0 "$EGGEMBT" logs "$BASE?socket=$SOCK" --transitions --no-color
 has "all logs" && has "Transition statistics"
 
+begin database-report-transitions
+# DeepSeek V4.1 Flash: the file-style aggregation over the log's run JSON and
+# the SQL aggregation must agree on the same runs (v0.1.5 item 1). Both use
+# the same printer and JSON builder, so the arrays are byte-identical.
+run 0 "$EGGEMBT" report "$MODEL" --log "$URL1" --transitions \
+    --json "$TMP/report-transitions.json" --no-color
+has "Transition statistics" && has "Timing split"
+run 0 "$EGGEMBT" logs "$URL1" --transitions --json "$TMP/log-transitions.json" --no-color
+has "Transition statistics" && has "Timing split"
+grep -o '"transitions":\[[^]]*\]' "$TMP/report-transitions.json" >"$TMP/report-transitions.arr"
+grep -o '"transitions":\[[^]]*\]' "$TMP/log-transitions.json" >"$TMP/log-transitions.arr"
+cmp -s "$TMP/report-transitions.arr" "$TMP/log-transitions.arr" \
+    || fail "report and logs disagree on the transition statistics of the same runs"
+[ "$(sql "SELECT SUM(input_measured) FROM eggembt_test.eggembt_transitions WHERE log_name='runs'")" -ge 1 ] \
+    || fail "no input-to-output interval was stored"
+[ "$(sql "SELECT SUM(end_measured) FROM eggembt_test.eggembt_transitions WHERE log_name='runs'")" -ge 1 ] \
+    || fail "no end-to-end interval was stored"
+
 begin database-continues
 # A second session restores the earlier runs before appending; the display
 # name never carries a password.

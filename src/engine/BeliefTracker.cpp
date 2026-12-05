@@ -179,23 +179,42 @@ void BeliefTracker::beginRun(std::size_t initialMarkingIndex, std::string note)
     eventsSinceProgress_ = 0;
     certainStep_.reset();  // GLM-5.3-Flash
     ruledOutCommands_.clear();  // GLM-5.3-Flash: the suspect report is per run
+    // DeepSeek V4.1 Flash: the split timing starts a new run (v0.1.5 item 1).
+    stepInputToOutputMs_ = 0;
+    stepInputToOutputMeasured_ = false;
+    stepEndToEndMs_ = 0;
+    stepEndToEndMeasured_ = false;
+    haveLastEventKind_ = false;
+    lastEventKind_ = EventKind::Observed;
+    lastStimulusAgentMs_ = 0;
+    lastStimulusLocalMs_ = 0;
+    haveStimulusAgent_ = false;
+    haveStimulusLocal_ = false;
+    sentAt_.clear();
     bool fresh = false;
     markVisited(fresh);
 
     maybeSettle();
 }
 
-void BeliefTracker::endRun(RunOutcome outcome, std::string detail)
+void BeliefTracker::endRun(RunOutcome outcome, std::string detail, std::string crashKind)
 {
     if (!active_)
         return;
     settle(true);
     if (db_)
-        db_->endRun(outcome, std::move(detail));
+        db_->endRun(outcome, std::move(detail), std::move(crashKind));
     active_ = false;
     silenceExpected_ = false;  // DeepSeek V4.1 Flash: the dwell dies with the run
     belief_.clear();
     segment_.clear();
+}
+
+void BeliefTracker::noteStimulusSent(const std::string &label, std::int64_t localMs)
+{
+    if (!active_ || localMs < 0)
+        return;
+    sentAt_[label].push_back(localMs);
 }
 
 // ---------------------------------------------------------------------------
@@ -246,7 +265,7 @@ BeliefTracker::Applied BeliefTracker::applyMatching(const std::vector<Transition
     return a;
 }
 
-StepResult BeliefTracker::onEvent(const SutEvent &ev)
+StepResult BeliefTracker::onEvent(const SutEvent &ev, std::int64_t localMs)
 {
     if (!active_) {
         StepResult r;
@@ -270,6 +289,30 @@ StepResult BeliefTracker::onEvent(const SutEvent &ev)
         lastProgressMs_ = t;
     }
 
+    // DeepSeek V4.1 Flash: the split intervals of this event (v0.1.5 item 1).
+    // An input-to-output interval exists only when this Observed event follows
+    // the Stimulated acknowledgement of an input the tracker accepted; a
+    // spontaneous output has no input to start from. The end-to-end interval
+    // additionally needs the tester's send time and its clock at processing.
+    stepInputToOutputMs_ = 0;
+    stepInputToOutputMeasured_ = false;
+    stepEndToEndMs_ = 0;
+    stepEndToEndMeasured_ = false;
+    const bool followsStimulus =
+        haveLastEventKind_ && lastEventKind_ == EventKind::Stimulated;
+    if (ev.kind == EventKind::Observed && followsStimulus && haveStimulusAgent_) {
+        stepInputToOutputMs_ = t >= lastStimulusAgentMs_
+                                   ? static_cast<std::uint64_t>(t - lastStimulusAgentMs_)
+                                   : 0;
+        stepInputToOutputMeasured_ = true;
+        if (haveStimulusLocal_ && localMs >= 0 && localMs >= lastStimulusLocalMs_) {
+            stepEndToEndMs_ = static_cast<std::uint64_t>(localMs - lastStimulusLocalMs_);
+            stepEndToEndMeasured_ = true;
+        }
+    }
+    lastEventKind_ = ev.kind;
+    haveLastEventKind_ = true;
+
     StepResult result;
     switch (ev.kind) {
     case EventKind::Observed:
@@ -291,6 +334,30 @@ StepResult BeliefTracker::onEvent(const SutEvent &ev)
         // GLM-5.3-Flash: the SUT is gone. No step to reason about; the session
         // sees the same event and ends the run.
         break;
+    }
+
+    // DeepSeek V4.1 Flash: an accepted stimulus opens the input-to-output
+    // interval (v0.1.5 item 1); a preempted one did not move the SUT, so it
+    // must not become the start of the next output's interval. Its send time
+    // is still consumed: the queue pairs each agent acknowledgement with the
+    // send that caused it, accepted or not.
+    if (ev.kind == EventKind::Stimulated) {
+        std::int64_t sentLocal = -1;
+        auto it = sentAt_.find(ev.label);
+        if (it != sentAt_.end() && !it->second.empty()) {
+            sentLocal = it->second.front();
+            it->second.pop_front();
+        }
+        if (result.status == StepStatus::Ok) {
+            lastStimulusAgentMs_ = t;
+            haveStimulusAgent_ = true;
+            haveStimulusLocal_ = sentLocal >= 0;
+            if (haveStimulusLocal_)
+                lastStimulusLocalMs_ = sentLocal;
+        } else {
+            haveStimulusAgent_ = false;
+            haveStimulusLocal_ = false;
+        }
     }
 
     // --- run-time livelock watch ---------------------------------------------------
@@ -402,9 +469,14 @@ StepResult BeliefTracker::applyStimulusMatching(const SutEvent &ev, bool stimulu
     layer.eventEdges = std::move(a.eventEdges);
     layer.states = closure(a.targets, layer.silentEdges);
     // DeepSeek V4.1 Flash: this event's interval belongs to the step it
-    // certainly identifies (v0.1.4 item 5).
+    // certainly identifies (v0.1.4 item 5; the split intervals are v0.1.5
+    // item 1).
     layer.durationMs = stepDurationMs_;
     layer.durationMeasured = stepDurationMeasured_;
+    layer.inputToOutputMs = stepInputToOutputMs_;
+    layer.inputToOutputMeasured = stepInputToOutputMeasured_;
+    layer.endToEndMs = stepEndToEndMs_;
+    layer.endToEndMeasured = stepEndToEndMeasured_;
     belief_ = layer.states;
     segment_.push_back(std::move(layer));
     maybeSettle();
@@ -463,7 +535,9 @@ void BeliefTracker::landAt(StateId state, TransitionIndex via)
         return;
     settle(true);
     if (db_ && via != kNoTransition)
-        db_->creditTransition(via, stepDurationMs_, stepDurationMeasured_);
+        db_->creditTransition(via, stepDurationMs_, stepDurationMeasured_,
+                              stepInputToOutputMs_, stepInputToOutputMeasured_,
+                              stepEndToEndMs_, stepEndToEndMeasured_);
 
     Layer base;
     base.states = closure({state}, base.silentEdges);
@@ -528,13 +602,17 @@ StepResult BeliefTracker::handleLifecycle(const SutEvent &ev, const std::vector<
             if (pausedBelief_.size() == 1)
                 landAt(pausedBelief_.front(), chosen);
             else if (db_)
-                db_->creditTransition(chosen, stepDurationMs_, stepDurationMeasured_);
+                db_->creditTransition(chosen, stepDurationMs_, stepDurationMeasured_,
+                                      stepInputToOutputMs_, stepInputToOutputMeasured_,
+                                      stepEndToEndMs_, stepEndToEndMeasured_);
             break;
         case LifecycleAction::Stop:
         case LifecycleAction::Pause:
         case LifecycleAction::None:
             if (db_)
-                db_->creditTransition(chosen, stepDurationMs_, stepDurationMeasured_);
+                db_->creditTransition(chosen, stepDurationMs_, stepDurationMeasured_,
+                                      stepInputToOutputMs_, stepInputToOutputMeasured_,
+                                      stepEndToEndMs_, stepEndToEndMeasured_);
             break;
         }
     }
@@ -981,8 +1059,12 @@ void BeliefTracker::creditSegment()
         const bool unique = std::all_of(ts.begin(), ts.end(), [&](TransitionIndex t) { return t == ts[0]; });
         if (unique) {
             // DeepSeek V4.1 Flash: this layer's event interval is the best
-            // available upper bound on the step's firing time (v0.1.4 item 5).
-            db_->creditTransition(ts[0], segment_[i].durationMs, segment_[i].durationMeasured);
+            // available upper bound on the step's firing time (v0.1.4 item 5);
+            // the split intervals are v0.1.5 item 1.
+            db_->creditTransition(ts[0], segment_[i].durationMs, segment_[i].durationMeasured,
+                                  segment_[i].inputToOutputMs,
+                                  segment_[i].inputToOutputMeasured,
+                                  segment_[i].endToEndMs, segment_[i].endToEndMeasured);
         }
     }
 }

@@ -68,7 +68,7 @@
        }
   
 \date{Draft of 4 December 2026 \\
-  {\texttt{eggembt} version \texttt{v0.1.4}}}
+  {\texttt{eggembt} version \texttt{v0.1.5}}}
 
 \begin{document}
 
@@ -101,7 +101,7 @@ definitions are complemented by pseudo-code for graph generation, ant
 movement, pheromone updates, and event selection.  Every definition is
 taken from the implementation, not invented for the paper; the default
 parameters quoted here are the ones in the source at version
-\texttt{v0.1.4}.
+\texttt{v0.1.5}.
 
 The tool is intended merely as a proof of concept but it also has some
 characteristics that show how model-based testing can be integrated into
@@ -1519,7 +1519,12 @@ The examples shipped with the tool form a deliberate ladder.
         $32{,}252$ reachable markings and $43{,}002$ edges, no deadlock and no
         livelock.  The agent can leave neither gate crashing, only the first,
         or both; the standard suite exercises all three modes and the repaired
-        model is part of the shipped contribution.
+        model is part of the shipped contribution.  A 120-second campaign
+        with \texttt{--goal-priority coverage} reached $2{,}044$ markings and
+        $2{,}203$ edges in 55 runs (6.3\% and 5.1\% of the graph), and the
+        fresh-state yield was still near 30 per run at the end.  The same
+        budget with a T-suffix or with between-run evaporation covered less,
+        so the tuned campaign keeps the plain coverage priority.
   \item the four-machine ring in \texttt{tests/tst\_comm10k.cpp} is the scale
         model: four machines sharing four binary channels, exactly
         $5^4\cdot2^4=10{,}000$ markings and $64{,}000$ edges, with one goal
@@ -2090,22 +2095,41 @@ specification version?'') are answerable without parsing.  Since version
 \texttt{v0.1.4} it also keeps one row per run and transition in
 \texttt{eggembt\_transitions}: the visit count, the measured count, and the
 total, minimum, and maximum of the event interval that carried each visit.
-\texttt{eggembt logs URL --transitions} prints the same sums without SQL.  The
-interval is measured between the event that last moved the SUT and the event
-that identified the step, so it includes transport, scheduling, and timer
-grain.  It is an upper bound on firing time, not a profiler sample.  A visit
-credited without an event clock (a settle, a replay, the first event of a run)
-is stored as unmeasured and excluded from the averages.
+\texttt{eggembt logs URL --transitions} prints the same sums without SQL, and
+\texttt{eggembt report MODEL --log FILE --transitions} aggregates the file
+log's own \texttt{timings}, so a project without a database gets the same
+table.  The interval is measured between the event that last moved the SUT
+and the event that identified the step, so it includes transport, scheduling,
+and timer grain.  It is an upper bound on firing time, not a profiler sample.
+A visit credited without an event clock (a settle, a replay, the first event
+of a run) is stored as unmeasured and excluded from the averages.
+
+Version \texttt{v0.1.5} splits the interval into two measured parts beside the
+upper bound.  The \emph{input-to-output} interval runs from the agent's
+capture of the input acknowledgement to its capture of the identifying
+output, so it removes the transport to and from the tester but keeps the
+SUT's own time.  The \emph{end-to-end} interval runs on the tester's clock
+from the send of the input to the processing of the identifying event, so it
+includes both transports and the scheduling around them.  Each part has its
+own measured flag: a spontaneous output has no input to start from, and a
+replay has no tester send time.  The console keeps the upper bound as one
+table and prints the two split means in a second, ``Timing split'', table.
 
 The crash evidence has its own trail.  A post-mortem can be a snapshot or a
 real crash dump; the debugger agent runs the SUT under gdb, turns a breakpoint
 stop into an observation, and reports a signal death with the signal and gdb's
-meaning in the event's label.  The event's note keeps the full stop record, and
-the run's outcome detail, console report, JSON report, and run log all carry
-the kind of death.  The note is evidence, not semantics: it never changes the
-belief or the verdict.  A strategy that relies on post-mortems should also
-bound the note size, because a debugger command at a hot breakpoint can
-produce more text than the runs themselves.
+meaning in the event's label.  Beside that human-readable label the event
+carries a structured \texttt{crash\_kind} (\texttt{segfault}, \texttt{abort},
+\texttt{bus-error}, \texttt{illegal-instruction},
+\texttt{floating-point-exception}, \texttt{bad-system-call}, \texttt{signal},
+\texttt{normal-exit}, or \texttt{other}), so a report can group deaths without
+parsing text; an agent that does not classify its deaths leaves the field
+empty.  The event's note keeps the full stop record, and the run's outcome
+detail, console report, JSON report, and run log all carry the kind of death.
+The note is evidence, not semantics: it never changes the belief or the
+verdict.  A strategy that relies on post-mortems should also bound the note
+size, because a debugger command at a hot breakpoint can produce more text
+than the runs themselves.
 
 The minimum evidence for a reproducible result is the specification version,
 the SUT version, the tool version, the graph fingerprint, the command line,
@@ -2367,28 +2391,37 @@ it is one sampled suspension trace on which no violation was seen.
 
 \begin{center}
 \small
-\begin{tabular}{@{}p{0.22\textwidth}p{0.66\textwidth}@{}}
+\begin{tabular}{@{}p{0.44\textwidth}p{0.44\textwidth}@{}}
 \toprule
 ioco & \texttt{eggembt} \\
 \midrule
 a conformance relation between an implementation and a specification &
 a coverage-guided fault hunt against a Petri-net oracle with test purposes \\
-one initial state, inputs and outputs, silent $\tau$ &
+\addlinespace
+one initial state, inputs and outputs, silent $\tau$ & 
 several named initial markings, controllable/observable/internal transitions, labels \\
+\addlinespace
 quantifies over all suspension traces of the specification &
 samples suspension traces with a stochastic campaign \\
+\addlinespace
 canonical test generation, sound and exhaustive under a test hypothesis &
 ant-colony search, heuristic and seed-dependent, with no completeness claim \\
+\addlinespace
 assumes an input-enabled implementation &
 does not check input-enabledness; a refused input becomes an abort or a timeout \\
+\addlinespace
 $\delta$ is an output of the suspension automaton &
 quiescence is a timer observation that narrows the belief \\
+\addlinespace
 nondeterminism is a set of states after a trace &
 nondeterminism is a belief set; definite coverage is stronger than ioco \\
+\addlinespace
 pass, fail, and inconclusive verdicts per test case &
 run outcomes and process exit codes; targets and errors add policy \\
+\addlinespace
 no targets, errors, or milestones &
 targets, errors, and milestones are first-class annotations \\
+\addlinespace
 untimed, data-free labels in the basic theory &
 untimed, data-free labels too; command hooks are external oracles \\
 \bottomrule
@@ -2522,7 +2555,116 @@ strategy finds behaviour worth investigating.  A conformance mode would make
 the verdict sharper; it would not make the search unnecessary.
 
 
-\section{Parameters and correspondence to the implementation}\label{sec:implementation}
+
+\subsection{The debugger agent and the database backend}
+
+The formal model above does not depend on how the tester sees an event, so
+two engineering surfaces added after the definitions only need to be placed
+with respect to it.  The \texttt{gdb-agent} maps a model label to one or more
+gdb breakpoint locations.  A breakpoint stop is the observation, a signal
+stop is a death, and the post-mortem reads the stack and writes a core file.
+At a breakpoint the agent may also run a sequence of gdb commands.  The
+commands see the stopped inferior, so they can inspect or modify its
+variables, and their console output is recorded as a free-text \emph{note}
+beside the observed event in the run log.  The note is evidence, not
+semantics: the tracker ignores it when it updates the belief, the coverage,
+or the verdict.  Several locations may name one label; a location that does
+not resolve is a warning when another location for that label did, which
+accommodates an optimiser that keeps a function and a source line apart.
+
+The run log may live in MariaDB instead of a file.  The schema stores one row
+per named log and one row per run, with the full run JSON beside the
+queryable columns, so replay receives exactly the same data as from a file.
+The \texttt{logs} command lists the named logs, and it deletes one only when
+the URL names that log explicitly; a URL that omits the log has the implicit
+name \texttt{default}, and the command refuses that target.  The formal
+content of a run is unchanged by either backend: the database is storage,
+not an oracle.
+
+\subsection{What is not in this document}
+
+The document defines the model and the exploration heuristic, not the testing
+theory around them.  The plug-in wire protocol, the details of the run-log
+format, the post-mortem machinery, the crash-credibility experiment, the
+temporal-logic open item and the command hooks are described in
+\texttt{journal.md} and \texttt{docs/PLUGIN\_PROTOCOL.md}.  The publication is intentionally
+implementation-faithful: the defaults and the edge cases quoted here are the
+ones in the source at \texttt{v0.1.5}.  If a definition here and the code ever
+disagree, the code is the ground truth and this document should be corrected.
+
+\section{A personal comment}
+
+As early as 1983 I joined the notorious Digital Systems Lab at
+Helsinki University of Technology. I learned the secrets of Petri
+nets, especially those related with reachability graph generation.
+
+In 2001-2002, I spent a year as chief technology officer and architect
+at Conformiq, a startup, where we started to build a model-based
+tester based on UML state charts. In 2002-2013, I acted as a software
+tester at Solid (an acquisition by IBM in 2006). I hardcoded a crude
+predecessor of \texttt{eggembt} in C language as a test of a fault
+tolerant commit protocol in a database engine. That particular test,
+inventively called \texttt{tnormal}, managed to help find tens of
+bugs, especially when being run as the core of an integration test,
+where the application was being "bombed" by other, more traditional,
+tests.
+
+For years, the idea of of specification coverage stayed with me. Half
+of the time I thought genetic algorithms might be the silver bullet
+but somehow they did not quite fit the bill. Eventually I came up with the
+idea of employing ant colony optimization instead.
+
+A year ago I became a pensioneer, and wrote up a list of things I
+still wanted to do. This project was the second on the list. I
+estimated the time required to build \texttt{eggembt} as two years; I
+knew I could concentrate on programming mere two hours a day perhaps,
+and that would be on a good day. It felt a wee bit desperate and
+improbable. As it happens, the idea of using artificial intelligence
+came up. I wrote in a Claude prompt, {\em "Write a program, which uses
+  Petri nets with inhibitors as a specification, and uses its
+  reachability graph to run tests against a SUT ..."} Right now, as of
+writing this paragraph, it has taken less than a month, and the
+program and its documentation are "almost" ready. My cup runneth over.
+
+I wish to heartily thank Leo Ojala, Timo Tuuliniemi, Esa Montonen, Markus
+Lindqvist, Heikki Tuominen, Erkki Ruohtula, Antti Valmari, Keijo
+Heljanko, Juha Viskari, Antti Laine, Antti Huima, and Tero Jyrinki for
+their different, often unintended, contributions to my individual progress.
+
+\section{Conclusion}
+
+We have given a compact mathematical account of the two layers that
+make \texttt{eggembt} more than a random walk: a typed, weighted,
+bounded Petri net with target annotations, and a lazily explored
+reachability graph; and an ant colony whose edge weights combine
+attractive pheromone, repellent pheromone, detection of off-target
+regions, novelty, and an optional trace-suffix memory.  The suggester
+turns the colony's learned, i.e. traversed, channels into a one-step
+score for the live system under test, and will be able to propose the
+next test step or wait for an event from the system under test.  The
+definitions are deliberately small enough to check against the
+implementation, and every symbol has a named counterpart in the
+source.
+
+Our treatise also covers a comparison of Tretmans's theoretically sound
+{\bf ioco} testing semantics with our practically inspired approach.
+
+The results are promising. The ants' pheromones do improve the rate of
+achieving acceptable specification coverage in model-based
+testing. (To be exact, we are, of course, talking about the coverage
+of the reachability graph of the Petri net specification.) Attaching
+truncated trace information, i.e. memory, to each marking further
+sharpens the pheromone effect. Our semantical attributes, such as
+target markings, milestones, etc.~also give a definite edge. Error
+markings, and detected SUT problems, even crashes, do not prevent the
+testing the rest of the system. Overall, our approach drafts a
+model-based testing process, which can be convincingly integrated into
+real world software development.
+
+\bibliographystyle{plain}
+\bibliography{references}
+
+\section{APPENDIX I: Parameters and correspondence to the implementation}\label{sec:implementation}
 
 \subsection{Default parameters}
 
@@ -2591,112 +2733,8 @@ the two drawings & \texttt{cli/Commands.cpp}: \texttt{writeDot},
 \end{tabular}
 \end{center}
 
-\subsection{The debugger agent and the database backend}
 
-The formal model above does not depend on how the tester sees an event, so
-two engineering surfaces added after the definitions only need to be placed
-with respect to it.  The \texttt{gdb-agent} maps a model label to one or more
-gdb breakpoint locations.  A breakpoint stop is the observation, a signal
-stop is a death, and the post-mortem reads the stack and writes a core file.
-At a breakpoint the agent may also run a sequence of gdb commands.  The
-commands see the stopped inferior, so they can inspect or modify its
-variables, and their console output is recorded as a free-text \emph{note}
-beside the observed event in the run log.  The note is evidence, not
-semantics: the tracker ignores it when it updates the belief, the coverage,
-or the verdict.  Several locations may name one label; a location that does
-not resolve is a warning when another location for that label did, which
-accommodates an optimiser that keeps a function and a source line apart.
-
-The run log may live in MariaDB instead of a file.  The schema stores one row
-per named log and one row per run, with the full run JSON beside the
-queryable columns, so replay receives exactly the same data as from a file.
-The \texttt{logs} command lists the named logs, and it deletes one only when
-the URL names that log explicitly; a URL that omits the log has the implicit
-name \texttt{default}, and the command refuses that target.  The formal
-content of a run is unchanged by either backend: the database is storage,
-not an oracle.
-
-\subsection{What is not in this document}
-
-The document defines the model and the exploration heuristic, not the testing
-theory around them.  The plug-in wire protocol, the details of the run-log
-format, the post-mortem machinery, the crash-credibility experiment, the
-temporal-logic open item and the command hooks are described in
-\texttt{journal.md} and \texttt{docs/PLUGIN\_PROTOCOL.md}.  The publication is intentionally
-implementation-faithful: the defaults and the edge cases quoted here are the
-ones in the source at \texttt{v0.1.4}.  If a definition here and the code ever
-disagree, the code is the ground truth and this document should be corrected.
-
-\section{A personal comment}
-
-As early as 1983 I joined the notorious Digital Systems Lab at
-Helsinki University of Technology. I learned the secrets of Petri
-nets, especially those related with reachability graph generation.
-
-In 2001-2002, I spent a year as chief technology officer and architect
-at Conformiq, a startup, where we started to build a model-based
-tester based on UML state charts. In 2002-2013, I acted as a software
-tester at Solid (an acquisition by IBM in 2006). I hardcoded a crude
-predecessor of \texttt{eggembt} in C language as a test of a fault
-tolerant commit protocol in a database engine. That particular test,
-inventively called \texttt{tnormal}, managed to help find tens of
-bugs, especially when being run as the core of an integration test,
-where the application was being "bombed" by other, more traditional,
-tests.
-
-For years, the idea of of specification coverage stayed with me. Half
-of the time I thought genetic algorithms might be the silver bullet
-but somehow they did not quite fit the bill. Eventually I came up with the
-idea of employing ant colony optimization instead.
-
-A year ago I became a pensioneer, and wrote up a list of things I
-still wanted to do. This project was the second on the list. I
-estimated the time required to build \texttt{eggembt} as two years; I
-knew I could concentrate on programming mere two hours a day perhaps,
-and that would be on a good day. It felt a wee bit desperate and
-improbable. As it happens, the idea of using artificial intelligence
-came up. I wrote in a Claude prompt, {\em "Write a program, which uses
-  Petri nets with inhibitors as a specification, and uses its
-  reachability graph to run tests against a SUT ..."} Right now, as of
-writing this paragraph, it has taken less than a month, and the
-program and its documentation are "almost" ready. My cup runneth over.
-
-I wish to heartily thank Leo Ojala, Timo Tuuliniemi, Esa Montonen, Markus
-Lindqvist, Heikki Tuominen, Erkki Ruohtula, Antti Valmari, Keijo
-Heljanko, Juha Viskari, Antti Laine, Antti Huima, and Tero Jyrinki for
-their different, often unintended, contributions to my individual progress.
-
-\section{Conclusion}
-
-We have given a compact mathematical account of the two layers that
-make \texttt{eggembt} more than a random walk: a typed, weighted,
-bounded Petri net with target annotations, and a lazily explored
-reachability graph; and an ant colony whose edge weights combine
-attractive pheromone, repellent pheromone, a static off-target region,
-novelty and an optional trace-suffix memory.  The off-target region is
-the set of expanded markings from which no target, sought fault, or
-unknown territory is reachable; it is reward-inaccessible and closed
-under successors, and its incoming edges carry a fixed repulsion.  The
-suggester then turns the colony's learned channels into a one-step
-score for the live system under test.  The definitions are deliberately small enough
-to check against the implementation, and every symbol has a named
-counterpart in the source.
-
-The results are promising. The ants' pheromones do improve the rate of
-achieving an acceptable specification coverage. (To be exact, we are
-talking about the coverage of the reachability graph of the Petri net
-specification.) Attaching truncated trace information, i.e. memory, to
-each marking further sharpens the pheromone effect. Our semantical
-attributes, such as target markings, milestones, etc.~also give a
-definite edge. Error markings, and detected SUT problems, even
-crashes, do not prevent the testing the rest of the system. Overall,
-our approach drafts a model-based testing process, which can be
-convincingly integrated into real world software development.
-
-\bibliographystyle{plain}
-\bibliography{references}
-
-\section{APPENDIX I: Proof of origin and time of origin}
+\section{APPENDIX II: Proof of origin and time of origin}
 
 {\tt
 {\small

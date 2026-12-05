@@ -193,6 +193,7 @@ the campaign (three aborted runs in a row by default).
 | `seq`   | no       | event number within the run, starting at 0, increasing by one for every event; an `ack` names it |
 | `sync`  | no       | `true`: the agent is holding the SUT at this event until the `ack` for this `seq` arrives |
 | `note`  | no       | free text recorded with the event: the agent's evidence, never interpreted by the tracker |
+| `crash_kind` | no  | on a `died` event, a machine-readable category: `segfault`, `abort`, `bus-error`, `illegal-instruction`, `floating-point-exception`, `bad-system-call`, `signal`, `normal-exit`, or `other` |
 
 An agent that holds the SUT sends `seq` on every event of the run, so the
 tracker and the agent number the stream the same way; the second line above is
@@ -205,10 +206,13 @@ A `died` event is a report of the SUT's own death, not a transition: send
 exactly one, then no further events for the run. Put the kind of death in the
 label, as precisely as you know it; the `gdb-agent`, for example, sends
 `SIGSEGV (Segmentation fault)` for a signal and `process exited with code N`
-for a normal exit. The note is the place for the full evidence. A normal exit
-and an exit by signal are different deaths, and an unrecognised stop reason
-should still become `died` rather than silence, because a death that is never
-reported looks like a hung SUT until a timeout fires.
+for a normal exit. The label is the human-readable record; `crash_kind` is
+the machine-readable category a report can group by, and an agent that does
+not classify its deaths leaves it out. The note is the place for the full
+evidence. A normal exit and an exit by signal are different deaths, and an
+unrecognised stop reason should still become `died` rather than silence,
+because a death that is never reported looks like a hung SUT until a timeout
+fires.
 
 Rules that matter more than the fields:
 

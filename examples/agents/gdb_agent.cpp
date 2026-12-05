@@ -658,6 +658,30 @@ bool validLabel(const std::string &label)
     return true;
 }
 
+// DeepSeek V4.1 Flash: the structured death category (v0.1.5 item 3). The
+// label stays human-readable; this field lets a JSON consumer group crashes
+// without parsing it. A signal we do not name keeps the generic "signal".
+std::string crashKindOf(const std::string &reason, const std::string &signal)
+{
+    if (reason == "exited-normally" || reason == "exited")
+        return "normal-exit";
+    if (reason != "signal-received" && reason != "exited-signalled")
+        return "other";
+    if (signal == "SIGSEGV")
+        return "segfault";
+    if (signal == "SIGABRT")
+        return "abort";
+    if (signal == "SIGBUS")
+        return "bus-error";
+    if (signal == "SIGILL")
+        return "illegal-instruction";
+    if (signal == "SIGFPE")
+        return "floating-point-exception";
+    if (signal == "SIGSYS")
+        return "bad-system-call";
+    return "signal";
+}
+
 class GdbAgent : public ISutPlugin {
 public:
     explicit GdbAgent(Options options) : opt_(std::move(options)) {}
@@ -1061,7 +1085,8 @@ private:
                 std::lock_guard<std::mutex> lock(mutex_);
                 dead_ = true;
             }
-            push(EventKind::Died, signal.empty() ? std::string("signal") : signalText(), deathNote());
+            push(EventKind::Died, signal.empty() ? std::string("signal") : signalText(),
+                 deathNote(), crashKindOf(reason, signal));
             return;
         }
         if (reason == "exited-normally" || reason == "exited") {
@@ -1070,7 +1095,8 @@ private:
                 dead_ = true;
             }
             push(EventKind::Died,
-                 "process exited" + (code >= 0 ? " with code " + std::to_string(code) : ""), deathNote());
+                 "process exited" + (code >= 0 ? " with code " + std::to_string(code) : ""),
+                 deathNote(), crashKindOf(reason, signal));
             return;
         }
         if (reason == "exited-signalled") {
@@ -1081,7 +1107,7 @@ private:
             push(EventKind::Died,
                  signal.empty() ? std::string("process exited on a signal")
                                 : "process exited on " + signalText(),
-                 deathNote());
+                 deathNote(), crashKindOf(reason, signal));
             return;
         }
         // Any other stop reason is still a death: do not leave the session
@@ -1090,7 +1116,7 @@ private:
             std::lock_guard<std::mutex> lock(mutex_);
             dead_ = true;
         }
-        push(EventKind::Died, "gdb stop: " + reason, deathNote());
+        push(EventKind::Died, "gdb stop: " + reason, deathNote(), crashKindOf(reason, signal));
     }
 
     // The one thread that issues -exec-continue. Keeping every resume here
@@ -1152,7 +1178,8 @@ private:
         }
     }
 
-    void push(EventKind kind, const std::string &label, const std::string &note = {})
+    void push(EventKind kind, const std::string &label, const std::string &note = {},
+              const std::string &crashKind = {})
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (opt_.debug)
@@ -1161,7 +1188,7 @@ private:
                          static_cast<void *>(events_), static_cast<long long>(stamp()));
         if (!events_ || (kind != EventKind::Died && !runActive_))
             return;
-        events_->push(SutEvent{kind, label, stamp(), note});
+        events_->push(SutEvent{kind, label, stamp(), note, crashKind});
         lastEvent_ = std::chrono::steady_clock::now();
         quiescentSent_ = false;
     }

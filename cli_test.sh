@@ -54,7 +54,7 @@ hasnt() { ! grep -q -- "$1" "$TMP/out" || fail "output unexpectedly has \"$1\"";
 
 begin version
 # DeepSeek V4.1 Flash: the version follows the git branch (doku section 20).
-run 0 "$EGGEMBT" version && has "^eggembt v0[.]1[.]4$"
+run 0 "$EGGEMBT" version && has "^eggembt v0[.]1[.]5$"
 
 # GLM-5.3-Flash: the credits, byte for byte as Egge asked for them.
 begin credits
@@ -72,6 +72,45 @@ run 0 "$EGGEMBT" help run && has "eggembt run MODEL" && has "--simulate" && has 
 run 0 "$EGGEMBT" help export && has "standard PNML"
 run 0 "$EGGEMBT" help import && has "eggembt JSON"  # DeepSeek V4.1 Flash
 run 0 "$EGGEMBT" run --help && has "--livelock-timeout"
+
+begin help-width
+# DeepSeek V4.1 Flash: the 79-column promise is a regression guard (v0.1.5
+# item 1). The bare listing names the commands, so a command added later is
+# covered without editing this list. The wrapper is easy to break with a long
+# option; the offending command and line are named.
+run 0 "$EGGEMBT" help
+cp "$TMP/out" "$TMP/help-main.txt"
+for cmd in help $(sed -n 's/^  \([a-z][a-z-]*\) .*/\1/p' "$TMP/help-main.txt"); do
+    run 0 "$EGGEMBT" help "$cmd" || continue
+    if ! awk 'length($0) > 79 {
+                  printf "line %d has %d columns: %s\n", NR, length($0), $0;
+                  bad = 1
+              }
+              END { exit bad }' "$TMP/out"; then
+        fail "help $cmd exceeds 79 columns"
+    fi
+done
+
+begin tty-width
+# The same promise for ordinary terminal output, where the hard-wrap guard
+# runs only on a TTY. script(1) supplies the pty; the test skips cleanly on a
+# system without it. The carriage returns script adds are stripped first.
+if command -v script >/dev/null 2>&1; then
+    for spec in "check $ELEVATOR" "run $DRINKS --simulate --quiescence 40"; do
+        # shellcheck disable=SC2086
+        script -qec "$EGGEMBT $spec --no-color" /dev/null >"$TMP/tty.out" 2>&1
+        tr -d '\r' <"$TMP/tty.out" >"$TMP/tty-clean.out"
+        if ! awk 'length($0) > 79 {
+                      printf "line %d has %d columns: %s\n", NR, length($0), $0;
+                      bad = 1
+                  }
+                  END { exit bad }' "$TMP/tty-clean.out"; then
+            fail "TTY output of '$spec' exceeds 79 columns"
+        fi
+    done
+else
+    echo "skipped: script(1) not available"
+fi
 
 begin usage-errors
 run 2 "$EGGEMBT" && has "Usage:"
@@ -595,6 +634,16 @@ run 0 "$EGGEMBT" report "$DRINKS" --log "$TMP/runs.jsonl" \
 run 2 "$EGGEMBT" run "$ELEVATOR" --simulate --log "$TMP/runs.jsonl" && has "different model"
 run 2 "$EGGEMBT" report "$ELEVATOR" --log "$TMP/runs.jsonl" && has "different model"
 run 2 "$EGGEMBT" report "$DRINKS" --log "$TMP/missing.jsonl" && has "cannot open"
+# DeepSeek V4.1 Flash: the file log's own transition statistics, no database
+# (v0.1.5 item 1). The simulated SUT gives both split intervals, and the JSON
+# carries the same aggregates as the table.
+run 0 "$EGGEMBT" report "$DRINKS" --log "$TMP/runs.jsonl" --transitions \
+    --json "$TMP/runs-transitions.json" \
+    && has "Transition statistics" && has "Timing split" && has "coin.insert"
+grep -q '"in_out_measured":[1-9]' "$TMP/runs-transitions.json" \
+    || fail "the file-log statistics lack the input-to-output count"
+grep -q '"e2e_measured":[1-9]' "$TMP/runs-transitions.json" \
+    || fail "the file-log statistics lack the end-to-end count"
 
 begin agent-as-child-process
 run 0 "$EGGEMBT" run "$DRINKS" --agent "$EGGEMBT agent-sim $DRINKS" --quiescence 40 && has "eggembt-agent-sim" && has "coverage complete" && has "transitions  6 of 6"

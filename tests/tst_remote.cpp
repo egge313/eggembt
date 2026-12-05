@@ -227,6 +227,19 @@ static void testProtocolRoundTrips()
         CHECK(b.note == m.note);
     }
     {
+        // DeepSeek V4.1 Flash: the structured death category travels beside
+        // the human label (v0.1.5 item 3).
+        ProtocolMessage m;
+        m.type = T::Event;
+        m.kind = EventKind::Died;
+        m.label = "SIGSEGV (Segmentation fault)";
+        m.crashKind = "segfault";
+        m.timestampMs = 77;
+        const ProtocolMessage b = roundTrip(m);
+        CHECK(b.kind == EventKind::Died && b.label == m.label && b.crashKind == "segfault");
+        CHECK(b.timestampMs == 77);
+    }
+    {
         ProtocolMessage m;
         m.type = T::Event;
         m.kind = EventKind::Quiescent;  // no label needed

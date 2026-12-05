@@ -111,6 +111,9 @@ struct PumpResult {
     // offered/taken statistics). Meaningful when processed > 0.
     EventKind lastKind = EventKind::Observed;
     std::string lastLabel;
+    // DeepSeek V4.1 Flash: the structured death category of the last event
+    // (v0.1.5 item 3), empty for every non-death and unclassified death.
+    std::string lastCrashKind;
 
     // DeepSeek V4.1 Flash: the last processed event is a synchronized one the
     // producer holds the SUT at: the caller acknowledges it (with
@@ -122,7 +125,11 @@ struct PumpResult {
 // Feeds queued events to the tracker, in order, until the queue is empty,
 // `max` events were processed, or an event ends the run. Call it on the
 // tracker's thread. A Preempted stimulus does not end a run.
+// DeepSeek V4.1 Flash: `receivedAtMs` is the tester-side monotonic time of
+// this pump, passed to every event it feeds; -1 keeps the end-to-end interval
+// unmeasured (v0.1.5 item 1).
 PumpResult pumpEvents(EventQueue &queue, BeliefTracker &tracker,
-                      std::size_t max = static_cast<std::size_t>(-1));
+                      std::size_t max = static_cast<std::size_t>(-1),
+                      std::int64_t receivedAtMs = -1);
 
 }  // namespace pn

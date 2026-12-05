@@ -780,3 +780,76 @@ untouched. The remaining gap is the automated regression test suggested above:
 a `cli_test.sh` scenario can run the commands through `script -qec` when
 `script` is available and skip otherwise. The manual pseudo-terminal scan is
 clean, but it is still a review habit rather than a guard.
+
+## Follow-up: v0.1.5 closes the important queue
+
+The four important suggestions from the v0.1.4 review are implemented:
+`report --transitions` for file logs, the 79-column regression test, the split
+between firing time and transport time, and the structured crash kind. The
+timing round-trip test is in `tst_runlogio.cpp`. What follows is the next
+round, not a reopening of those items.
+
+## IMPORTANT: aggregate crash kinds in the campaign report
+
+The run report and the JSON now carry `crash_kind`, but the campaign summary
+still lists runs one by one. Add a small table grouped by kind (attempts,
+crashes, first run, last run) to the console and a `crashes` object to
+`--json`, so a fixed build can be compared with an unfixed one without a
+script over the run array. The database already has the column; the campaign
+path should use it.
+
+## IMPORTANT: compare the split intervals across agents and builds
+
+The input-to-output interval is the only view that excludes tester transport,
+so it is the right number for comparing two agent implementations or two SUT
+builds. The run log does not record which agent produced it, so the comparison
+has to be done by hand. Add the agent command line (redacted like a MariaDB
+password) to the log header, then let `compare` show the split means side by
+side. Keep the upper bound as the default view for continuity.
+
+## Calibrate quiescence from the measured intervals
+
+A SUT whose output takes longer than the campaign's quiescence is read as
+silent, and the run can end in a false quiescence. The end-to-end interval now
+measures exactly that path. `report` can warn when a measured interval exceeds
+the quiescence recorded for the campaign, and the campaign can suggest a
+larger value from a pilot run. Store the quiescence in the log header so the
+check does not depend on the command line being remembered.
+
+## Consider a schema version for MariaDB
+
+The migration uses `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`, which is
+MariaDB syntax and not portable to MySQL. The tool is MariaDB-only, so this is
+not a bug, but the schema has no version marker. Add `schema_version` to
+`eggembt_logs`, write it on creation, and let a reader refuse a future version
+with a clear message instead of discovering a missing column later. This also
+gives the fallback path a date.
+
+## Smaller notes
+
+- The crash-kind vocabulary lives in the gdb agent, the protocol document, and
+  the user document. Put the canonical strings in one header constant and add
+  a unit test that every value survives the protocol and the log.
+- `durationMs` now names one of three intervals. Keep the JSON key for old
+  readers, but document it as the event-to-event upper bound everywhere,
+  including the C++ field comment.
+- `tty-width` checks `check` and `run`. Add `report`, `campaign`, `diff`,
+  `compare`, `credits`, and `explore` once a cheap fixture exists for each;
+  the fold is shared, but the table shapes are not.
+- The help-width test extracts commands with `sed` from the bare listing. A
+  command whose summary wraps before its name would be missed. A hidden
+  `--list-commands` would make the guard independent of the formatting.
+- The gdb agent maps `SIGTERM` and `SIGKILL` to `signal`. Say in the run report
+  that an external kill is not necessarily a SUT fault, so a crash count is
+  not read as a defect count.
+- The long-running conclusion rests on one seed per configuration. Run three
+  seeds per configuration before treating the ranking as stable, and record
+  the per-seed spread beside the means.
+
+## Bottom line
+
+v0.1.5 is mechanically complete: 21 CTest entries, 334 unit tests, 59 CLI
+scenarios, 14 database checks, and a 46-page publication. The remaining risks
+are the single-seed tuning conclusion, the ease of misreading the three timing
+flags, the MariaDB-only migration syntax, and the duplicated crash-kind
+vocabulary. None of them blocks this release.

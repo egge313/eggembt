@@ -189,6 +189,96 @@ struct TstRunLogIO {
         T_COMPARE(back.outcome, RunOutcome::Deviation);
     }
 
+    // DeepSeek V4.1 Flash: the timing split and the crash category survive
+    // the log (v0.1.5 items 1 and 3), and the shared aggregation counts each
+    // interval with its own measured flag.
+    void timingSplitAndCrashKindRoundTrip()
+    {
+        TempDir dir;
+        const std::string path = dir.filePath("timing.jsonl");
+
+        PersistedRun run;
+        run.initialMarking = "start";
+        run.transitions = {"open_cmd", "close_cmd"};
+        run.outcome = RunOutcome::SutCrashed;
+        run.detail = "SIGSEGV (Segmentation fault)";
+        run.crashKind = "segfault";
+        run.timings.push_back({"open_cmd", 120, true, 80, true, 150, true});
+        run.timings.push_back({"close_cmd", 0, false, 0, false, 0, false});
+        run.events = {SutEvent{EventKind::Died, "SIGSEGV (Segmentation fault)", 10, {}, "segfault"}};
+
+        RunLogWriter w;
+        std::string err;
+        T_VERIFY2(w.open(path, "c0de", &err), minitest::cstr(err));
+        T_VERIFY2(w.append(run, &err), minitest::cstr(err));
+        w.close();
+
+        const RunLogReadResult r = readRunLog(path);
+        T_VERIFY2(r.ok, minitest::cstr(r.error));
+        T_COMPARE(r.contents.runs.size(), std::size_t(1));
+        const PersistedRun &back = r.contents.runs[0];
+        T_COMPARE(back.crashKind, std::string("segfault"));
+        T_COMPARE(back.events.size(), std::size_t(1));
+        T_COMPARE(back.events[0].crashKind, std::string("segfault"));
+        T_COMPARE(back.timings.size(), std::size_t(2));
+        T_COMPARE(back.timings[0].durationMs, std::uint64_t(120));
+        T_VERIFY(back.timings[0].measured);
+        T_COMPARE(back.timings[0].inputToOutputMs, std::uint64_t(80));
+        T_VERIFY(back.timings[0].inputToOutputMeasured);
+        T_COMPARE(back.timings[0].endToEndMs, std::uint64_t(150));
+        T_VERIFY(back.timings[0].endToEndMeasured);
+        T_VERIFY(!back.timings[1].measured);
+        T_VERIFY(!back.timings[1].inputToOutputMeasured);
+        T_VERIFY(!back.timings[1].endToEndMeasured);
+
+        const TransitionStatsResult stats = transitionStatsFromRuns(r.contents.runs);
+        T_VERIFY2(stats.ok, minitest::cstr(stats.error));
+        T_COMPARE(stats.stats.size(), std::size_t(2));
+        const TransitionStat *open = nullptr;
+        const TransitionStat *close = nullptr;
+        for (const TransitionStat &s : stats.stats) {
+            if (s.transition == "open_cmd")
+                open = &s;
+            if (s.transition == "close_cmd")
+                close = &s;
+        }
+        T_VERIFY(open != nullptr && close != nullptr);
+        if (open && close) {
+            T_COMPARE(open->visits, 1ull);
+            T_COMPARE(open->measured, 1ull);
+            T_COMPARE(open->totalMs, 120ull);
+            T_COMPARE(open->inputMeasured, 1ull);
+            T_COMPARE(open->inputTotalMs, 80ull);
+            T_COMPARE(open->endMeasured, 1ull);
+            T_COMPARE(open->endTotalMs, 150ull);
+            T_COMPARE(close->visits, 1ull);
+            T_COMPARE(close->measured, 0ull);
+            T_COMPARE(close->inputMeasured, 0ull);
+            T_COMPARE(close->endMeasured, 0ull);
+        }
+    }
+
+    // DeepSeek V4.1 Flash: a log written before the split (v0.1.4) has only
+    // the event-to-event interval; it loads with the split unmeasured.
+    void oldLogWithoutSplitFieldsLoads()
+    {
+        TempDir dir;
+        dir.append("old.jsonl",
+                   "{\"type\":\"header\",\"format\":\"eggembt-runlog\",\"version\":1,\"graph\":\"old\"}\n"
+                   "{\"type\":\"run\",\"initial\":\"start\",\"steps\":[\"go\"],"
+                   "\"outcome\":\"completed\",\"timings\":[{\"transition\":\"go\",\"ms\":5}]}\n");
+        const RunLogReadResult r = readRunLog(dir.filePath("old.jsonl"));
+        T_VERIFY2(r.ok, minitest::cstr(r.error));
+        T_COMPARE(r.contents.runs.size(), std::size_t(1));
+        const PersistedRun &run = r.contents.runs[0];
+        T_COMPARE(run.timings.size(), std::size_t(1));
+        T_COMPARE(run.timings[0].durationMs, std::uint64_t(5));
+        T_VERIFY(run.timings[0].measured);
+        T_VERIFY(!run.timings[0].inputToOutputMeasured);
+        T_VERIFY(!run.timings[0].endToEndMeasured);
+        T_COMPARE(run.crashKind, std::string());
+    }
+
     void appendsAcrossSessions()
     {
         TempDir dir;
@@ -520,6 +610,8 @@ int main()
     T_RUN(TstRunLogIO, roundTrip);
     T_RUN(TstRunLogIO, hookRunsRoundTrip);  // GLM-5.3-Flash
     T_RUN(TstRunLogIO, eventRunsRoundTrip);
+    T_RUN(TstRunLogIO, timingSplitAndCrashKindRoundTrip);  // DeepSeek V4.1 Flash
+    T_RUN(TstRunLogIO, oldLogWithoutSplitFieldsLoads);     // DeepSeek V4.1 Flash
     T_RUN(TstRunLogIO, appendsAcrossSessions);
     T_RUN(TstRunLogIO, refusesLogOfAnotherModel);
     T_RUN(TstRunLogIO, toleratesTruncatedLastLine);

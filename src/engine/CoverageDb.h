@@ -62,16 +62,29 @@ struct RunStep {
 };
 
 // DeepSeek V4.1 Flash: one certainly credited transition visit and how long
-// the event interval that carried it lasted (v0.1.4 item 5). `measured` is
-// false when the visit was credited without an event clock (a silent step
-// resolved only by a settle, a replay, or the first event of a run). The
-// duration is the interval between the event that last moved the SUT and the
-// event that identified this step, so it includes transport and timer grain;
-// it is an upper bound on the firing time, not a profiler sample.
+// the event interval that carried it lasted (v0.1.4 item 5). `durationMs` is
+// the interval between the event that last moved the SUT and the event that
+// identified this step, so it includes transport and timer grain; it is an
+// upper bound on the firing time, not a profiler sample. `measured` is false
+// when the visit was credited without an event clock (a silent step resolved
+// only by a settle, a replay, or the first event of a run).
+//
+// v0.1.5 splits the interval (TODO item 1, the timing suggestion):
+// `inputToOutputMs` runs between the agent's capture of the Stimulated event
+// and its capture of the identifying Observed event, so it excludes the
+// tester-to-agent and agent-to-tester transport but keeps the SUT's own time.
+// `endToEndMs` runs on the tester's clock from the send of the input to the
+// processing of the identifying event, so it includes both transports and the
+// scheduling around them. Each has its own measured flag because a spontaneous
+// output has no input to start from, and a replay has no tester send time.
 struct TransitionTiming {
     TransitionIndex transition = kNoTransition;
     std::uint64_t durationMs = 0;
     bool measured = false;
+    std::uint64_t inputToOutputMs = 0;
+    bool inputToOutputMeasured = false;
+    std::uint64_t endToEndMs = 0;
+    bool endToEndMeasured = false;
 };
 
 // A post-mortem collected during a run.
@@ -139,6 +152,12 @@ struct RunRecord {
     // recording alone cannot re-derive it -- the belief at the death is not
     // recorded -- so it travels with the run for the rebuild's parity.
     std::string crashAttribution;
+
+    // DeepSeek V4.1 Flash: the structured death category of a spontaneous
+    // crash (v0.1.5 item 3), e.g. "segfault" or "normal-exit". Empty when the
+    // run did not end in a Died event or the agent did not classify it. The
+    // human label stays in `detail`; this field is what a consumer groups by.
+    std::string crashKind;
 
     // GLM-5.3-Flash: the crash attempts this run counted, as their entry keys
     // in counting order (transition entries may repeat: one key per definite
@@ -211,7 +230,7 @@ public:
     // replays pass nothing, live callers pass the event interval.
     bool step(EdgeId edge, std::uint64_t durationMs = 0, bool measured = false);
 
-    void endRun(RunOutcome outcome, std::string detail = {});
+    void endRun(RunOutcome outcome, std::string detail = {}, std::string crashKind = {});
 
     // Attaches a post-mortem to the open run at the current step. If the
     // current state is an error marking it also counts toward that marking's
@@ -246,8 +265,12 @@ public:
     // creditTransition (used for observed events whose edge is ambiguous
     // but whose transition is certain).
     void creditDefinite(StateId state, EdgeId via, bool countTransition = true,
-                        std::uint64_t durationMs = 0, bool measured = false);
-    void creditTransition(TransitionIndex t, std::uint64_t durationMs = 0, bool measured = false);
+                        std::uint64_t durationMs = 0, bool measured = false,
+                        std::uint64_t inputToOutputMs = 0, bool inputToOutputMeasured = false,
+                        std::uint64_t endToEndMs = 0, bool endToEndMeasured = false);
+    void creditTransition(TransitionIndex t, std::uint64_t durationMs = 0, bool measured = false,
+                          std::uint64_t inputToOutputMs = 0, bool inputToOutputMeasured = false,
+                          std::uint64_t endToEndMs = 0, bool endToEndMeasured = false);
 
     // Visits that lie on some but not all paths consistent with the observations.
     void addAmbiguousState(StateId s);

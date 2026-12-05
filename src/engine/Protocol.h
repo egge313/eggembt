@@ -76,6 +76,9 @@ struct ProtocolMessage {
     EventKind kind = EventKind::Observed;
     std::string label;          // event, stimulate
     std::string note;           // event: optional agent annotation, recorded but not interpreted
+    // DeepSeek V4.1 Flash: optional structured death category on a Died event
+    // (v0.1.5 item 3); unknown values travel untouched.
+    std::string crashKind;
     std::int64_t timestampMs = 0;
     // DeepSeek V4.1 Flash: per-run event number (0, 1, 2, ...), and whether the
     // agent is holding the SUT at this event until an ack for this number.

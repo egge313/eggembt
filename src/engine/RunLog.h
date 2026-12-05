@@ -30,8 +30,14 @@ namespace pn {
 // graphs; the duration is the event interval described at TransitionTiming.
 struct PersistedTransitionTiming {
     std::string transition;
-    std::uint64_t durationMs = 0;
+    std::uint64_t durationMs = 0;       // event-to-event upper bound
     bool measured = false;
+    // DeepSeek V4.1 Flash: the split intervals (v0.1.5 item 1). Input-to-output
+    // runs on the agent's clock; end-to-end on the tester's clock.
+    std::uint64_t inputToOutputMs = 0;
+    bool inputToOutputMeasured = false;
+    std::uint64_t endToEndMs = 0;
+    bool endToEndMeasured = false;
 };
 
 struct PersistedRun {
@@ -53,6 +59,11 @@ struct PersistedRun {
     // belief at the death is not recorded -- so it travels with the run for
     // the rebuild's parity.
     std::string crashAttribution;
+
+    // DeepSeek V4.1 Flash: the structured death category of a spontaneous
+    // crash (v0.1.5 item 3), e.g. "segfault". It travels with the run so a
+    // report from the log can group crashes without parsing the label.
+    std::string crashKind;
 
     // GLM-5.3-Flash: the crash attempts this run counted, as their entry keys
     // in counting order. The settle timing of the recorded steps cannot be

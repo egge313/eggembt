@@ -68,6 +68,12 @@
 // testing-strategy and testing-semantics chapters, the run-time outcome
 // renamed from deadlock to quiescence, and help output capped at 79 columns
 // (journal §52).
+//
+// v0.1.5 (4 December 2026): transition statistics for file logs
+// (`report --transitions`), the firing interval split into input-to-output
+// and end-to-end parts, structured crash categories in the protocol and the
+// run log, the long-running campaign analysis, and a 79-column regression
+// test (journal §54).
 #pragma once
 
-#define EGGEMBT_VERSION "v0.1.4"
+#define EGGEMBT_VERSION "v0.1.5"

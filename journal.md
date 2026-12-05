@@ -4275,3 +4275,111 @@ suite still passes 21/21, with the same 332 unit tests, 57 CLI scenarios, and
 13 MariaDB checks; the existing tests capture without a terminal and therefore
 see exactly the old output. `README.md` and `userdoc.md` now state the scope
 of the promise and the machine-output exceptions.
+
+## 54. Update: 4 December 2026 (DeepSeek V4.1 Flash)
+
+### The important suggestions
+
+`TODO.md` asked for the AI suggestions marked important. Four were
+implementation work: file-log transition statistics, a 79-column regression
+test, a split of firing time from transport time, and a structured death
+category. All four are in.
+
+`report MODEL --log FILE --transitions` now aggregates the file log's
+`timings` with `transitionStatsFromRuns()`, the same function the MariaDB
+reader uses. `logs URL --transitions` and `report --transitions` share the
+table printer and the JSON builder, so the two views cannot drift. The console
+keeps the v0.1.4 upper-bound table and adds a "Timing split" table with the
+input-to-output and end-to-end means. `--json` carries the aggregates as
+`in_out_*` and `e2e_*`. The CLI scenario `run-log-continues-and-reports`
+checks the table, the split counts, and the JSON; the MariaDB check
+`database-report-transitions` compares the `"transitions"` array of `report`
+and `logs` over the same runs byte for byte and verifies that the new columns
+are populated.
+
+The timing split follows the event path. `PersistedTransitionTiming` keeps
+`durationMs` as the event-to-event upper bound and adds `inputToOutputMs` and
+`endToEndMs`, each with its own measured flag. `BeliefTracker` opens the
+input-to-output interval on an accepted stimulus and consumes the tester's
+send note even when the stimulus is preempted, so the queue's send matching
+stays aligned; `Session` records the send time. A spontaneous output has no
+input-to-output interval and a replay has no end-to-end interval, so the flags
+are independent rather than one "measured" bit. The run log writes `in_out_ms`
+and `e2e_ms` only when measured; a v0.1.4 log without them loads with both
+unmeasured. The MariaDB schema adds `input_*` and `end_*` columns with
+`ALTER TABLE ... ADD COLUMN IF NOT EXISTS`; readers test for the columns and
+fall back to the old `eggembt_transitions` shape, so an existing database
+stays readable.
+
+A death now has a machine-readable category. `SutEvent` and `PersistedRun`
+carry `crashKind`; the protocol's `event` message accepts `crash_kind`; the
+run report, run log, JSON (`crash_kind`), and MariaDB
+(`eggembt_runs.crash_kind`) carry it. The canonical values are `segfault`,
+`abort`, `bus-error`, `illegal-instruction`, `floating-point-exception`,
+`bad-system-call`, `signal`, `normal-exit`, and `other`. The gdb agent maps
+`exited-normally` to `normal-exit`, the five named signals to their
+categories, any other signal death to `signal`, and anything it does not
+recognise to `other`. The console prints the kind in brackets after the
+outcome, while the label keeps the human-readable `SIGSEGV (Segmentation
+fault)` text. An agent that leaves the field out is not an error: the field is
+simply empty.
+
+The width test is now a guard rather than a review habit. `help-width` parses
+the command list from bare `eggembt help`, runs `help COMMAND` for each, and
+fails on a line longer than 79 columns. `tty-width` uses `script -qec` for
+`check` and `run`, strips the carriage returns, and checks the terminal fold;
+it announces a skip when `script(1)` is absent. The test found no current
+violation, which is the point: it will catch the next long option or table
+row.
+
+### The long-running campaign
+
+The long-running model has 32,252 reachable markings and 43,002 edges; its
+agent (`both-fixed`) never crashes. Four campaigns each ran for 120 seconds
+with `--goal-priority coverage`, `--max-runs 200`, and `--quiescence 40`:
+
+| campaign | runs | markings | edges | transitions | events/s |
+|----------|------|----------|-------|-------------|----------|
+| plain | 55 | 2,044 | 2,203 | 138 | 28.8 |
+| `--tsuffix 4` | 46 | 1,784 | 1,917 | 138 | 24.2 |
+| `--evaporate-between-runs` | 50 | 1,699 | 1,841 | 138 | 25.3 |
+| `--no-ants` | 61 | 1,473 | 1,650 | 108 | 30.8 |
+
+The plain campaign is the best fixed-time configuration: 6.3% of the
+markings, 5.1% of the edges, and all 138 transitions. The T-suffix layer and
+between-run evaporation each reduce the number of runs and the coverage. The
+no-ant campaign completes the most runs and processes the most events per
+second, but covers the least and leaves 30 transitions unseen; without the
+colony, a run is cheaper but explores less. The plain campaign's last ten runs
+still found about 28 new markings per run, so the budget, not saturation,
+ended it. The conclusion for the shipped configuration is to keep the coverage
+priority, the ants, and no T-suffix or between-run evaporation on this model.
+A single seed is still a single sample, so the result is a tuning decision,
+not a statistical claim.
+
+### Tests and documentation
+
+The suite is 21 CTest entries: 19 unit suites with 334 tests, `cli_test.sh`
+with 59 scenarios, and `mariadb_test.sh` with 14 checks. The full run passed
+21/21. The new unit tests are `tst_runlogio`'s
+`timingSplitAndCrashKindRoundTrip` and `oldLogWithoutSplitFieldsLoads`, plus
+the protocol `crash_kind` round trip in `tst_remote`. The CLI gained
+`help-width`, `tty-width`, and the file-log `report --transitions` checks; the
+MariaDB suite gained `database-report-transitions`.
+
+`userdoc.md` documents the split intervals, the crash kind, the schema growth,
+the new `report --transitions` option, the help transcript, and the glossary
+entries. `README.md` gains the v0.1.5 section and the updated synopsis.
+`INSTALL.md` prints `v0.1.5` and the 59-scenario suite.
+`docs/PLUGIN_PROTOCOL.md` documents `crash_kind` and the human-label
+convention. The publication moves to `v0.1.5`, describes the split intervals
+and the crash kind, records the long-running result, and is 46 pages after the
+TeX Live 2025 build (pdflatex, bibtex, two more pdflatex passes; no overfull
+boxes). Egge's uncommitted publication edits, including the appendix placement
+and the widened ioco table, are kept.
+
+### What remains
+
+Egge's review, commit, and push. The backup files, the lock file, the duplicate
+file-server source, `publication/svg-inkscape/`, `temp/`, and
+`contrib/long-running.campaign.jsonl` were not touched.
