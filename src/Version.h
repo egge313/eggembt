@@ -74,6 +74,11 @@
 // and end-to-end parts, structured crash categories in the protocol and the
 // run log, the long-running campaign analysis, and a 79-column regression
 // test (journal §54).
+//
+// v0.1.6 (5 December 2026): the scaled long-running campaign (four times the
+// budget and run limit), the seed-variance analysis and the throughput
+// experiment, and the publication cleaned of internal file references
+// (journal §55).
 #pragma once
 
-#define EGGEMBT_VERSION "v0.1.5"
+#define EGGEMBT_VERSION "v0.1.6"

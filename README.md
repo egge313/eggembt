@@ -5,6 +5,9 @@ The model says what inputs may be sent, what outputs must come back, and what
 constitutes an error; the tool then drives the system (or a simulation of it)
 through test campaigns, watching every event against the model.
 
+The source, the engineering record, and the publication are at
+<https://github.com/egge313/eggembt>.
+
 ```
 eggembt check    MODEL           check a model for errors: deadlocks, livelocks, ...
 eggembt explore  MODEL           explore the reachability graph (--dot for Graphviz)
@@ -1461,10 +1464,70 @@ left 30 transitions uncovered (30.8 events/s): more runs do not compensate
 for weaker per-run exploration. The fresh-state yield of the winning
 configuration was still about 28 markings per run over its last ten runs, so
 the budget, not saturation, ended it. The publication's model list records
-the result.
+the result. The v0.1.6 section below shows that the no-ant comparison is
+seed-sensitive: the default seed's first run is the outlier, and other seeds
+bring the no-ant campaign close to plain at equal run counts.
 
 The suite is 21 CTest entries: 19 unit suites with 334 tests, `cli_test.sh`
 with 59 scenarios, and `mariadb_test.sh` with 14 checks. The product version
 is `v0.1.5` in `src/Version.h`, `cli_test.sh`, `INSTALL.md`,
 `publication/kettunen2026.tex`, and `publication/README.md`; the publication
 is 46 pages, and `journal.md` §54 records the step.
+
+### DeepSeek V4.1 Flash — v0.1.6: the scaled long-running campaign, seed sensitivity, and a clean publication
+
+The long-running campaign was quadrupled to `--max-runs 800 --budget 480s`
+and repeated with three seeds and four configurations: plain, `--tsuffix 4`,
+`--evaporate-between-runs`, and `--no-ants`. The campaigns ran two at a time
+on a four-core desktop, so the absolute event rates are load-dependent; solo
+120-second and 480-second plain controls bracket the effect.
+
+The plain campaign completed 136 runs and reached 4,096 of 32,252 markings
+and 4,497 of 43,002 edges, all 138 transitions, at 17.74 events/s. The
+T-suffix campaign completed 135 runs and reached 4,093 markings and 4,493
+edges; through 134 runs the two were event-for-event identical, and the final
+difference is where the budget cut their last runs. The 120-second ranking
+that put plain above the T-suffix was a run-count artifact: in that wave the
+T-suffix campaign shared the machine with the evaporation campaign. At equal
+run counts the two tie; the T-suffix is aimed at the case where safe and bad
+routes share their recent trace, which this model's repair branches do not.
+
+Evaporation completed 147 runs and reached 4,025 markings and 4,454 edges.
+At equal run counts it is about 10% behind plain in every seed: boundary
+aging keeps a wrong lesson for the whole run, while per-suggestion aging lets
+the colony abandon a repair route that is not paying. The no-ant control is
+the most seed-sensitive result. With the default seed its first run takes 28
+events, follows the clean pipeline, takes `reconcile.skip`, and never enters
+the deep scan; the campaign ends at 3,140 markings and 120 transitions. With
+seed 7 the first run takes 51 events and enters the repair and deep-scan
+branches; at 100 runs it is 23 markings behind its plain counterpart. With
+seed 13 the first run takes 70 events and the campaign ends at 4,698 markings
+and 5,188 edges, the highest final coverage, because it completes 165 runs.
+At equal run counts the non-default no-ant seeds are within about one percent
+of their plain counterparts; the default-seed penalty is a first-run branch
+effect, not a uniform weakness of ant-free guidance. The v0.1.5 claim that
+more no-ant runs do not compensate is therefore corrected: they can
+compensate, but the result depends on the seed.
+
+Two throughput controls separate waiting from work. `--poll 1` completed 154
+runs instead of 136 in the same 480 seconds, 13% more, with an identical
+per-run coverage path; the gain is the shorter event wait, not a different
+choice. The default stays 20ms because 1ms busy-waits and the gain depends
+on the agent and the machine. A solo 480-second plain campaign completed 185
+runs and reached 5,119 markings and 5,667 edges, 36% more runs and 25% more
+coverage than the paired plain campaign. The paired numbers are lower
+bounds; comparisons within a wave remain valid because both campaigns shared
+the load.
+
+The publication was cleaned of internal file references. The model ladder,
+the campaigns, and the implementation symbols are described by their roles,
+not by repository paths; the engineering record is named as a record, not by
+its filename or section numbers. Appendix II is unchanged, including its
+original transcript paths. The article now links to
+<https://github.com/egge313/eggembt>. The draft date is 6 December 2026.
+
+The suite is 21 CTest entries: 19 unit suites with 334 tests, `cli_test.sh`
+with 59 scenarios, and `mariadb_test.sh` with 14 checks. The product version
+is `v0.1.6` in `src/Version.h`, `cli_test.sh`, `INSTALL.md`,
+`publication/kettunen2026.tex`, and `publication/README.md`; the publication
+is 48 pages, and `journal.md` §55 records the step.

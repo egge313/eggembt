@@ -853,3 +853,63 @@ scenarios, 14 database checks, and a 46-page publication. The remaining risks
 are the single-seed tuning conclusion, the ease of misreading the three timing
 flags, the MariaDB-only migration syntax, and the duplicated crash-kind
 vocabulary. None of them blocks this release.
+
+## Follow-up: v0.1.6 answers the seed question
+
+The v0.1.5 suggestion to run three seeds per configuration has been done for
+the long-running model. The result is stronger than expected: the ant
+configurations are stable across seeds at equal run counts (plain 0.5%,
+T-suffix 0.1%, evaporation 2.8% spread), while the no-ant control spans 42%
+because its first run takes a different branch. The default-seed no-ant
+result was an outlier, not a baseline. Future campaign reports should print
+the seed count and the equal-run curve beside the final coverage, not only the
+fixed-time total.
+
+## Make the campaign log a first-class artifact
+
+The scaled experiment needed per-run records from several campaigns. The
+`--log` file already has them, but a campaign that appends to an existing log
+leaves two attempts in one file with no attempt marker; the first attempt and
+the restart can only be separated by the run-number reset. Add a campaign id
+or a session-start record to the log header, and let `report` select one
+attempt. This would also make the combined log a supported input instead of
+a concatenation.
+
+## Report coverage at equal run counts
+
+Fixed-wall-time rankings confound guidance with throughput. Add a `--json`
+summary that includes the cumulative states and edges at a few run counts
+(for example, 50, 100, and the final run), or let `report` compute the curve
+from the run log. The long-running comparison needed a separate script to
+produce the equal-run table; the tool should not hide the distinction between
+"more coverage per run" and "more runs per minute."
+
+## Treat `--poll` as a throughput parameter
+
+`--poll 1` completed 13% more runs in the same budget with an identical
+per-run path. The default 20ms is a compromise between latency and CPU use.
+Document the trade-off in `help campaign`, and consider a campaign summary
+line that reports the mean event wait so a user can see when polling is the
+bottleneck. Do not change the default without measuring the agent's CPU cost.
+
+## Keep the no-ant control multi-seed in the documentation
+
+The v0.1.5 README and journal both read the default-seed no-ant campaign as a
+general result. The v0.1.6 section corrects it, but the older text remains.
+A short pointer at the old claim is enough; do not rewrite history. For the
+next model, run the no-ant control with at least three seeds before drawing a
+conclusion about the colony.
+
+## Smaller notes
+
+- The 480-second campaign is still budget-limited: the last ten runs found
+  about 20 new markings per run. A saturation experiment needs a longer
+  budget or a smaller model, not a larger `--max-runs`.
+- The solo 480-second campaign completed 185 runs against the paired 136.
+  Report whether a campaign ran alone or shared the machine; the event rate
+  is not portable.
+- The first run's branch explains much of the no-ant spread. A `--trace`
+  view of the first run would make that visible without a separate analysis.
+- The publication's Appendix II transcript still contains repository paths
+  by design. Keep the body free of them; the appendix is a historical
+  record.

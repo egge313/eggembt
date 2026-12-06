@@ -67,8 +67,8 @@
         \texttt{esa.kettunen@gmx.com}
        }
   
-\date{Draft of 4 December 2026 \\
-  {\texttt{eggembt} version \texttt{v0.1.5}}}
+\date{Draft of 6 December 2026 \\
+  {\texttt{eggembt} version \texttt{v0.1.6}}}
 
 \begin{document}
 
@@ -100,8 +100,8 @@ The final section relates the suggester's score to the colony.  The
 definitions are complemented by pseudo-code for graph generation, ant
 movement, pheromone updates, and event selection.  Every definition is
 taken from the implementation, not invented for the paper; the default
-parameters quoted here are the ones in the source at version
-\texttt{v0.1.5}.
+parameters quoted here are the ones in the implementation at version
+\texttt{v0.1.6}.
 
 The tool is intended merely as a proof of concept but it also has some
 characteristics that show how model-based testing can be integrated into
@@ -162,13 +162,14 @@ and~\ref{sec:offtarget} define targets and the off-target region,
 Section~\ref{sec:aco} defines the colony, Section~\ref{sec:suggester} defines
 the suggester's score, Section~\ref{sec:algorithms} restates the procedures as
 pseudo-code, Section~\ref{sec:application} revisits the campaigns recorded in
-the journal, Section~\ref{sec:strategy} collects the decisions that remain
-with the test architect, Section~\ref{sec:semantics} compares the tool with
-the ioco theory of conformance testing and names what a conformance mode would
-still need, and Section~\ref{sec:implementation} maps symbols to the
-implementation.
-The companion design record, \texttt{journal.md}, contains the engineering
-history and the reasons behind the choices.
+the engineering record, Section~\ref{sec:strategy} collects the decisions that
+remain with the test architect, Section~\ref{sec:semantics} compares the
+tool with the ioco theory of conformance testing and names what a
+conformance mode would still need, and Section~\ref{sec:implementation} maps
+symbols to the implementation.
+The engineering record contains the history and the reasons behind the
+choices.  The implementation, the record, and this document are available at
+\url{https://github.com/egge313/eggembt}.
 
 \subsection{Notation}
 
@@ -1071,7 +1072,7 @@ phase policy \texttt{veto} is the default.
 \end{remark}
 
 \section{Abstract algorithms}\label{sec:algorithms}
-% DeepSeek V4.1 Flash: abstract algorithms requested by Egge (journal §38).
+% DeepSeek V4.1 Flash: abstract algorithms requested by Egge.
 
 The definitions above are declarative.  This section restates them as the four
 procedures a reader needs in order to reproduce a campaign: the lazy
@@ -1467,7 +1468,7 @@ eff(t):
 The definitions above were not written after the fact.  They describe a tool
 that has been run on a ladder of models, from a four-place drink machine to a
 ten-thousand-state product of four communicating machines, and the engineering
-record in \texttt{journal.md} contains the measurements.  This section revisits
+record contains the measurements.  This section revisits
 that record.  It is an application chapter, not a controlled evaluation: the
 models were built to exercise one mechanism at a time, the campaigns are
 deterministic only for a given seed, and the wall-clock numbers belong to the
@@ -1476,27 +1477,27 @@ actually exercised and what the numbers do and do not say.
 
 \subsection{A ladder of models}
 
-The examples shipped with the tool form a deliberate ladder.
+The models shipped with the tool form a deliberate ladder.
 
 \begin{itemize}[leftmargin=2.2em]
-  \item \texttt{examples/drink-machine.json} is the smallest complete model:
+  \item the drink-machine model is the smallest complete model:
         a coin, a drink, a return, and one target marking.  It is the model
         used in the first end-to-end campaign and in the reference agent.
-        The same net is shipped as \texttt{examples/coffee-pnml.pnml}, so the
+        The same net is also available in PNML, so the
         PNML reader can be checked against a JSON model whose behaviour is
         known.
-  \item \texttt{examples/elevator-door.json} adds place bounds, inhibitor
+  \item the elevator-door model adds place bounds, inhibitor
         arcs and a \texttt{covers}-matched error marking (\texttt{jammed})
         whose post-mortem is a snapshot.  It is the smallest model on which
         the belief tracker must distinguish a forbidden marking from an
         ordinary dead end.
-  \item \texttt{examples/atm.json} is the worked example that exercises the
+  \item the ATM model is the worked example that exercises the
         whole toolbox: 22 places, 22 transitions, three initial markings,
         two target markings, an error marking, four error transitions, a
         traced internal announcement, an unpredictable human step, and a
         \texttt{covers} target that requires a real withdrawal.  It is
         discussed below.
-  \item \texttt{examples/pots.json} is the asynchronous example: the Plain
+  \item the POTS model is the asynchronous example: the Plain
         Old Telephone Service split into four processes (subscriber
         signalling incoming and outgoing, call control incoming and
         outgoing), 34 places and 22 transitions, with messages as places
@@ -1504,28 +1505,21 @@ The examples shipped with the tool form a deliberate ladder.
         \texttt{busy}) and two timeout errors.  Its simulated campaign covers
         all 22 transitions in three runs; one transition carries a
         $\mathsf{fixed}$ claim, which is metadata and changes no edge.
-  \item The contributed lock-contention model is
-        \path{contrib/file-server-locks.json}; its agent is
-        \path{examples/agents/file-server-agent.cpp}.  It has 13 places,
+  \item the contributed lock-contention model has 13 places,
         12 transitions, an intentional
         \texttt{fs-hung} deadlock and the good target \texttt{all-done}.  It
         is part of the standard test suite, not of the ladder's argument.
-  \item The long-running pipeline is
-        \path{contrib/long-running.json}; its agent is
-        \path{examples/agents/long-running-agent.cpp}.  It has
+  \item the long-running pipeline model has
         13 stages, each with a clean and a repair variant, an audit
         trail acknowledged at finalisation, and two optional deep-verification
         sweeps behind crash gates.  It has 137 places, 138 transitions,
         $32{,}252$ reachable markings and $43{,}002$ edges, no deadlock and no
-        livelock.  The agent can leave neither gate crashing, only the first,
+        livelock.  Its agent can leave neither gate crashing, only the first,
         or both; the standard suite exercises all three modes and the repaired
-        model is part of the shipped contribution.  A 120-second campaign
-        with \texttt{--goal-priority coverage} reached $2{,}044$ markings and
-        $2{,}203$ edges in 55 runs (6.3\% and 5.1\% of the graph), and the
-        fresh-state yield was still near 30 per run at the end.  The same
-        budget with a T-suffix or with between-run evaporation covered less,
-        so the tuned campaign keeps the plain coverage priority.
-  \item the four-machine ring in \texttt{tests/tst\_comm10k.cpp} is the scale
+        model is part of the shipped contribution.
+        Section~\ref{sec:long-running-scale} scales its coverage campaign and
+        compares four configurations.
+  \item the four-machine ring used by the scale test is the scale
         model: four machines sharing four binary channels, exactly
         $5^4\cdot2^4=10{,}000$ markings and $64{,}000$ edges, with one goal
         and one error marking per machine.  It is used for the run-length
@@ -1534,8 +1528,8 @@ The examples shipped with the tool form a deliberate ladder.
 
 The ladder matters because each model pins a different claim.  A small model
 can make a campaign look better than it is; a large model can hide a
-mechanism in noise.  The journal records both, and the publication quotes the
-small ones only for structure.
+mechanism in noise.  The engineering record contains both, and the publication
+quotes the small ones for structure and the long-running pipeline for scale.
 
 \subsection{The ATM campaign}\label{sec:atm}
 
@@ -1564,9 +1558,9 @@ and dumped.  The PIN input is tagged \texttt{unpredictable}, which keeps the
 catastrophe deposit flat on a way in that measured a human's reaction time.
 
 A campaign with \texttt{--sim-seed 5 --max-runs 45} tells the deterministic
-story recorded in journal \S13: 37 runs, five crash post-mortems (the four
-error transitions, each dumped once, and the swallowed-card marking), the
-error marking hit twice and satisfied, the good target reached at run 37, and
+story recorded in the engineering record: 37 runs, five crash post-mortems
+(the four error transitions, each dumped once, and the swallowed-card marking),
+the error marking hit twice and satisfied, the good target reached at run 37, and
 the three initial markings used 13, 12, and 12 times.  Other simulator seeds
 produce the same story in 37--58 runs.  The point is not the exact count.  The
 point is that one model exercised initial-marking rotation, target and error
@@ -1586,7 +1580,7 @@ certainly.
 
 \subsection{The fork benchmark: what one edge channel cannot learn}
 
-The central negative result is the fork benchmark of journal \S25.  A short
+The central negative result is the fork benchmark.  A short
 corridor leads to a fork.  One branch is a single input, \texttt{mine}, that
 crashes the SUT; the other is a two-step safe route to the same region.  The
 region is a ring of 1000 markings with a skip edge, 1008 markings and 2010
@@ -1636,7 +1630,7 @@ only costs memory.
 \subsection{Run length and evaporation}
 
 Two further experiments bound the tuning.  The first is the evaporation
-boundary (journal \S27).  With per-suggestion aging, a run of 200 suggestions
+boundary.  With per-suggestion aging, a run of 200 suggestions
 keeps $0.98^{200}\approx1.8\%$ of the repel lesson its beginning laid; the
 repel half-life is about 34 suggestions.  Moving the aging to the run
 boundary---\texttt{--evaporate-between-runs}---keeps the lesson intact inside
@@ -1647,9 +1641,9 @@ events.  The default remains per-suggestion aging, because a long run is
 exactly where a stale lesson is most expensive, and because boundary aging
 makes a campaign sensitive to the run length.
 
-The second is the run-length experiment on the 10{,}000-state ring (journal
-\S32).  Four campaigns with a ten-minute budget and \texttt{--max-events} 50,
-200, 800, and 3200 covered 12{,}198, 12{,}527, 13{,}254, and 11{,}798 edges on
+The second is the run-length experiment on the 10{,}000-state ring.  Four
+campaigns with a ten-minute budget and \texttt{--max-events} 50, 200, 800, and
+3200 covered 12{,}198, 12{,}527, 13{,}254, and 11{,}798 edges on
 average.  The middle range was best on average, but the best-to-worst
 difference was only 12\%, while the seed-to-seed spread within one size
 reached 41\%.  The reliable part was the per-event rate: edges per event rose
@@ -1658,9 +1652,163 @@ initial region on every restart.  Run length is therefore a weak coverage
 lever; it is a lever on how much of a bad run has to be repeated and how often
 the SUT setup is paid.
 
+\subsection{Scaling the long-running campaign}\label{sec:long-running-scale}
+
+The 120-second campaign was one sample at one budget.  To see whether its
+ranking was representative, the campaign was quadrupled to
+\texttt{--max-runs} 800 and \texttt{--budget} 480s, keeping
+\texttt{--goal-priority coverage} and \texttt{--quiescence 40}.  Four
+configurations were compared: plain, \texttt{--tsuffix 4},
+\texttt{--evaporate-between-runs}, and \texttt{--no-ants}.  Each was run with
+the default seed and with \texttt{--seed 7 --ant-seed 7} and
+\texttt{--seed 13 --ant-seed 13}; setting both seeds fixes the suggester's
+tie-breaks and the colony's walks together.  The campaigns ran two at a time
+on a four-core desktop, so their event rates are load-dependent.  A solo
+plain campaign at 120s and another at 480s bracket that load effect.
+
+Table~\ref{tab:long-final} lists the final result of each campaign.  No
+campaign came close to the 800-run limit: the 480-second budget stopped every
+one of them, between 133 and 185 runs.  The last ten runs still found about
+20 new markings per run, so the budget, not saturation, ended the campaign.
+Every campaign covered all 138 transitions except the default-seed no-ant
+campaign, which covered 120.
+
+\begin{table}[htbp]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lrrrrrr}
+\toprule
+ & \multicolumn{2}{c}{seed 0} & \multicolumn{2}{c}{seed 7} & \multicolumn{2}{c}{seed 13} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}
+configuration & runs & markings/edges & runs & markings/edges & runs & markings/edges \\
+\midrule
+plain & 136 & 4{,}096/4{,}497 & 133 & 4{,}010/4{,}403 & 143 & 4{,}246/4{,}668 \\
+\texttt{--tsuffix 4} & 135 & 4{,}093/4{,}493 & 133 & 4{,}013/4{,}406 & 142 & 4{,}220/4{,}641 \\
+\texttt{--evaporate-between-runs} & 147 & 4{,}025/4{,}454 & 148 & 4{,}096/4{,}533 & 163 & 4{,}353/4{,}834 \\
+\texttt{--no-ants} & 149 & 3{,}140/3{,}580 & 151 & 4{,}377/4{,}823 & 165 & 4{,}698/5{,}188 \\
+\bottomrule
+\end{tabular}
+\caption{The scaled long-running campaign: 480-second budget, 800-run limit,
+two campaigns at a time.  Markings and edges are out of 32{,}252 and
+43{,}002.}
+\label{tab:long-final}
+\end{table}
+
+The first result is that plain and T-suffix follow the same coverage path.
+At 50 runs both have 1{,}913 markings and 2{,}059 edges; at 100 runs both
+have 3{,}250 markings and 3{,}546 edges; through 134 runs their per-run
+event and coverage sequences are identical.  The final counts differ by
+three markings and four edges only because the budget cut their last runs at
+different points.  The T-suffix layer is aimed at the case where two routes
+share the same recent trace, which is the fork benchmark's condition; the
+long-running pipeline's repair branches do not create that condition, so the
+extra memory changed no decision.  The 120-second result that ranked plain
+above T-suffix was a run-count artifact: in that wave the T-suffix campaign
+shared the machine with the evaporation campaign, completed fewer runs, and
+therefore covered less.  The 480-second wave ran plain and T-suffix together,
+and their event rates coincide (17.74 and 17.70 events/s).  The correct
+comparison is at equal run counts, not at equal wall time when the load
+differs.  Table~\ref{tab:long-equal} gives the equal-run counts at 50 and
+100 runs.
+
+\begin{table}[htbp]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{llrrrr}
+\toprule
+ & & \multicolumn{2}{c}{50 runs} & \multicolumn{2}{c}{100 runs} \\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}
+configuration & seed & markings & edges & markings & edges \\
+\midrule
+plain & 0 & 1{,}913 & 2{,}059 & 3{,}250 & 3{,}546 \\
+ & 7 & 1{,}904 & 2{,}050 & 3{,}248 & 3{,}544 \\
+ & 13 & 1{,}917 & 2{,}063 & 3{,}264 & 3{,}560 \\
+\texttt{--tsuffix 4} & 0 & 1{,}913 & 2{,}059 & 3{,}250 & 3{,}546 \\
+ & 7 & 1{,}904 & 2{,}050 & 3{,}248 & 3{,}544 \\
+ & 13 & 1{,}894 & 2{,}040 & 3{,}249 & 3{,}545 \\
+\texttt{--evaporate-between-runs} & 0 & 1{,}709 & 1{,}853 & 2{,}931 & 3{,}220 \\
+ & 7 & 1{,}739 & 1{,}883 & 3{,}013 & 3{,}307 \\
+ & 13 & 1{,}732 & 1{,}878 & 3{,}006 & 3{,}302 \\
+\texttt{--no-ants} & 0 & 1{,}285 & 1{,}431 & 2{,}268 & 2{,}564 \\
+ & 7 & 1{,}910 & 2{,}056 & 3{,}225 & 3{,}521 \\
+ & 13 & 1{,}897 & 2{,}043 & 3{,}226 & 3{,}522 \\
+\bottomrule
+\end{tabular}
+\caption{Coverage at equal run counts.  The ant configurations are stable
+across seeds; the no-ant control is not.}
+\label{tab:long-equal}
+\end{table}
+
+Evaporation is the one configuration that is consistently behind at equal
+runs.  At 100 runs it has 2{,}931 markings and 3{,}220 edges against plain's
+3{,}250 and 3{,}546, about 10\% less; the same gap appears with seed 7
+(3{,}013/3{,}307 against 3{,}248/3{,}544) and seed 13 (3{,}006/3{,}302
+against 3{,}264/3{,}560).  It completes more runs (147 against 136) because
+its runs are slightly shorter, but each run covers less.  Boundary aging
+keeps a wrong lesson intact for the whole run; per-suggestion aging lets the
+colony abandon a repair route that is not paying.  The long-running model is
+mostly a sequence of repair branches, so the difference is systematic, not
+seed noise.
+
+The no-ant control is the most seed-sensitive result, and it corrects the
+previous version's reading.  With the default seed the first run takes 28
+events: it follows the clean pipeline, takes \texttt{reconcile.skip}, and
+never enters the deep scan.  The campaign ends with 120 of 138 transitions
+and 3{,}140 markings; the 18 missing transitions are the late repair branches
+and their acknowledgements.  With seed 7 the first run takes 51 events and
+does enter the repair and deep-scan branches; at 100 runs it is only 23
+markings and 23 edges behind its plain counterpart.  With seed 13 the first
+run takes 70 events and the campaign ends with 4{,}698 markings and
+5{,}188 edges, the highest coverage of all, because it completes 165 runs.
+At equal run counts
+the two non-default no-ant campaigns are within about one percent of their
+plain counterparts: at 100 runs, 3{,}225/3{,}521 against 3{,}248/3{,}544 for
+seed 7, and 3{,}226/3{,}522 against 3{,}264/3{,}560 for seed 13.  The no-ant
+penalty in the default seed is therefore a property of the first run's
+branch, not a uniform weakness of ant-free guidance.  Without pheromone
+memory, the tie-break seed decides which branch the first run takes, and
+coverage priority can stay in the shallow branch; the colony's shared memory
+makes the first run longer and reduces, but does not remove, the seed
+dependence.  At 100 runs the ant configurations span 0.5\% (plain), 0.1\%
+(T-suffix), and 2.8\% (evaporation) across seeds, while the no-ant control
+spans 42\%.
+
+The no-ant campaigns process more events per second (19.15, 19.67, and 21.63)
+because each suggestion skips the colony's walks; the plain and T-suffix
+campaigns sit lower (17.39--18.68), and evaporation is in between
+(18.81--21.04).  That is why the cheaper campaigns complete more runs at a
+fixed wall time.
+The throughput controls separate this effect from waiting.  \texttt{--poll 1}
+completes 154 runs instead of 136 in the same 480 seconds, 13\% more, and
+reaches 4{,}470 markings and 4{,}925 edges.  Through 134 runs its per-run
+sequence is identical to plain; the gain is the shorter wait for events, not
+a different choice.  The default remains 20ms because a 1ms poll busy-waits
+and the gain depends on the agent and the machine.  The solo 480-second
+campaign completes 185 runs and reaches 5{,}119 markings and 5{,}667 edges,
+36\% more runs and 25\% more coverage than the paired plain campaign.  At
+equal full runs the paired, poll, and solo campaigns are identical; the
+paired numbers are therefore lower bounds on absolute performance, while
+comparisons within a wave remain valid because both campaigns shared the
+same load.  The 120-second solo control (46 runs, 1{,}764 markings, 1{,}895
+edges) is lower than the previous version's 120-second result (55 runs,
+2{,}044 markings, 2{,}203 edges), but the first 45 runs are identical; the
+difference is machine speed, not guidance.  That is why the scaled campaign
+is compared at equal run counts and not by absolute rates.
+
+The tuning decision is unchanged: keep the coverage priority, the ants, and
+the plain pheromone schedule, and leave the T-suffix and between-run
+evaporation off for this model.  The scaled campaign adds two qualifications.
+The no-ant control is not a stable baseline on this model; a single default
+seed can understate it badly, so a no-ant comparison needs several seeds.  And
+the 480-second budget still ends before saturation, so the numbers describe a
+budget, not the model's limit.  Three seeds on one model are enough to expose
+these effects, not enough for a statistical claim.
+
 \subsection{Rare transitions and the hunt}
 
-The rare-transition machinery (journal \S30) is the one place where the model
+The rare-transition machinery is the one place where the model
 declares a probability rather than measuring one.  A transition may carry
 \texttt{rare} with a declared $p$, an attempt budget, and an optional dwell.
 The number $p$ is descriptive: the engine cannot observe the SUT's real odds,
@@ -1704,10 +1852,10 @@ machine, the elevator door, and the ATM are small enough to inspect by hand;
 the ring is regular enough to count its state space exactly.  None of them has
 data variables, real-time constraints, a distributed clock, or a network
 partition.  The tool deliberately leaves those to the command hooks and to the
-SUT's own oracle (Section~\ref{sec:implementation}), and the journal's limits
-chapter records where the heuristic stops helping: saturation of a sought
-target, exact-match sparsity of the pair key, truncated graphs, human and
-timing unpredictability, and a model that is simply wrong.
+SUT's own oracle (Section~\ref{sec:implementation}), and the engineering
+record's limits chapter records where the heuristic stops helping:
+saturation of a sought target, exact-match sparsity of the pair key, truncated
+graphs, human and timing unpredictability, and a model that is simply wrong.
 
 Two issues that the campaigns exposed are worth naming here because they are
 easy to miss in a definition paper.  First, several initial markings are only
@@ -1717,16 +1865,16 @@ the SUT in the wrong state while the belief is built from the model's marking.
 The ATM's cassette levels make the rotation observable in the log, but they
 cannot make a wrapper honest.  At version \texttt{v0.1.4} a plug-in can
 advertise the names it can realise in its hello, and the tracker filters the
-rotation and refuses an explicit \texttt{--initial} outside the list (journal
-\S41); the capability is a promise, not a proof.  Second, PNML cannot restore
+rotation and refuses an explicit \texttt{--initial} outside the list; the
+capability is a promise, not a proof.  Second, PNML cannot restore
 the testing annotations: it has one initial marking and no targets, errors,
 milestones, bounds, or crash predictions.  The tool accepts PNML for
 \texttt{check} and \texttt{run}, and \texttt{eggembt import} now reads it
 through the same validating loader and writes the eggembt JSON model that is
-to be annotated, saying what the conversion cannot carry (journal \S41).
+to be annotated, saying what the conversion cannot carry.
 PNML's expressive poverty is a property of the format, not of the import; the
-JSON model remains the complete specification.  Both issues are recorded in
-\texttt{TODO.md} and in journal \S39.
+JSON model remains the complete specification.  Both issues are recorded among
+the project's open items.
 
 \section{Test strategy considerations}\label{sec:strategy}
 
@@ -1933,10 +2081,21 @@ The campaign limits are part of the strategy, not an afterthought.
 \texttt{--max-runs} and \texttt{--max-events} bound the effort,
 \texttt{--budget} bounds the wall clock, and the seeds fix the tie-breaks and
 the ants.  Two campaigns with different seeds are not a controlled comparison.
-The journal's run-length experiment (Section~\ref{sec:application}) shows a
-seed-to-seed spread of $41\%$ inside one run size, larger than the $12\%$
-spread between run sizes on the mean.  A single seed is an anecdote; a
-comparison needs several seeds or a paired design.
+The engineering record's run-length experiment
+(Section~\ref{sec:application}) shows a seed-to-seed spread of $41\%$ inside
+one run size, larger than the $12\%$ spread between run sizes on the mean.  A
+single seed is an anecdote; a comparison needs several seeds or a paired
+design.
+
+The scaled long-running campaign (Section~\ref{sec:long-running-scale}) makes
+the point concretely.  At equal run counts the plain and T-suffix campaigns
+were event-for-event identical through 134 runs, while the no-ant control
+ranged from 2{,}268 to 3{,}226 markings at 100 runs because its first run took
+a different branch.  A comparison at equal wall time also confounds guidance
+with throughput: cheaper suggestions complete more runs, so a configuration
+that covers less per run can still cover more per minute.  Report the run
+count, the equal-run curve, and the wall-clock budget together, or the
+ranking may measure the machine.
 
 Run length is a weak coverage lever but a strong operational one.  A short run
 re-tests the initial region on every restart and pays the SUT setup often; a
@@ -1958,8 +2117,10 @@ lesson intact inside a run but makes the campaign sensitive to run length.
 The optional T-suffix layer helps when safe and bad routes share their recent
 history; on models where they do not, it only costs memory.  \texttt{--no-ants}
 is the control condition: a campaign without the colony is the baseline that
-tells you whether the colony helps on this model at all.  None of these
-switches changes the oracle.
+tells you whether the colony helps on this model at all.  On the long-running
+model that baseline is seed-sensitive; one no-ant seed is not enough to
+conclude that the colony helps or hurts.  None of these switches changes the
+oracle.
 
 \subsection{Stopping rules}
 
@@ -2014,7 +2175,7 @@ correctness.  The second is a guard, not a proof: it notices a label change
 only where the old run actually observed the moved label, and only when the
 label is no longer possible in that marking.
 
-The ATM example makes the difference concrete (journal \S46).  The model has
+The ATM example makes the difference concrete.  The model has
 22 places, 22 transitions, and three initial markings.  A four-run log is
 recorded against the original model at simulator seed 5.  First, swap the
 observable labels \texttt{card.read} and \texttt{pin.accepted}.  The
@@ -2586,11 +2747,12 @@ not an oracle.
 The document defines the model and the exploration heuristic, not the testing
 theory around them.  The plug-in wire protocol, the details of the run-log
 format, the post-mortem machinery, the crash-credibility experiment, the
-temporal-logic open item and the command hooks are described in
-\texttt{journal.md} and \texttt{docs/PLUGIN\_PROTOCOL.md}.  The publication is intentionally
-implementation-faithful: the defaults and the edge cases quoted here are the
-ones in the source at \texttt{v0.1.5}.  If a definition here and the code ever
-disagree, the code is the ground truth and this document should be corrected.
+temporal-logic open item and the command hooks are described in the
+project's engineering record and plug-in protocol documentation.  The
+publication is intentionally implementation-faithful: the defaults and the
+edge cases quoted here are the ones in the implementation at \texttt{v0.1.6}.
+If a definition here and the code ever disagree, the code is the ground truth
+and this document should be corrected.
 
 \section{A personal comment}
 
@@ -2643,8 +2805,7 @@ turns the colony's learned, i.e. traversed, channels into a one-step
 score for the live system under test, and will be able to propose the
 next test step or wait for an event from the system under test.  The
 definitions are deliberately small enough to check against the
-implementation, and every symbol has a named counterpart in the
-source.
+implementation, and every symbol has a named counterpart in the code.
 
 Our treatise also covers a comparison of Tretmans's theoretically sound
 {\bf ioco} testing semantics with our practically inspired approach.
@@ -2698,37 +2859,31 @@ $w_{\mathrm{att}},w_{\mathrm{rep}}$ & suggester pheromone weights & 1.0, 3.0 \\
 \end{tabular}
 \end{center}
 
-\subsection{Symbols and code}
+\subsection{Symbols and implementation}
 
 \begin{center}
 \small
-\begin{tabular}{@{}p{0.28\linewidth}p{0.62\linewidth}@{}}
+\begin{tabular}{@{}p{0.30\linewidth}p{0.60\linewidth}@{}}
 \toprule
-Mathematics & Implementation (\texttt{src/}) \\
+Mathematics & Implementation component \\
 \midrule
-$N=(P,T,F,I,w,\beta,\ell,\kappa)$ & \texttt{model/Net.h}, \texttt{NetBuilder} \\
-$M\fir{t}M'$ & \texttt{engine/Semantics.cpp}: \texttt{isEnabled}, \texttt{fire} \\
+$N=(P,T,F,I,w,\beta,\ell,\kappa)$ & net model and builder \\
+$M\fir{t}M'$ & semantics engine: enabling and firing \\
 $\kind(M)$, $\models_{\mathsf{exact}}$, $\models_{\mathsf{covers}}$,
 $\models_{\mathsf{incomplete}}$ &
-\texttt{engine/Semantics.cpp}: \texttt{classify}, \texttt{matches} \\
-$\mathsf{added}$, $\mathsf{modified}$ & \texttt{model/Net.h}:
-\texttt{ChangeMark}, \texttt{model/NetDiff.cpp} \\
+semantics engine: classification and matching \\
+$\mathsf{added}$, $\mathsf{modified}$ & net model: change marks and diff \\
 $G_{\mathrm{exp}}$, frontier, incomplete &
-\texttt{engine/ReachabilityGraph.h} \\
-$d(e)$, $\theta$, $\nu(e)$ & \texttt{engine/CoverageDb.h},
-\texttt{isSaturatedEdge} \\
-$\cls(s)$, target phases & \texttt{engine/TargetBoard.h} \\
-$\Off$, $g(e)$ & \texttt{engine/AntColony.cpp}:
-\texttt{refreshOffTargetRegionIfGrown}, \texttt{region} \\
-$a(e),r(e)$ & \texttt{engine/AntColony.h}: \texttt{attract}, \texttt{repel} \\
-$\wgt(e)$, the two-step draw & \texttt{AntColony::weight}, \texttt{AntColony::choose} \\
-deposits and back-propagation & \texttt{AntColony::deposit},
-\texttt{ReverseIndex::backwardWalk} \\
-T-suffix, $\mix$, pair store & \texttt{engine/TSuffix.h},
-\texttt{AntColony::pairAttract} \\
-$\mathrm{eff}(t)$ & \texttt{engine/Suggester.cpp}, \texttt{Suggester::suggest} \\
-the two drawings & \texttt{cli/Commands.cpp}: \texttt{writeDot},
-\texttt{writeNetDot} \\
+reachability graph \\
+$d(e)$, $\theta$, $\nu(e)$ & coverage database and edge saturation \\
+$\cls(s)$, target phases & target board \\
+$\Off$, $g(e)$ & ant colony: off-target region \\
+$a(e),r(e)$ & ant colony: attract and repel pheromone \\
+$\wgt(e)$, the two-step draw & ant colony: weight and choice \\
+deposits and back-propagation & ant colony: deposit and reverse walk \\
+T-suffix, $\mix$, pair store & trace-suffix memory and pair store \\
+$\mathrm{eff}(t)$ & suggester: score and suggestion \\
+the two drawings & command layer: graph and net drawings \\
 \bottomrule
 \end{tabular}
 \end{center}

@@ -4383,3 +4383,189 @@ and the widened ioco table, are kept.
 Egge's review, commit, and push. The backup files, the lock file, the duplicate
 file-server source, `publication/svg-inkscape/`, `temp/`, and
 `contrib/long-running.campaign.jsonl` were not touched.
+
+## 55. Update: 6 December 2026 (DeepSeek V4.1 Flash)
+
+### The scaled campaign
+
+`TODO.md` asked for another round on the long-running test: tweak the
+parameters, quadruple the campaign size and wall time, and explain why the
+results are what they are. The v0.1.5 campaign used `--max-runs 200
+--budget 120s`; the new one uses `--max-runs 800 --budget 480s`, with the
+same `--goal-priority coverage` and `--quiescence 40`. Four configurations
+were run: plain, `--tsuffix 4`, `--evaporate-between-runs`, and `--no-ants`.
+Each was run with the default seed and with `--seed 7 --ant-seed 7` and
+`--seed 13 --ant-seed 13`. Setting both seeds fixes the suggester's
+tie-breaks and the colony's walks together.
+
+The campaigns ran two at a time on the four-core desktop, with Firefox and
+the editing session also running. Their event rates are therefore
+load-dependent and not comparable with the solo v0.1.5 run (28.8 events/s).
+A solo plain campaign at 120s and another at 480s were added after the paired
+waves to bracket the load effect. A `--poll 1` pair was added to separate
+event-wait time from per-suggestion work.
+
+The combined run log is `contrib/long-running.campaign.jsonl`. It contains
+all 28 campaigns, including the seed 13, poll, and solo runs. The first plain
+and T-suffix attempts were restarted after 83--84 runs; the log keeps both
+attempts, and the analysis uses the last contiguous run sequence that ends at
+the campaign record. The file is untracked and was not staged.
+
+### Results
+
+The final campaign results, all with a 480-second budget and an 800-run
+limit:
+
+| campaign | seed | runs | markings | edges | transitions | events/s |
+|----------|------|------|----------|-------|-------------|----------|
+| plain | 0 | 136 | 4,096 | 4,497 | 138 | 17.74 |
+| `--tsuffix 4` | 0 | 135 | 4,093 | 4,493 | 138 | 17.70 |
+| `--evaporate-between-runs` | 0 | 147 | 4,025 | 4,454 | 138 | 18.81 |
+| `--no-ants` | 0 | 149 | 3,140 | 3,580 | 120 | 19.15 |
+| plain | 7 | 133 | 4,010 | 4,403 | 138 | 17.39 |
+| `--tsuffix 4` | 7 | 133 | 4,013 | 4,406 | 138 | 17.43 |
+| `--evaporate-between-runs` | 7 | 148 | 4,096 | 4,533 | 138 | 19.14 |
+| `--no-ants` | 7 | 151 | 4,377 | 4,823 | 138 | 19.67 |
+| plain | 13 | 143 | 4,246 | 4,668 | 138 | 18.68 |
+| `--tsuffix 4` | 13 | 142 | 4,220 | 4,641 | 138 | 18.63 |
+| `--evaporate-between-runs` | 13 | 163 | 4,353 | 4,834 | 138 | 21.04 |
+| `--no-ants` | 13 | 165 | 4,698 | 5,188 | 138 | 21.63 |
+| plain, `--poll 1` | 0 | 154 | 4,470 | 4,925 | 138 | 20.07 |
+| `--tsuffix 4`, `--poll 1` | 0 | 153 | 4,468 | 4,922 | 138 | 20.04 |
+| plain, solo 120s | 0 | 46 | 1,764 | 1,895 | 138 | 23.86 |
+| plain, solo 480s | 0 | 185 | 5,119 | 5,667 | 138 | 24.11 |
+
+No campaign came close to the 800-run limit: the 480-second budget stopped
+every one of them, between 133 and 185 runs. The last ten runs still found
+about 20 new markings per run (plain 203, T-suffix 226, evaporation 225,
+no-ant seed 0 180), so the budget, not saturation, ended the campaign.
+
+### Equal-run comparison
+
+Fixed-wall-time totals mix guidance with throughput. The run log records each
+run's fresh states and edges, so the campaigns can be compared at the same
+run count:
+
+| campaign | seed | 50 runs (m/e) | 100 runs (m/e) | 120 runs (m/e) |
+|----------|------|---------------|----------------|----------------|
+| plain | 0 | 1,913/2,059 | 3,250/3,546 | 3,749/4,105 |
+| plain | 7 | 1,904/2,050 | 3,248/3,544 | 3,731/4,087 |
+| plain | 13 | 1,917/2,063 | 3,264/3,560 | 3,752/4,108 |
+| `--tsuffix 4` | 0 | 1,913/2,059 | 3,250/3,546 | 3,749/4,105 |
+| `--tsuffix 4` | 7 | 1,904/2,050 | 3,248/3,544 | 3,731/4,087 |
+| `--tsuffix 4` | 13 | 1,894/2,040 | 3,249/3,545 | 3,738/4,094 |
+| `--evaporate-between-runs` | 0 | 1,709/1,853 | 2,931/3,220 | 3,386/3,735 |
+| `--evaporate-between-runs` | 7 | 1,739/1,883 | 3,013/3,307 | 3,484/3,838 |
+| `--evaporate-between-runs` | 13 | 1,732/1,878 | 3,006/3,302 | 3,484/3,840 |
+| `--no-ants` | 0 | 1,285/1,431 | 2,268/2,564 | 2,568/2,924 |
+| `--no-ants` | 7 | 1,910/2,056 | 3,225/3,521 | 3,718/4,074 |
+| `--no-ants` | 13 | 1,897/2,043 | 3,226/3,522 | 3,722/4,078 |
+
+### Plain and T-suffix
+
+The default-seed plain and T-suffix campaigns are event-for-event identical
+through run 134: 1,913/2,059 at 50 runs, 3,250/3,546 at 100, and 4,072/4,470
+at 134. At run 135 the plain run completed 62 events and added 24 markings
+and 27 edges; the T-suffix run was cut by the budget after 51 events and
+added 21 and 23. The final difference (three markings and four edges) is
+where the budget fell, not a guidance difference. Seed 7 is close but not
+identical: at 100 runs both have 3,248/3,544, and at 120 both have
+3,731/4,087; the first difference is at run 132, and the final 3/3 gap is a
+small tie-break effect. Seed 13 differs slightly at equal runs
+(3,249/3,545 against 3,264/3,560 at 100, and 3,738/4,094 against 3,752/4,108
+at 120), which is a small tie-break effect, not the 20% run-count gap of the
+120-second campaign.
+
+The 120-second v0.1.5 result ranked plain (55 runs) above T-suffix (46 runs).
+That was not a guidance result. In that wave the T-suffix campaign ran
+concurrently with evaporation on the same machine, while plain ran alone;
+T-suffix processed 24.2 events/s against plain's 28.8 and therefore completed
+fewer runs. At 480s the two ran together and their event rates coincide
+(17.74 and 17.70), so the run counts and the coverage paths coincide. The
+T-suffix layer is aimed at the case where safe and bad routes share the same
+recent trace; the long-running model's repair branches do not create that
+condition, so the extra memory buys nothing here.
+
+### Evaporation
+
+Evaporation is consistently behind at equal runs:
+
+- seed 0: 2,931/3,220 at 100 runs against plain 3,250/3,546 (9.8% fewer
+  markings and 9.2% fewer edges);
+- seed 7: 3,013/3,307 against 3,248/3,544 (7.2% and 6.7%);
+- seed 13: 3,006/3,302 against 3,264/3,560 (7.9% and 7.2%).
+
+It completes more runs (147 against 136) because its runs are slightly
+shorter, but each run covers less. Boundary aging keeps a wrong lesson for
+the whole run; per-suggestion aging lets the colony abandon a repair route
+that is not paying. The long-running model is mostly a sequence of repair
+branches, so the difference is systematic across seeds, not seed noise.
+
+### The no-ant seed sensitivity
+
+The default-seed no-ant campaign is the outlier. Its first run takes 28
+events: clean pipeline, `reconcile.skip`, no deep scan. The campaign ends
+with 120 of 138 transitions and 3,140 markings. The 18 missing transitions
+are the late repair branches and their acknowledgements:
+`t_archive_repair`, `t_summarize_repair`, `t_notify_repair`,
+`t_publish_repair`, `t_seal_repair`, their five acks, `t_scan9_repair`,
+`t_scan10_repair`, `t_scan11_repair`, their three acks, `t_recon9_repair`,
+and `ack_recon9_repair`.
+
+Seed 7 changes the first run: 51 events, repairs and deep scan. At 100 runs
+it has 3,225/3,521 against plain 3,248/3,544, only 23 markings and 23 edges
+behind. Seed 13's first run takes 70 events; at 100 runs it has 3,226/3,522
+against plain 3,264/3,560, 38 markings and 38 edges behind. At 480s seed 13
+finishes with 4,698/5,188, the highest final coverage, because it completes
+165 runs. At equal run counts the non-default no-ant seeds are within about
+one percent of plain; their fixed-time lead is throughput, not better
+per-run exploration.
+
+At 100 runs the ant configurations span 0.5% (plain), 0.1% (T-suffix), and
+2.8% (evaporation) across seeds, while the no-ant control spans 42%. The
+colony's shared memory makes per-run coverage stable; without it, the
+tie-break seed decides which branch the first run takes, and coverage
+priority can stay in the shallow branch. The v0.1.5 conclusion that more
+no-ant runs do not compensate is therefore a default-seed result, not a
+general property of ant-free guidance.
+
+### Throughput controls
+
+`--poll 1` completed 154 runs instead of 136 in the same 480 seconds (13%
+more) and reached 4,470/4,925. Through 134 runs its per-run sequence is
+identical to plain; the gain is the shorter wait for events, not a different
+choice. The default stays 20ms because a 1ms poll busy-waits and the gain
+depends on the agent and the machine.
+
+The solo 480-second campaign completed 185 runs and reached 5,119/5,667, 36%
+more runs and 25% more coverage than the paired plain campaign. At equal full
+runs the paired, poll, and solo campaigns are identical; the paired numbers
+are lower bounds. The 120-second solo control (46 runs, 1,764/1,895) is lower
+than the v0.1.5 120-second result (55 runs, 2,044/2,203), but the first 45
+runs are identical: the difference is machine speed, not guidance.
+
+### Publication cleanup
+
+All references to our own files were removed from the publication body. The
+model ladder, the campaigns, and the implementation symbols are described by
+their roles; the engineering record is named as a record, not by its
+filename or section numbers. Appendix II is unchanged, including its
+original transcript paths. The article now links to
+<https://github.com/egge313/eggembt>, and the draft date is 6 December 2026.
+The version strings are `v0.1.6` in `src/Version.h`, `cli_test.sh`,
+`INSTALL.md`, `userdoc.md`, `publication/README.md`, and
+`publication/kettunen2026.tex`.
+
+### Tests and build
+
+The suite is 21 CTest entries: 19 unit suites with 334 tests, `cli_test.sh`
+with 59 scenarios, and `mariadb_test.sh` with 14 checks. The full run passed
+21/21 in 107 seconds. The publication builds with TeX Live 2025 (pdflatex,
+bibtex, and two more pdflatex passes) with no overfull boxes and is 48 pages.
+
+### What remains
+
+Egge's review, commit, and push. The untracked backup files, the lock file,
+`publication/svg-inkscape/`, `temp/`, `#cli_test.sh#`, and
+`contrib/long-running.campaign.jsonl` were not staged. `TODO.md` is Egge's
+file and was left as modified.
