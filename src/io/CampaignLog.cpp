@@ -248,4 +248,89 @@ bool CampaignLog::append(const JsonValue &entry, std::string *error)
     return true;
 }
 
+bool readCampaignLog(const std::string &path, CampaignLogContents &contents, std::string &error)
+{
+    contents = CampaignLogContents{};
+    std::ifstream in(path);
+    if (!in) {
+        error = "cannot open " + path;
+        return false;
+    }
+    std::vector<std::string> lines;
+    std::string line;
+    while (std::getline(in, line))
+        lines.push_back(line);
+    if (!in.eof()) {
+        error = "cannot read " + path;
+        return false;
+    }
+    std::size_t lastContent = std::string::npos;
+    for (std::size_t i = 0; i < lines.size(); ++i)
+        if (lines[i].find_first_not_of(" \t\r") != std::string::npos)
+            lastContent = i;
+    if (lastContent == std::string::npos) {
+        error = path + " is not an eggembt campaign log (it is empty)";
+        return false;
+    }
+
+    bool haveHeader = false;
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        if (lines[i].find_first_not_of(" \t\r") == std::string::npos)
+            continue;
+        JsonValue entry;
+        std::string parseError;
+        if (!JsonValue::parse(lines[i], entry, &parseError)) {
+            if (!haveHeader) {
+                error = path + " is not an eggembt campaign log (the first line is not a JSON header)";
+                return false;
+            }
+            if (i == lastContent) {
+                contents.warnings.push_back("line " + std::to_string(i + 1) + ": ignored a truncated last line");
+                break;
+            }
+            error = path + ":" + std::to_string(i + 1) + ": " + parseError;
+            return false;
+        }
+        if (!entry.isObject()) {
+            error = path + ":" + std::to_string(i + 1) + ": every line must be a JSON object";
+            return false;
+        }
+        if (!haveHeader) {
+            const JsonValue *format = entry.find("format");
+            if (!format || !format->isString() || format->asString() != "eggembt-log") {
+                error = path + " is not an eggembt campaign log (format is not \"eggembt-log\")";
+                return false;
+            }
+            const JsonValue *version = entry.find("version");
+            if (!version || !version->isNumber() || version->asNumber() != 1.0) {
+                error = path + " has an unsupported campaign-log version";
+                return false;
+            }
+            contents.header = std::move(entry);
+            haveHeader = true;
+            continue;
+        }
+        const JsonValue *type = entry.find("type");
+        if (!type || !type->isString() || type->asString().empty()) {
+            error = path + ":" + std::to_string(i + 1) + ": the entry has no type";
+            return false;
+        }
+        if (type->asString() == "run") {
+            contents.runs.push_back(std::move(entry));
+        } else if (type->asString() == "campaign") {
+            contents.campaigns.push_back(std::move(entry));
+        } else if (type->asString() == "header") {
+            contents.warnings.push_back("line " + std::to_string(i + 1) + ": ignored a second header");
+        } else {
+            contents.warnings.push_back("line " + std::to_string(i + 1) + ": ignored entry type \""
+                                        + type->asString() + "\"");
+        }
+    }
+    if (!haveHeader) {
+        error = path + " is not an eggembt campaign log (the first line is not a JSON header)";
+        return false;
+    }
+    return true;
+}
+
 }  // namespace pn

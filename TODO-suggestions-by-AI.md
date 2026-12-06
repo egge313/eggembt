@@ -913,3 +913,48 @@ conclusion about the colony.
 - The publication's Appendix II transcript still contains repository paths
   by design. Keep the body free of them; the appendix is a historical
   record.
+
+## Follow-up: v0.1.7 answers the log question
+
+`TODO.md` item 3 asked what kinds of logs exist and what can be extracted
+from them. The manual now has Section 10.7, and the campaign log has a
+reader (`eggembt campaign-log`). The run log remains the only replayable log;
+the campaign log now has both a human view and `--json`.
+
+## Give the campaign log an attempt marker
+
+The v0.1.6 suggestion to mark campaign attempts is still open. A long-lived
+`--log-file` now gets a readable list of campaigns, but every entry still
+looks alike, so a restarted attempt is only visible by its run number
+resetting. Add a campaign id to the header and to each entry, and let
+`campaign-log --campaign N --runs` select one. A `--last N` filter would help
+the same files.
+
+## Relate the contrib benchmark to the publication table
+
+The publication's fork table measures the 1,008-state benchmark in
+`tests/tst_pheromone.cpp`; `contrib/t-suffix-fork.json` is the 208-place,
+410-edge runnable version. The two now show the same qualitative result but
+different absolute numbers. A sentence in the publication or the README that
+names the relation would stop a reader from comparing 585 edges with 410.
+
+## Run the contrib benchmark at more seeds
+
+It is deterministic at seeds 1--3: 201 of 410 edges without the pair layer
+and 410/410 with it. Run at least ten seeds before the example is quoted as a
+general T-suffix result. The three configurations in `tst_pheromone` (no
+ants, edge channel only, pair layer) remain the stronger evidence; the
+contribution demonstrates the last two through a real agent.
+
+## Smaller notes
+
+- The README now ends with a documentation map. Keep the journal as the only
+  change history; a new "Changes" section would recreate the bloat.
+- `campaign-log` treats a malformed last line as a warning. Say in `help`
+  that the warning is expected after a kill and is not data loss.
+- The campaign log carries `--log-note`, but the run log does not. A reader
+  who wants one evidence file should be told to keep both, as Section 10.7
+  now says.
+- The remaining uses of "plain" are ordinary adjectives (a plain target,
+  plain text, `\bibliographystyle{plain}`); do not rename them in a future
+  cleanup.

@@ -68,7 +68,7 @@
        }
   
 \date{Draft of 6 December 2026 \\
-  {\texttt{eggembt} version \texttt{v0.1.6}}}
+  {\texttt{eggembt} version \texttt{v0.1.7}}}
 
 \begin{document}
 
@@ -101,7 +101,7 @@ definitions are complemented by pseudo-code for graph generation, ant
 movement, pheromone updates, and event selection.  Every definition is
 taken from the implementation, not invented for the paper; the default
 parameters quoted here are the ones in the implementation at version
-\texttt{v0.1.6}.
+\texttt{v0.1.7}.
 
 The tool is intended merely as a proof of concept but it also has some
 characteristics that show how model-based testing can be integrated into
@@ -168,8 +168,8 @@ tool with the ioco theory of conformance testing and names what a
 conformance mode would still need, and Section~\ref{sec:implementation} maps
 symbols to the implementation.
 The engineering record contains the history and the reasons behind the
-choices.  The implementation, the record, and this document are available at
-\url{https://github.com/egge313/eggembt}.
+choices.  The implementation, the record, and this document are available in
+the public repository~\cite{eggembt2026}.
 
 \subsection{Notation}
 
@@ -1658,13 +1658,15 @@ The 120-second campaign was one sample at one budget.  To see whether its
 ranking was representative, the campaign was quadrupled to
 \texttt{--max-runs} 800 and \texttt{--budget} 480s, keeping
 \texttt{--goal-priority coverage} and \texttt{--quiescence 40}.  Four
-configurations were compared: plain, \texttt{--tsuffix 4},
-\texttt{--evaporate-between-runs}, and \texttt{--no-ants}.  Each was run with
+configurations were compared: \emph{vanilla} (coverage priority, ants on,
+per-suggestion evaporation, T-suffix off, no between-run evaporation),
+\texttt{--tsuffix 4}, \texttt{--evaporate-between-runs}, and
+\texttt{--no-ants}.  Each was run with
 the default seed and with \texttt{--seed 7 --ant-seed 7} and
 \texttt{--seed 13 --ant-seed 13}; setting both seeds fixes the suggester's
 tie-breaks and the colony's walks together.  The campaigns ran two at a time
 on a four-core desktop, so their event rates are load-dependent.  A solo
-plain campaign at 120s and another at 480s bracket that load effect.
+vanilla campaign at 120s and another at 480s bracket that load effect.
 
 Table~\ref{tab:long-final} lists the final result of each campaign.  No
 campaign came close to the 800-run limit: the 480-second budget stopped every
@@ -1683,7 +1685,7 @@ campaign, which covered 120.
 \cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}
 configuration & runs & markings/edges & runs & markings/edges & runs & markings/edges \\
 \midrule
-plain & 136 & 4{,}096/4{,}497 & 133 & 4{,}010/4{,}403 & 143 & 4{,}246/4{,}668 \\
+vanilla & 136 & 4{,}096/4{,}497 & 133 & 4{,}010/4{,}403 & 143 & 4{,}246/4{,}668 \\
 \texttt{--tsuffix 4} & 135 & 4{,}093/4{,}493 & 133 & 4{,}013/4{,}406 & 142 & 4{,}220/4{,}641 \\
 \texttt{--evaporate-between-runs} & 147 & 4{,}025/4{,}454 & 148 & 4{,}096/4{,}533 & 163 & 4{,}353/4{,}834 \\
 \texttt{--no-ants} & 149 & 3{,}140/3{,}580 & 151 & 4{,}377/4{,}823 & 165 & 4{,}698/5{,}188 \\
@@ -1695,7 +1697,7 @@ two campaigns at a time.  Markings and edges are out of 32{,}252 and
 \label{tab:long-final}
 \end{table}
 
-The first result is that plain and T-suffix follow the same coverage path.
+The first result is that vanilla and T-suffix follow the same coverage path.
 At 50 runs both have 1{,}913 markings and 2{,}059 edges; at 100 runs both
 have 3{,}250 markings and 3{,}546 edges; through 134 runs their per-run
 event and coverage sequences are identical.  The final counts differ by
@@ -1703,10 +1705,10 @@ three markings and four edges only because the budget cut their last runs at
 different points.  The T-suffix layer is aimed at the case where two routes
 share the same recent trace, which is the fork benchmark's condition; the
 long-running pipeline's repair branches do not create that condition, so the
-extra memory changed no decision.  The 120-second result that ranked plain
+extra memory changed no decision.  The 120-second result that ranked vanilla
 above T-suffix was a run-count artifact: in that wave the T-suffix campaign
 shared the machine with the evaporation campaign, completed fewer runs, and
-therefore covered less.  The 480-second wave ran plain and T-suffix together,
+therefore covered less.  The 480-second wave ran vanilla and T-suffix together,
 and their event rates coincide (17.74 and 17.70 events/s).  The correct
 comparison is at equal run counts, not at equal wall time when the load
 differs.  Table~\ref{tab:long-equal} gives the equal-run counts at 50 and
@@ -1722,7 +1724,7 @@ differs.  Table~\ref{tab:long-equal} gives the equal-run counts at 50 and
 \cmidrule(lr){3-4}\cmidrule(lr){5-6}
 configuration & seed & markings & edges & markings & edges \\
 \midrule
-plain & 0 & 1{,}913 & 2{,}059 & 3{,}250 & 3{,}546 \\
+vanilla & 0 & 1{,}913 & 2{,}059 & 3{,}250 & 3{,}546 \\
  & 7 & 1{,}904 & 2{,}050 & 3{,}248 & 3{,}544 \\
  & 13 & 1{,}917 & 2{,}063 & 3{,}264 & 3{,}560 \\
 \texttt{--tsuffix 4} & 0 & 1{,}913 & 2{,}059 & 3{,}250 & 3{,}546 \\
@@ -1742,7 +1744,7 @@ across seeds; the no-ant control is not.}
 \end{table}
 
 Evaporation is the one configuration that is consistently behind at equal
-runs.  At 100 runs it has 2{,}931 markings and 3{,}220 edges against plain's
+runs.  At 100 runs it has 2{,}931 markings and 3{,}220 edges against vanilla's
 3{,}250 and 3{,}546, about 10\% less; the same gap appears with seed 7
 (3{,}013/3{,}307 against 3{,}248/3{,}544) and seed 13 (3{,}006/3{,}302
 against 3{,}264/3{,}560).  It completes more runs (147 against 136) because
@@ -1759,35 +1761,35 @@ never enters the deep scan.  The campaign ends with 120 of 138 transitions
 and 3{,}140 markings; the 18 missing transitions are the late repair branches
 and their acknowledgements.  With seed 7 the first run takes 51 events and
 does enter the repair and deep-scan branches; at 100 runs it is only 23
-markings and 23 edges behind its plain counterpart.  With seed 13 the first
+markings and 23 edges behind its vanilla counterpart.  With seed 13 the first
 run takes 70 events and the campaign ends with 4{,}698 markings and
 5{,}188 edges, the highest coverage of all, because it completes 165 runs.
 At equal run counts
 the two non-default no-ant campaigns are within about one percent of their
-plain counterparts: at 100 runs, 3{,}225/3{,}521 against 3{,}248/3{,}544 for
+vanilla counterparts: at 100 runs, 3{,}225/3{,}521 against 3{,}248/3{,}544 for
 seed 7, and 3{,}226/3{,}522 against 3{,}264/3{,}560 for seed 13.  The no-ant
 penalty in the default seed is therefore a property of the first run's
 branch, not a uniform weakness of ant-free guidance.  Without pheromone
 memory, the tie-break seed decides which branch the first run takes, and
 coverage priority can stay in the shallow branch; the colony's shared memory
 makes the first run longer and reduces, but does not remove, the seed
-dependence.  At 100 runs the ant configurations span 0.5\% (plain), 0.1\%
+dependence.  At 100 runs the ant configurations span 0.5\% (vanilla), 0.1\%
 (T-suffix), and 2.8\% (evaporation) across seeds, while the no-ant control
 spans 42\%.
 
 The no-ant campaigns process more events per second (19.15, 19.67, and 21.63)
-because each suggestion skips the colony's walks; the plain and T-suffix
+because each suggestion skips the colony's walks; the vanilla and T-suffix
 campaigns sit lower (17.39--18.68), and evaporation is in between
 (18.81--21.04).  That is why the cheaper campaigns complete more runs at a
 fixed wall time.
 The throughput controls separate this effect from waiting.  \texttt{--poll 1}
 completes 154 runs instead of 136 in the same 480 seconds, 13\% more, and
 reaches 4{,}470 markings and 4{,}925 edges.  Through 134 runs its per-run
-sequence is identical to plain; the gain is the shorter wait for events, not
+sequence is identical to vanilla; the gain is the shorter wait for events, not
 a different choice.  The default remains 20ms because a 1ms poll busy-waits
 and the gain depends on the agent and the machine.  The solo 480-second
 campaign completes 185 runs and reaches 5{,}119 markings and 5{,}667 edges,
-36\% more runs and 25\% more coverage than the paired plain campaign.  At
+36\% more runs and 25\% more coverage than the paired vanilla campaign.  At
 equal full runs the paired, poll, and solo campaigns are identical; the
 paired numbers are therefore lower bounds on absolute performance, while
 comparisons within a wave remain valid because both campaigns shared the
@@ -1798,7 +1800,7 @@ difference is machine speed, not guidance.  That is why the scaled campaign
 is compared at equal run counts and not by absolute rates.
 
 The tuning decision is unchanged: keep the coverage priority, the ants, and
-the plain pheromone schedule, and leave the T-suffix and between-run
+the default pheromone schedule, and leave the T-suffix and between-run
 evaporation off for this model.  The scaled campaign adds two qualifications.
 The no-ant control is not a stable baseline on this model; a single default
 seed can understate it badly, so a no-ant comparison needs several seeds.  And
@@ -2088,7 +2090,7 @@ single seed is an anecdote; a comparison needs several seeds or a paired
 design.
 
 The scaled long-running campaign (Section~\ref{sec:long-running-scale}) makes
-the point concretely.  At equal run counts the plain and T-suffix campaigns
+the point concretely.  At equal run counts the vanilla and T-suffix campaigns
 were event-for-event identical through 134 runs, while the no-ant control
 ranged from 2{,}268 to 3{,}226 markings at 100 runs because its first run took
 a different branch.  A comparison at equal wall time also confounds guidance
@@ -2750,7 +2752,7 @@ format, the post-mortem machinery, the crash-credibility experiment, the
 temporal-logic open item and the command hooks are described in the
 project's engineering record and plug-in protocol documentation.  The
 publication is intentionally implementation-faithful: the defaults and the
-edge cases quoted here are the ones in the implementation at \texttt{v0.1.6}.
+edge cases quoted here are the ones in the implementation at \texttt{v0.1.7}.
 If a definition here and the code ever disagree, the code is the ground truth
 and this document should be corrected.
 

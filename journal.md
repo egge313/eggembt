@@ -4569,3 +4569,104 @@ Egge's review, commit, and push. The untracked backup files, the lock file,
 `publication/svg-inkscape/`, `temp/`, `#cli_test.sh#`, and
 `contrib/long-running.campaign.jsonl` were not staged. `TODO.md` is Egge's
 file and was left as modified.
+
+## 56. Update: 6 December 2026 (DeepSeek V4.1 Flash)
+
+### The v0.1.7 work list
+
+The 6 December 2026 `TODO.md` listed five items: link the GitHub repository
+from the publication references, reduce `README.md` to a concise introduction
+with a map of every file and directory, document the kinds of logs and what
+can be extracted from them (adding options where the tool lacked them), rename
+the publication's `plain` configuration to `vanilla` and explain its contents,
+and expand the T-suffix attempt in `contrib` so its benefit is visible. The
+work is on branch `v0.1.7`; `v0.1.6` is commit `37b7985`.
+
+### Publication: the repository reference and `vanilla`
+
+The publication's closing pointer to the repository is now a proper BibTeX
+entry, `@misc{eggembt2026}` in `references.bib`, cited as
+`\cite{eggembt2026}`. `plain.bst` prints it as a numbered reference with the
+URL and the note "Source code, engineering record, and publication"; the
+build log has no undefined citation.
+
+The default campaign configuration is renamed from "plain" to "vanilla",
+because "plain" read as an adjective and collided with ordinary prose. The
+first mention defines it: coverage priority, ants on, per-suggestion
+evaporation, T-suffix off, and no between-run evaporation. Tables and the
+prose around them use the new name. Two other uses of "plain" stay: the
+"plain card-return" in a model description and `\bibliographystyle{plain}`.
+The draft date and the implementation-version strings are `v0.1.7`.
+
+Appendix II was not touched. The PDF was rebuilt with TeX Live 2025 on
+6 December 2026: 48 pages, no overfull boxes, and no undefined references.
+
+### README: an introduction instead of a history
+
+`README.md` had grown into a version-by-version history of 1,533 lines. It is
+now a 145-line introduction: what the tool is, a quick start, the command
+list, a short "how it works", a file-and-directory map, build, test and
+install notes, and a documentation map. The history stays here in the journal,
+which the README names as the place to read why a decision was made.
+
+### Logs in the manual, and a reader for the campaign log
+
+The manual already described the run log and the campaign log separately; it
+now also answers the question the TODO asked: what kinds of logs exist and
+what can be extracted from each. Section 10.7 is a consolidated table of the
+two logs (writer, entries, replayability, reader, the question each answers)
+and a list of the extracts: traces, coverage per element, the JSON report, the
+timing tables, the Graphviz views, the rebuilt pheromone, the Jaccard overlap,
+continuation and reuse, and the MariaDB maintenance views. Section 8.8
+documents the new reader, and Section 10.5 no longer says the campaign log is
+unreadable.
+
+The tool gained `eggembt campaign-log FILE [--runs] [--json FILE]`
+(`src/io/CampaignLog.*`, `src/cli/Commands.*`, `src/main.cpp`). The default
+view prints the header and one block per campaign; `--runs` adds the run
+entries, oldest first; `--json` writes the header, runs, campaigns, and
+warnings as one object. The reader validates the header and refuses a file
+that is not a campaign log. A malformed last line is a warning — the
+truncated append of an interrupted writer — while any other malformed line is
+an error. All output is folded to 79 columns.
+
+### The T-suffix fork benchmark in `contrib`
+
+The old `s-trace-deep-route` attempt was a model without a matching agent and
+a shape that did not isolate the T-suffix. It is now
+`contrib/t-suffix-fork.json` (208 places, 410 transitions, 410 edges) with
+`contrib/t-suffix-fork-agent.cpp`, a runnable SUT. The shape mirrors
+`tests/tst_pheromone.cpp`: a five-step corridor ends at a fork whose one-step
+branch `mine` crashes the SUT while `safe1` then `safe2` reaches the same
+inner place alive; behind it lies a 200-place ring with a jump of 9. Every run
+starts in the corridor, so every run meets the fork with the same memory. The
+crash is implicit (the model does not predict it), so the colony first seeks
+its reproduction; the edge channel learns the catastrophe too late, and the
+sought crash's attract saturates it. The (marking, T-suffix) pair is the layer
+that holds the lesson on the safe arrival.
+
+With `--max-runs 6 --max-events 200 --goal-priority coverage
+--crash-attempts 2 --seed 1 --ant-seed 1`, `--tsuffix 0` crashes five times,
+keeps one long run, and covers 201 of 410 edges. `--tsuffix 4` crashes three
+times, keeps two long runs, and covers all 410 edges (`coverage complete`).
+Seeds 1, 2, and 3 give the same split: 201 edges without the pair layer and
+410 with it. The agent is a CMake target and `cli_test.sh` asserts both
+outcomes, so the contribution is part of the standard suite.
+
+### Tests and build
+
+The suite is 21 CTest entries: 19 unit suites with 334 tests, `cli_test.sh`
+with 61 scenarios (the T-suffix fork and the campaign-log reader are new), and
+`mariadb_test.sh` with 14 checks. `ctest --test-dir build` passed 21/21 in
+38 seconds; the CLI suite passed 61 tests with 0 failures.
+
+The version strings are `v0.1.7` in `src/Version.h`, `cli_test.sh`,
+`INSTALL.md`, `userdoc.md`, `publication/README.md`, and
+`publication/kettunen2026.tex`. The README already said `v0.1.7`.
+
+### What remains
+
+Egge's review, commit, and push. The untracked backup files, the lock file,
+`publication/svg-inkscape/`, `temp/`, `#cli_test.sh#`, and the stale
+`s-trace-deep-route-agent.cpp~` were not staged. `TODO.md` is Egge's file and
+was left as modified.

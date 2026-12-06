@@ -60,4 +60,22 @@ private:
 // stamp in their own output.
 std::string campaignLogTime();
 
+// DeepSeek V4.1 Flash: reading a campaign log back (v0.1.7 item 3).  The
+// entries stay as JSON values, because no other part of the program needs an
+// abstract campaign-log object; the reader only validates the header and
+// separates the two entry kinds, so `eggembt campaign-log` can print the
+// diary and `jq` and scripts can still work on the untouched file.
+struct CampaignLogContents {
+    JsonValue header;  // the validated header object
+    std::vector<JsonValue> runs;
+    std::vector<JsonValue> campaigns;
+    std::vector<std::string> warnings;
+};
+
+// Reads `path` line by line.  A malformed last line is treated as the
+// truncated append of an interrupted writer and reported as a warning, like
+// the run-log reader does.  Returns false, with `error`, when the file is not
+// an eggembt campaign log or a non-final line is malformed.
+bool readCampaignLog(const std::string &path, CampaignLogContents &contents, std::string &error);
+
 }  // namespace pn

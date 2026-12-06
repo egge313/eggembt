@@ -71,6 +71,7 @@ int main(int argc, char **argv)
                 if (target == "campaign") return cli::cmdCampaign(args, std::cout, std::cerr);
                 if (target == "report") return cli::cmdReport(args, std::cout, std::cerr);
                 if (target == "logs") return cli::cmdLogs(args, std::cout, std::cerr);  // DeepSeek V4.1 Flash
+                if (target == "campaign-log") return cli::cmdCampaignLog(args, std::cout, std::cerr);
                 if (target == "diff") return cli::cmdDiff(args, std::cout, std::cerr);  // DeepSeek V4.1 Flash
                 if (target == "compare") return cli::cmdCompare(args, std::cout, std::cerr);
                 if (target == "export") return cli::cmdExport(args, std::cout, std::cerr);  // DeepSeek V4.1 Flash
@@ -106,6 +107,7 @@ int main(int argc, char **argv)
         if (command == "campaign") return cli::cmdCampaign(args, std::cout, std::cerr);
         if (command == "report") return cli::cmdReport(args, std::cout, std::cerr);
         if (command == "logs") return cli::cmdLogs(args, std::cout, std::cerr);  // DeepSeek V4.1 Flash
+        if (command == "campaign-log") return cli::cmdCampaignLog(args, std::cout, std::cerr);
         if (command == "diff") return cli::cmdDiff(args, std::cout, std::cerr);  // DeepSeek V4.1 Flash
         if (command == "compare") return cli::cmdCompare(args, std::cout, std::cerr);
         if (command == "export") return cli::cmdExport(args, std::cout, std::cerr);  // DeepSeek V4.1 Flash

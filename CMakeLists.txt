@@ -142,6 +142,13 @@ target_link_libraries(file-server-agent PRIVATE mbt_agent)
 add_executable(long-running-agent examples/agents/long-running-agent.cpp)
 target_link_libraries(long-running-agent PRIVATE mbt_agent)
 
+# DeepSeek V4.1 Flash: the T-suffix contribution (v0.1.7 item 5): the fork
+# benchmark of tst_pheromone as a JSON model plus a real agent.  The cli test
+# runs it with --tsuffix 0 and --tsuffix 4, so the benefit is visible from the
+# shipped example and not only from a unit test.
+add_executable(t-suffix-fork-agent contrib/t-suffix-fork-agent.cpp)
+target_link_libraries(t-suffix-fork-agent PRIVATE mbt_agent)
+
 # DeepSeek V4.1 Flash: the debugger agent (v0.1.2 item 2). It drives a SUT
 # under gdb, using breakpoints as the instrumentation and gdb's signal stop as
 # the crash detector. The demo SUT is compiled optimised on purpose: the
@@ -273,7 +280,8 @@ set(EGGEMBT_CLI_ENV
     "EXAMPLES=${CMAKE_CURRENT_SOURCE_DIR}/examples"
     "REF_AGENT=$<TARGET_FILE:ref-agent>"
     "FILE_SERVER_AGENT=$<TARGET_FILE:file-server-agent>"
-    "LONG_RUNNING_AGENT=$<TARGET_FILE:long-running-agent>")
+    "LONG_RUNNING_AGENT=$<TARGET_FILE:long-running-agent>"
+    "T_SUFFIX_FORK_AGENT=$<TARGET_FILE:t-suffix-fork-agent>")
 if(TARGET gdb-agent)
     list(APPEND EGGEMBT_CLI_ENV
         "GDB_AGENT=$<TARGET_FILE:gdb-agent>"

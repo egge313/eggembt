@@ -67,7 +67,7 @@ scenario's name):
     EGGEMBT=$PWD/build/eggembt EXAMPLES=$PWD/examples \
         REF_AGENT=$PWD/build/ref-agent sh cli_test.sh
 
-It ends with `59 tests, 0 failure(s)`; without `REF_AGENT` set, the
+It ends with `61 tests, 0 failure(s)`; without `REF_AGENT` set, the
 reference-agent scenario is skipped and announced as such, and without
 `GDB_AGENT` and `GDB_DEMO_SUT` the debugger scenarios are skipped the same
 way.
@@ -107,7 +107,7 @@ user-local install, add this to `~/.profile` or `~/.bashrc`:
 
 Then check the version:
 
-    eggembt version            # eggembt v0.1.6
+    eggembt version            # eggembt v0.1.7
 
 The version follows the git branch and lives in `src/Version.h` only; there is
 no configure-time version to pass. Nothing else is installed — no libraries,

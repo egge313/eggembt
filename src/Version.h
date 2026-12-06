@@ -79,6 +79,12 @@
 // budget and run limit), the seed-variance analysis and the throughput
 // experiment, and the publication cleaned of internal file references
 // (journal §55).
+//
+// v0.1.7 (6 December 2026): the campaign-log reader (`campaign-log`), the
+// runnable T-suffix fork benchmark in contrib, the README reduced to an
+// introduction and a file map, the manual's consolidated log section, the
+// publication's GitHub citation and "vanilla" configuration name, and the
+// tests and examples that demonstrate the T-suffix benefit (journal §56).
 #pragma once
 
-#define EGGEMBT_VERSION "v0.1.6"
+#define EGGEMBT_VERSION "v0.1.7"

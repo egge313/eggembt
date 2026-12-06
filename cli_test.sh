@@ -22,6 +22,8 @@ POTS=$EXAMPLES/pots.json
 FILE_SERVER=$EXAMPLES/../contrib/file-server-locks.json
 # DeepSeek V4.1 Flash: the long-running contributed pipeline (TODO.md item 6).
 LONG_RUNNING=$EXAMPLES/../contrib/long-running.json
+# DeepSeek V4.1 Flash: the T-suffix fork contribution (v0.1.7 item 5).
+T_SUFFIX_FORK=$EXAMPLES/../contrib/t-suffix-fork.json
 # DeepSeek V4.1 Flash: the debugger demo (v0.1.2 item 2): an optimised,
 # uninstrumented SUT driven under gdb.
 GDB_MODEL=$EXAMPLES/gdb/coffee-crash.json
@@ -54,7 +56,7 @@ hasnt() { ! grep -q -- "$1" "$TMP/out" || fail "output unexpectedly has \"$1\"";
 
 begin version
 # DeepSeek V4.1 Flash: the version follows the git branch (doku section 20).
-run 0 "$EGGEMBT" version && has "^eggembt v0[.]1[.]6$"
+run 0 "$EGGEMBT" version && has "^eggembt v0[.]1[.]7$"
 
 # GLM-5.3-Flash: the credits, byte for byte as Egge asked for them.
 begin credits
@@ -705,6 +707,33 @@ else
     echo "skipped: LONG_RUNNING_AGENT not set"
 fi
 
+begin t-suffix-fork
+# DeepSeek V4.1 Flash: v0.1.7 item 5 -- the T-suffix attempt in contrib is now
+# the fork benchmark of tests/tst_pheromone.cpp as a JSON model and a real
+# agent.  Without the pair layer the campaign keeps its one long run and walks
+# into the crashing shortcut in every following run; with --tsuffix 4 the
+# catastrophe pair survives the sought crash's attract, and the region is
+# covered completely.  The two campaigns are deterministic at these seeds.
+run 0 "$EGGEMBT" check "$T_SUFFIX_FORK" --no-color \
+    && has "208 places, 410 transitions" \
+    && has "208 states, 410 edges" \
+    && has "deadlocks: 0"
+if [ -n "$T_SUFFIX_FORK_AGENT" ] && [ -x "$T_SUFFIX_FORK_AGENT" ]; then
+    run 0 "$EGGEMBT" campaign "$T_SUFFIX_FORK" --agent "$T_SUFFIX_FORK_AGENT" \
+        --quiescence 40 --poll 1 --max-runs 6 --max-events 200 \
+        --goal-priority coverage --crash-attempts 2 --tsuffix 0 \
+        --seed 1 --ant-seed 1 --quiet --no-color \
+        && has "edges        201 of 410 known" && has "5 sut_crashed"
+    run 0 "$EGGEMBT" campaign "$T_SUFFIX_FORK" --agent "$T_SUFFIX_FORK_AGENT" \
+        --quiescence 40 --poll 1 --max-runs 6 --max-events 200 \
+        --goal-priority coverage --crash-attempts 2 --tsuffix 4 \
+        --seed 1 --ant-seed 1 --quiet --no-color \
+        && has "coverage complete" && has "edges        410 of 410 known" \
+        && has "3 sut_crashed"
+else
+    echo "skipped: T_SUFFIX_FORK_AGENT not set"
+fi
+
 begin debugger-agent
 # DeepSeek V4.1 Flash: v0.1.2 item 2 -- the gdb agent observes an optimised,
 # uninstrumented SUT through breakpoints, detects SIGSEGV as a real death, and
@@ -1019,6 +1048,30 @@ run 0 "$EGGEMBT" run "$TMP/specs/logged.json" --simulate --quiescence 40 --quiet
 grep -q '"spec":"logged"' "$TMP/specs/campaign.jsonl" || fail "the model-relative log names another specification"
 printf 'hello\n' >"$TMP/specs/foreign.jsonl"
 run 2 "$EGGEMBT" run "$TMP/specs/meta.json" --simulate --log-file "$TMP/specs/foreign.jsonl" --quiet \
+    && has "not an eggembt campaign log"
+
+begin campaign-log-reader
+# DeepSeek V4.1 Flash: v0.1.7 item 3 -- the diary is now readable by the tool,
+# not only by jq.  The default view is the header and the campaign; --runs
+# adds the per-run entries, --json writes one object for scripts, and a
+# truncated last line is a warning instead of an error.
+run 0 "$EGGEMBT" campaign-log "$TMP/specs/campaign.jsonl" --no-color \
+    && has "format eggembt-log" && has "spec logged specification 1, SUT sut-1" \
+    && has "entries 1 campaign(s), 1 run(s)" && has "coverage  states 2/2" \
+    && hasnt "run 1   pass"
+run 0 "$EGGEMBT" campaign-log "$TMP/specs/campaign.jsonl" --runs --no-color \
+    && has "run 1   pass" && has "completed"
+run 0 "$EGGEMBT" campaign-log "$TMP/specs/campaign.jsonl" \
+    --json "$TMP/specs/campaign-read.json" --no-color
+grep -q '"campaigns":\[' "$TMP/specs/campaign-read.json" \
+    || fail "the campaign-log JSON lacks the campaigns"
+grep -q '"type":"run"' "$TMP/specs/campaign-read.json" \
+    || fail "the campaign-log JSON lacks the runs"
+cp "$TMP/specs/campaign.jsonl" "$TMP/specs/truncated.jsonl"
+printf '{"type":"run","run":' >>"$TMP/specs/truncated.jsonl"
+run 0 "$EGGEMBT" campaign-log "$TMP/specs/truncated.jsonl" --runs --no-color \
+    && has "ignored a truncated last line"
+run 2 "$EGGEMBT" campaign-log "$TMP/specs/foreign.jsonl" --no-color \
     && has "not an eggembt campaign log"
 
 begin diff-and-reuse

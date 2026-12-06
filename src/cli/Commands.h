@@ -45,4 +45,8 @@ int cmdImport(const std::vector<std::string> &args, std::ostream &out, std::ostr
 // item 1.2): list the named run logs, or delete one named in the URL.
 int cmdLogs(const std::vector<std::string> &args, std::ostream &out, std::ostream &err);
 
+// DeepSeek V4.1 Flash: read back the management-facing campaign log that
+// --log-file writes (v0.1.7 item 3).
+int cmdCampaignLog(const std::vector<std::string> &args, std::ostream &out, std::ostream &err);
+
 }  // namespace cli
