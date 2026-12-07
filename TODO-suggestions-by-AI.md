@@ -958,3 +958,70 @@ contribution demonstrates the last two through a real agent.
 - The remaining uses of "plain" are ordinary adjectives (a plain target,
   plain text, `\bibliographystyle{plain}`); do not rename them in a future
   cleanup.
+
+## Follow-up: v0.1.8 makes the attempts visible
+
+`TODO.md` item 1 asked for an attempt marker when a campaign appends to an
+existing run log, a way for `report` to select one attempt, and support for a
+combined log. The run log now writes a `session` record at every open and an
+`attempt` on every run; the numbers are file-local and count in reading
+order. An old log has no marker and reads as attempt 1, and a second header
+(a concatenated file) starts a new attempt. `report` replays every attempt by
+default and `--attempt N` replays one; the console and the JSON both list the
+attempts. The MariaDB backend stores the same sessions in
+`eggembt_sessions` and the number in `eggembt_runs.attempt`, and an old
+database keeps working as one attempt.
+
+The campaign log now carries a `campaign` id on the header and every entry,
+so the other half of the suggestion is closed too. `campaign-log --campaign N`
+selects one attempt and `--last N` the last few; old entries get an id in
+memory in file order, and the writer drops a killed final fragment before its
+next append.
+
+The limits that remain are deliberate:
+
+- Attempt numbers are file-local. Two files both start at 1; copying their
+  lines into one file is supported when the recorded numbers are kept
+  distinct, but the log does not name the source file. The session's command
+  line often does. A path in the session record would make it exact.
+- A concatenated log whose second header names a different model is accepted
+  with a warning. `report` then tries to replay runs that may not fit and
+  reports the failures one by one. Refusing the mixed file would be stricter
+  and would lose the runs that do fit; the warning is the compromise.
+- A log written before v0.1.8 has no session time, tool, or command. The
+  reader leaves those fields empty rather than inventing a backfill.
+- The database's attempt is a column on the run row, not a separate foreign
+  key. `logs --transitions` still sums a whole log; a per-attempt sum is a
+  `WHERE attempt=N` in SQL, and `report --attempt` is the command-line route.
+
+## The contrib benchmark now has ten seeds
+
+The publication and the README now name the relation: the 1,008-state,
+2,010-edge model in `tests/tst_pheromone.cpp` is the paper benchmark, and
+`contrib/t-suffix-fork.json` is its runnable 208-place, 410-edge reduction.
+The absolute edge totals are not comparable.
+
+At seeds 1–10 the runnable version separates the configurations in nine
+seeds: `--tsuffix 4` covers 410 edges in eight seeds, 389 in one, and 201 in
+the remaining one; the edge-only campaign covers 200–201 in nine seeds and
+collapses to 6 in one. The exception, seed 6, is a seed where both stay at
+201. The `tst_pheromone` table remains the stronger evidence because it also
+has the no-ant control; the contribution demonstrates the edge-only and pair
+configurations through a real agent, which is a different claim.
+
+## Smaller notes
+
+- The `report` attempt table appears only when the log has more than one
+  attempt. A script that always wants the list reads `attempts` in the JSON.
+- `campaign-log --campaign N` follows the ids in the file, oldest first. In a
+  hand-renumbered file that is the recorded id, not a count of session
+  records; the help says "the id, oldest first".
+- The run log still does not carry `--log-note`; the campaign log does. A
+  single evidence file for a manager is therefore still the campaign log plus
+  the run log, as Section 10.7 says.
+- The warning text for a truncated campaign-log line is the same shape as the
+  run log's. Keep the two in step if one is ever reworded.
+- The new unit tests cover the file log's concatenation and old markers. A
+  database fixture written by an older binary is not checked in; the test
+  drops the session table and the attempt column instead, which exercises the
+  reader's fallback but not a real historical dump.

@@ -39,7 +39,7 @@ own standard streams; the protocol is in `docs/PLUGIN_PROTOCOL.md`.
     eggembt explore MODEL    explore the reachability graph (--dot: Graphviz)
     eggembt run MODEL        one run against a system or --simulate
     eggembt campaign MODEL   runs until covered or a limit is hit
-    eggembt report MODEL     replay a run log; show coverage and findings
+    eggembt report MODEL     replay a run log, or one attempt; show coverage
     eggembt logs URL         named MariaDB run logs and their statistics
     eggembt campaign-log FILE  read the --log-file campaign diary
     eggembt diff OLD NEW     compare two specification versions
@@ -65,9 +65,11 @@ coverage; `eggembt help` lists them.
   explain is a deviation, and silence where output was owed is a quiescence
   failure.
 - **A campaign** repeats runs, records coverage, and stops when the model is
-  covered, a target is reached, or a budget is spent.  Findings, traces, and
+  covered, a target is reached, or a budget is spent. Findings, traces, and
   every covered state and edge are saved in a JSON-lines run log and can be
-  replayed or merged with an earlier campaign.
+  replayed or merged with an earlier campaign. A new invocation marks its
+  span as an attempt, so a continued log and a concatenated log are supported
+  and `report --attempt N` can replay one attempt alone.
 - **The ant colony** guides the choice of the next input.  It deposits
   attract and repel pheromone from targets, milestones, and catastrophes and
   can key its memory by the recent trace (the T-suffix).  `--no-ants` turns
@@ -103,7 +105,13 @@ coverage; `eggembt help` lists them.
   under test, and `examples/gdb/` the debugger demo.
 - `contrib/` — contributed models and agents: the file-server locks, the
   32,252-state long-running pipeline with its campaign log, and the runnable
-  T-suffix fork benchmark (`t-suffix-fork.json` and its agent).
+  T-suffix fork benchmark (`t-suffix-fork.json` and its agent).  That
+  benchmark is the runnable, 208-place reduction of the 1,008-state
+  benchmark in `tests/tst_pheromone.cpp`; its 410 edges are fewer than the
+  paper table's 2,010, so compare the qualitative result, not the absolute
+  edge counts.  At seeds 1–10, `--tsuffix 4` covers all 410 edges in eight
+  seeds, 389 in one, and 201 in the remaining one, while the edge-only
+  campaign stays at 200–201 in nine seeds and collapses to 6 in one.
 - `cli_test.sh` — end-to-end tests of the real binary over processes, pipes,
   and sockets.  `tests/mariadb_test.sh` covers the database run log.
 - `CMakeLists.txt` — build, test, and install targets.
@@ -134,7 +142,7 @@ The three commands under Quick start are enough for a working build.
 `cmake --install build --prefix "$HOME/.local"` installs `eggembt`,
 `ref-agent`, and, on POSIX, `gdb-agent`; `INSTALL.md` has the details,
 including the optional MariaDB and gdb dependencies.  The product version is
-`v0.1.7`.
+`v0.1.8`.
 
 ## Documentation map
 

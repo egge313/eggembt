@@ -56,7 +56,7 @@ hasnt() { ! grep -q -- "$1" "$TMP/out" || fail "output unexpectedly has \"$1\"";
 
 begin version
 # DeepSeek V4.1 Flash: the version follows the git branch (doku section 20).
-run 0 "$EGGEMBT" version && has "^eggembt v0[.]1[.]7$"
+run 0 "$EGGEMBT" version && has "^eggembt v0[.]1[.]8$"
 
 # GLM-5.3-Flash: the credits, byte for byte as Egge asked for them.
 begin credits
@@ -633,6 +633,29 @@ run 0 "$EGGEMBT" run "$DRINKS" --simulate --quiescence 40 --log "$TMP/runs.jsonl
 run 0 "$EGGEMBT" report "$DRINKS" --log "$TMP/runs.jsonl" \
     && has "2 of 2 runs replayed" && has "transitions  6 of 6" \
     && has "Backtraces" && has "start > coin.insert"
+# DeepSeek V4.1 Flash: two sessions in one file are two attempts (v0.1.8
+# item 1). The default replays both; --attempt selects one, and a number the
+# log does not have is a usage error.
+run 0 "$EGGEMBT" report "$DRINKS" --log "$TMP/runs.jsonl" --no-color \
+    && has "Attempts  2 in the log" && has "attempt 1   1 run(s)" \
+    && has "attempt 2   1 run(s)"
+run 0 "$EGGEMBT" report "$DRINKS" --log "$TMP/runs.jsonl" --attempt 1 --no-color \
+    && has "1 of 1 runs replayed  (attempt 1 of 2)"
+run 0 "$EGGEMBT" report "$DRINKS" --log "$TMP/runs.jsonl" --attempt 2 \
+    --json "$TMP/attempt.json" --no-color
+grep -q '"attempt":2' "$TMP/attempt.json" || fail "the report JSON lacks the selected attempt"
+grep -q '"attempts":\[' "$TMP/attempt.json" || fail "the report JSON lacks the attempt list"
+run 2 "$EGGEMBT" report "$DRINKS" --log "$TMP/runs.jsonl" --attempt 9 --no-color \
+    && has "no attempt 9"
+# A concatenated log is supported: the second header starts a new attempt,
+# so the copied runs of another file are not merged into the first.
+rm -f "$TMP/other.jsonl" "$TMP/combined.jsonl"
+run 0 "$EGGEMBT" run "$DRINKS" --simulate --quiescence 40 --log "$TMP/other.jsonl" --quiet
+cat "$TMP/runs.jsonl" "$TMP/other.jsonl" >"$TMP/combined.jsonl"
+run 0 "$EGGEMBT" report "$DRINKS" --log "$TMP/combined.jsonl" --no-color \
+    && has "Attempts  3 in the log" && has "3 of 3 runs replayed"
+run 0 "$EGGEMBT" report "$DRINKS" --log "$TMP/combined.jsonl" --attempt 3 --no-color \
+    && has "1 of 1 runs replayed  (attempt 3 of 3)"
 run 2 "$EGGEMBT" run "$ELEVATOR" --simulate --log "$TMP/runs.jsonl" && has "different model"
 run 2 "$EGGEMBT" report "$ELEVATOR" --log "$TMP/runs.jsonl" && has "different model"
 run 2 "$EGGEMBT" report "$DRINKS" --log "$TMP/missing.jsonl" && has "cannot open"
@@ -1067,10 +1090,36 @@ grep -q '"campaigns":\[' "$TMP/specs/campaign-read.json" \
     || fail "the campaign-log JSON lacks the campaigns"
 grep -q '"type":"run"' "$TMP/specs/campaign-read.json" \
     || fail "the campaign-log JSON lacks the runs"
+# DeepSeek V4.1 Flash: the campaign id marks the attempt (v0.1.8 item 2).
+# A second open continues at 2, and --campaign / --last select one attempt.
+grep -q '"campaign":1' "$TMP/specs/campaign.jsonl" \
+    || fail "the campaign log lacks campaign id 1"
+run 0 "$EGGEMBT" campaign-log "$TMP/specs/campaign.jsonl" --campaign 1 --runs --no-color \
+    && has "entries 1 campaign(s), 1 run(s)  (campaign 1 of 1)" && has "c1 run 1"
+run 2 "$EGGEMBT" campaign-log "$TMP/specs/campaign.jsonl" --campaign 2 --no-color \
+    && has "no campaign 2"
+run 0 "$EGGEMBT" run "$TMP/specs/logged.json" --simulate --quiescence 40 --quiet
+grep -q '"campaign":2' "$TMP/specs/campaign.jsonl" \
+    || fail "the second campaign did not get id 2"
+run 0 "$EGGEMBT" campaign-log "$TMP/specs/campaign.jsonl" --campaign 2 --runs --no-color \
+    && has "campaign 2 of 2" && has "c2 run 1"
+run 0 "$EGGEMBT" campaign-log "$TMP/specs/campaign.jsonl" --last 1 --runs --no-color \
+    && has "last 1 of 2" && has "campaign 2" && hasnt "campaign 1"
+run 2 "$EGGEMBT" campaign-log "$TMP/specs/campaign.jsonl" \
+    --campaign 1 --last 1 --no-color \
+    && has "one or the other"
 cp "$TMP/specs/campaign.jsonl" "$TMP/specs/truncated.jsonl"
 printf '{"type":"run","run":' >>"$TMP/specs/truncated.jsonl"
 run 0 "$EGGEMBT" campaign-log "$TMP/specs/truncated.jsonl" --runs --no-color \
     && has "ignored a truncated last line"
+# The next writer drops the killed fragment before appending, so the file
+# stays valid JSON Lines and the new attempt is still campaign 3.
+cp "$TMP/specs/campaign.jsonl" "$TMP/specs/killed.jsonl"
+printf '{"type":"run","run":' >>"$TMP/specs/killed.jsonl"
+run 0 "$EGGEMBT" run "$TMP/specs/logged.json" --simulate --quiescence 40 --quiet \
+    --log-file "$TMP/specs/killed.jsonl"
+run 0 "$EGGEMBT" campaign-log "$TMP/specs/killed.jsonl" --last 1 --runs --no-color \
+    && hasnt "truncated" && has "campaign 3" && has "c3 run 1"
 run 2 "$EGGEMBT" campaign-log "$TMP/specs/foreign.jsonl" --no-color \
     && has "not an eggembt campaign log"
 

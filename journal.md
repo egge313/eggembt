@@ -4670,3 +4670,115 @@ Egge's review, commit, and push. The untracked backup files, the lock file,
 `publication/svg-inkscape/`, `temp/`, `#cli_test.sh#`, and the stale
 `s-trace-deep-route-agent.cpp~` were not staged. `TODO.md` is Egge's file and
 was left as modified.
+
+## 57. Update: 7 December 2026 (DeepSeek V4.1 Flash)
+
+### The v0.1.8 work list
+
+The 6 December 2026 `TODO.md` had two items: make the campaign attempts
+first-class in the logs — a campaign that appends to an existing `--log` left
+two attempts in one file with no marker, separable only by the run-number
+reset — and do the rest of the latest suggestions in
+`TODO-suggestions-by-AI.md`. The open suggestions were the campaign-log
+attempt marker, the relation between the contrib and publication fork
+benchmarks, and a run of the contrib benchmark at more seeds. The work is on
+branch `v0.1.8`; `v0.1.7` is commit `66836a2`.
+
+### Run-log attempts
+
+A run log now has a `session` record at the start of every attempt: the
+attempt number, an ISO-8601 UTC time, the tool version, and the redacted
+command line. Every `run` record also carries its `attempt`. The numbers are
+file-local and assigned in reading order; a log written before the marker has
+no session line and becomes attempt 1, and the next writer starts at 2 rather
+than reusing the number. A second header is a supported attempt boundary, so
+concatenating two logs produces a valid combined log; a header of a different
+model is a warning, because its runs may not replay against the first model.
+
+The writer chooses its next attempt by counting the attempts the reader would
+see — sessions, second headers, and runs — and by trusting the highest
+recorded number. Appending to a combined old log therefore continues after
+its local attempts, and a hand-merged log whose numbering was kept is not
+collided with. The reader groups by the markers, not by the recorded number
+alone: a session line starts an attempt, and a run whose recorded number
+differs from the current session's also starts one, which keeps a hand-edited
+file readable.
+
+The MariaDB backend gained `eggembt_sessions` (one row per attempt, with the
+same time, tool, and command text) and an `attempt` column on
+`eggembt_runs`. The schema is created in place and an old database is read as
+one attempt; the next write adds the session table and the column and
+continues at attempt 2. `report` replays every attempt by default, prints the
+attempt table when there is more than one, and `--attempt N` selects one. A
+number the log does not have is a usage error (exit 2). The report's JSON
+carries the attempt list and the selected attempt, so a script can see the
+boundary that a concatenation used to lose. `--runs`, `--trace`,
+`--transitions`, and the JSON views all follow the selection.
+
+### Campaign-log attempts
+
+The campaign log's header and every run and campaign entry now carry a
+`campaign` id. The first open writes 1 and each later open the next free
+number, so a restarted campaign is visible as an attempt instead of only as a
+run number that starts again. `campaign-log FILE --campaign N` selects one
+attempt, `--last N` the last few, and `--runs` lists only the selected
+attempts' runs, each prefixed `cN`. The two selectors are mutually exclusive,
+and a campaign number the file does not have is a usage error.
+
+Entries written before the id existed are assigned one in memory in file
+order: runs before a campaign entry belong to it, the campaign entry closes
+the attempt, and the next run opens the next. The file on disk is not
+rewritten. The writer now repairs a truncated final append before its own
+append, exactly as the run-log writer does: a killed fragment is dropped
+instead of glued to the next entry. The reader still reports a malformed last
+line as a warning and keeps the finished entries.
+
+### The fork benchmark at ten seeds
+
+The contrib fork benchmark was run at seeds 1–10 for `--tsuffix 0` and
+`--tsuffix 4`, with six runs of 200 events. The pair layer covered all 410
+edges in eight seeds, 389 in one, and 201 in the remaining one. The edge-only
+campaign stayed at 200–201 edges in nine seeds and collapsed to 6 in the
+tenth. The benefit therefore holds in nine of ten seeds: the exception is the
+seed where both configurations stay at 201, and the collapse without the pair
+layer shows that the trap is not an artefact of the larger model.
+
+The publication now names the relation: the 1008-marking, 2010-edge model in
+`tests/tst_pheromone.cpp` is the paper's benchmark, and
+`contrib/t-suffix-fork.json` is its runnable 208-place, 410-edge reduction.
+The edge totals are not comparable; the result is qualitative. The README
+carries the same relation and the ten-seed summary.
+
+### Documentation, version, and publication
+
+The manual documents the session record and the attempt model in §8.3, the
+campaign ids and the writer's repair in §8.8, and both readers' selection in
+§10.7; the option tables, the command synopsis, and the glossary were updated.
+`README.md` and `INSTALL.md` name `v0.1.8`. The publication's draft date is
+7 December 2026, its implementation-version strings are `v0.1.8`, and its PDF
+was rebuilt with TeX Live 2025: 48 pages, no overfull boxes, and no undefined
+references. Appendix II was not touched.
+
+### Tests and build
+
+The run-log unit suite gained six tests: attempts across sessions, an old log
+without markers, a concatenated log (same model, old files without markers,
+and a differing header), the campaign ids across two opens, old campaign
+entries normalized in memory, and the truncated campaign-log append repaired
+by the next writer. The CLI scenarios now assert `report --attempt`, the
+missing-attempt error, the concatenated log, the attempt list in the JSON,
+the campaign ids, `--campaign`, `--last`, the selector conflict, and the
+killed-fragment repair. The MariaDB checks assert the session rows, the
+attempt column, the attempt filters, the oldest-first attempt table, the
+old-schema fallback and continuation, and the cascade delete.
+
+The suite is 21 CTest entries: 19 unit suites with 340 tests, `cli_test.sh`
+with 61 scenarios, and `mariadb_test.sh` with 15 checks. `ctest --test-dir
+build` passed 21/21 in 38 seconds; the PDF build had no overfull boxes.
+
+### What remains
+
+Egge's review, commit, and push. The untracked backup files, the lock file,
+`publication/svg-inkscape/`, `temp/`, `#cli_test.sh#`, and
+`s-trace-deep-route-agent.cpp~` were not staged. `TODO.md` is Egge's file and
+was left as modified.

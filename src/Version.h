@@ -85,6 +85,13 @@
 // introduction and a file map, the manual's consolidated log section, the
 // publication's GitHub citation and "vanilla" configuration name, and the
 // tests and examples that demonstrate the T-suffix benefit (journal §56).
+//
+// v0.1.8 (7 December 2026): run-log attempts (`session` records, an attempt
+// on every run and in the MariaDB schema, `report --attempt`), campaign ids
+// in the campaign log (`campaign-log --campaign` and `--last`), the
+// campaign-log writer's truncated-append repair, the relation between the
+// contrib and publication fork benchmarks with their 10-seed result, and
+// the tests that cover all of it (journal §57).
 #pragma once
 
-#define EGGEMBT_VERSION "v0.1.7"
+#define EGGEMBT_VERSION "v0.1.8"

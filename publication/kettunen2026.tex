@@ -67,8 +67,8 @@
         \texttt{esa.kettunen@gmx.com}
        }
   
-\date{Draft of 6 December 2026 \\
-  {\texttt{eggembt} version \texttt{v0.1.7}}}
+\date{Draft of 7 December 2026 \\
+  {\texttt{eggembt} version \texttt{v0.1.8}}}
 
 \begin{document}
 
@@ -101,7 +101,7 @@ definitions are complemented by pseudo-code for graph generation, ant
 movement, pheromone updates, and event selection.  Every definition is
 taken from the implementation, not invented for the paper; the default
 parameters quoted here are the ones in the implementation at version
-\texttt{v0.1.7}.
+\texttt{v0.1.8}.
 
 The tool is intended merely as a proof of concept but it also has some
 characteristics that show how model-based testing can be integrated into
@@ -1619,6 +1619,20 @@ pair.  The pair keeps its catastrophe repel while the walks flood the
 neighbourhood.  The result is about 2.9 times the coverage for the same run
 budget, at about 2.6 times the wall-clock time.
 
+The same fork is shipped as a runnable contribution,
+\texttt{contrib/t-suffix-fork.json} with its agent in
+\texttt{t-suffix-fork-agent.cpp}.  It is the paper benchmark reduced to a
+shorter ring: 208 places and 410 edges instead of 1008 markings and 2010
+edges.  Its edge totals are therefore not comparable with the table's; the
+comparison is qualitative, and the fork itself is the same.  At seeds 1--10,
+with six runs of 200 events, the edge-only campaign covered 200 or 201 of the
+410 edges in nine seeds and collapsed to 6 in the tenth, while
+\texttt{--tsuffix 4} covered all 410 in eight seeds, 389 in one, and 201 in
+the remaining one.  The separation survives the reduction in nine of ten
+seeds: the exception is the seed where both configurations stay at 201, and
+the collapse without the pair layer shows that the trap is not an artefact of
+the larger model.
+
 The lesson is not ``ants help''.  It is that one value per state cannot carry
 ``this way in is fatal'' while the target walks keep saying ``this state is on
 the way''.  The second memory, keyed by how the state was reached, can.  This
@@ -2752,7 +2766,7 @@ format, the post-mortem machinery, the crash-credibility experiment, the
 temporal-logic open item and the command hooks are described in the
 project's engineering record and plug-in protocol documentation.  The
 publication is intentionally implementation-faithful: the defaults and the
-edge cases quoted here are the ones in the implementation at \texttt{v0.1.7}.
+edge cases quoted here are the ones in the implementation at \texttt{v0.1.8}.
 If a definition here and the code ever disagree, the code is the ground truth
 and this document should be corrected.
 

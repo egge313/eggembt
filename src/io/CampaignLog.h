@@ -13,6 +13,12 @@
 // therefore loses at most the entry in progress, and a text editor can read
 // the file line by line. The header makes the format self-describing and
 // refuses to append to a file that is not an eggembt campaign log.
+//
+// A campaign id marks the attempt: every open starts a new id, and every run
+// and campaign entry carries it, so a restarted campaign is no longer visible
+// only by its run numbers resetting. `campaign-log --campaign N` selects one
+// and `--last N` the last few; old entries without an id are assigned one by
+// the reader in file order.
 #pragma once
 
 #include "engine/Json.h"
@@ -38,6 +44,9 @@ public:
     void close();
     bool isOpen() const { return file_.is_open(); }
 
+    // The attempt id this open writes into every entry, counting from 1.
+    unsigned long long campaign() const { return campaign_; }
+
     // The manager's word for a run: pass, finding, crash, fail or aborted.
     static const char *runVerdict(RunOutcome outcome);
 
@@ -45,6 +54,7 @@ private:
     bool append(const JsonValue &entry, std::string *error);
 
     std::ofstream file_;
+    unsigned long long campaign_ = 0;
     std::string commandLine_;
     std::vector<std::string> notes_;
     // DeepSeek V4.1 Flash: repeated in every entry, not only in the header, so

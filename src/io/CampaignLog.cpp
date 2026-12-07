@@ -4,14 +4,29 @@
 #include "Version.h"
 #include "engine/RunLog.h"  // toString(RunOutcome)
 
+#include <algorithm>
 #include <cstdint>
 #include <ctime>
 #include <filesystem>
+#include <sstream>
 #include <string>
 
 namespace pn {
 
 namespace {
+
+// DeepSeek V4.1 Flash: the campaign id on an entry (v0.1.8 item 2). A missing
+// or malformed value is 0 and is assigned by the reader.
+unsigned long long campaignNumberOf(const JsonValue &entry)
+{
+    const JsonValue *v = entry.find("campaign");
+    if (!v || !v->isNumber())
+        return 0;
+    const double d = v->asNumber();
+    if (d < 1 || d != static_cast<double>(static_cast<unsigned long long>(d)))
+        return 0;
+    return static_cast<unsigned long long>(d);
+}
 
 JsonValue stringArray(const std::vector<std::string> &values)
 {
@@ -76,20 +91,67 @@ bool CampaignLog::open(const std::string &path, const Net &net, const std::strin
     specName_ = net.name;
     specVersion_ = net.specVersion;
     sutVersion_ = net.sutVersion;
+    campaign_ = 1;
 
     std::error_code ec;
-    bool exists = false;
     bool hadContent = false;
-    const std::filesystem::file_status status = std::filesystem::status(path, ec);
-    if (!ec)
-        exists = std::filesystem::exists(status);
-    if (exists) {
+    if (std::filesystem::exists(path, ec) && !ec) {
         const std::uintmax_t size = std::filesystem::file_size(path, ec);
         if (ec) {
             *error = "cannot read the size of " + path + ": " + ec.message();
             return false;
         }
         hadContent = size > 0;
+    }
+
+    bool needsNewline = false;
+    if (hadContent) {
+        std::ifstream in(path, std::ios::binary);
+        if (!in) {
+            *error = path + " is not readable";
+            return false;
+        }
+        std::ostringstream buffer;
+        buffer << in.rdbuf();
+        std::string all = buffer.str();
+        if (!all.empty() && all.back() != '\n') {
+            // DeepSeek V4.1 Flash: like the run log, drop an interrupted
+            // append instead of gluing the next entry onto its fragment
+            // (v0.1.8 item 2). A complete object that only lacks its line
+            // end is kept.
+            const std::size_t pos = all.rfind('\n');
+            JsonValue fragment;
+            std::string parseError;
+            const bool complete = JsonValue::parse(
+                                      pos == std::string::npos ? all : all.substr(pos + 1),
+                                      fragment, &parseError)
+                                  && fragment.isObject();
+            if (complete) {
+                needsNewline = true;
+            } else if (pos != std::string::npos) {
+                std::filesystem::resize_file(path, pos + 1, ec);
+                if (ec) {
+                    *error = "cannot repair " + path + ": " + ec.message();
+                    return false;
+                }
+            } else {
+                *error = path + " does not end with a complete campaign-log line";
+                return false;
+            }
+        }
+
+        CampaignLogContents contents;
+        std::string err;
+        if (!readCampaignLog(path, contents, err)) {
+            *error = err;
+            return false;
+        }
+        unsigned long long highest = 0;
+        for (const JsonValue &entry : contents.runs)
+            highest = std::max(highest, campaignNumberOf(entry));
+        for (const JsonValue &entry : contents.campaigns)
+            highest = std::max(highest, campaignNumberOf(entry));
+        campaign_ = highest + 1;
     }
 
     file_.open(path, std::ios::app);
@@ -99,31 +161,9 @@ bool CampaignLog::open(const std::string &path, const Net &net, const std::strin
     }
 
     if (hadContent) {
-        std::ifstream in(path);
-        std::string line;
-        if (!std::getline(in, line)) {
-            *error = path + " is not readable";
-            close();
-            return false;
-        }
-        JsonValue header;
-        std::string parseError;
-        if (!JsonValue::parse(line, header, &parseError) || !header.isObject()) {
-            *error = path + " is not an eggembt campaign log (the first line is not a JSON header)";
-            close();
-            return false;
-        }
-        const JsonValue *format = header.find("format");
-        if (!format || !format->isString() || format->asString() != "eggembt-log") {
-            *error = path + " is not an eggembt campaign log (format is not \"eggembt-log\")";
-            close();
-            return false;
-        }
-        const JsonValue *version = header.find("version");
-        if (!version || !version->isNumber() || version->asNumber() != 1.0) {
-            *error = path + " has an unsupported campaign-log version";
-            close();
-            return false;
+        if (needsNewline) {
+            file_ << '\n';
+            file_.flush();
         }
         return true;
     }
@@ -132,6 +172,7 @@ bool CampaignLog::open(const std::string &path, const Net &net, const std::strin
     header.set("type", JsonValue::string("header"));
     header.set("format", JsonValue::string("eggembt-log"));
     header.set("version", JsonValue::number(1));
+    header.set("campaign", JsonValue::number(1));
     header.set("tool", JsonValue::string(EGGEMBT_VERSION));
     header.set("time", JsonValue::string(campaignLogTime()));
     header.set("spec", JsonValue::string(net.name));
@@ -150,6 +191,7 @@ bool CampaignLog::appendRun(const RunReport &run, std::string *error)
 {
     JsonValue entry = JsonValue::object();
     entry.set("type", JsonValue::string("run"));
+    entry.set("campaign", JsonValue::number(static_cast<double>(campaign_)));
     entry.set("time", JsonValue::string(campaignLogTime()));
     entry.set("spec", JsonValue::string(specName_));
     entry.set("spec_version", JsonValue::string(specVersion_));
@@ -208,6 +250,7 @@ bool CampaignLog::appendCampaign(const CampaignReport &campaign, std::string *er
 
     JsonValue entry = JsonValue::object();
     entry.set("type", JsonValue::string("campaign"));
+    entry.set("campaign", JsonValue::number(static_cast<double>(campaign_)));
     entry.set("time", JsonValue::string(campaignLogTime()));
     entry.set("spec", JsonValue::string(specName_));
     entry.set("spec_version", JsonValue::string(specVersion_));
@@ -274,6 +317,12 @@ bool readCampaignLog(const std::string &path, CampaignLogContents &contents, std
     }
 
     bool haveHeader = false;
+    // DeepSeek V4.1 Flash: old entries have no campaign id (v0.1.8 item 2).
+    // Assign one in file order: runs before a campaign entry belong to it,
+    // the campaign entry closes the attempt, and the next run opens the next.
+    // Explicit ids win, and the reader adds the field to its in-memory copy
+    // only -- the file on disk is never changed.
+    unsigned long long implicitCampaign = 1;
     for (std::size_t i = 0; i < lines.size(); ++i) {
         if (lines[i].find_first_not_of(" \t\r") == std::string::npos)
             continue;
@@ -315,10 +364,20 @@ bool readCampaignLog(const std::string &path, CampaignLogContents &contents, std
             error = path + ":" + std::to_string(i + 1) + ": the entry has no type";
             return false;
         }
-        if (type->asString() == "run") {
-            contents.runs.push_back(std::move(entry));
-        } else if (type->asString() == "campaign") {
-            contents.campaigns.push_back(std::move(entry));
+        if (type->asString() == "run" || type->asString() == "campaign") {
+            unsigned long long campaign = campaignNumberOf(entry);
+            if (campaign == 0) {
+                campaign = implicitCampaign;
+                entry.set("campaign", JsonValue::number(static_cast<double>(campaign)));
+            }
+            if (type->asString() == "campaign")
+                implicitCampaign = std::max(implicitCampaign, campaign + 1);
+            else
+                implicitCampaign = std::max(implicitCampaign, campaign);
+            if (type->asString() == "run")
+                contents.runs.push_back(std::move(entry));
+            else
+                contents.campaigns.push_back(std::move(entry));
         } else if (type->asString() == "header") {
             contents.warnings.push_back("line " + std::to_string(i + 1) + ": ignored a second header");
         } else {

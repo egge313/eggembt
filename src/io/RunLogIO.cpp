@@ -1,6 +1,8 @@
 #include "io/RunLogIO.h"
 
+#include "Version.h"
 #include "engine/Json.h"
+#include "io/CampaignLog.h"  // the shared UTC stamp
 #include "io/MariaDb.h"
 #include "io/RunLogUrl.h"
 
@@ -27,10 +29,26 @@ std::string headerLine(const std::string &fingerprint)
     return o.dump() + "\n";
 }
 
-std::string runLine(const PersistedRun &r)
+// DeepSeek V4.1 Flash: one attempt starts here (v0.1.8 item 1). The reader
+// assigns the file-local number; the recorded number is documentation for a
+// human and a hint for a log whose markers were merged by hand.
+std::string sessionLine(unsigned long long attempt, const RunLogSession &session)
+{
+    JsonValue o = JsonValue::object();
+    o.set("type", JsonValue::string("session"));
+    o.set("attempt", JsonValue::number(static_cast<double>(attempt)));
+    o.set("time", JsonValue::string(campaignLogTime()));
+    o.set("tool", JsonValue::string(session.tool.empty() ? EGGEMBT_VERSION : session.tool));
+    if (!session.command.empty())
+        o.set("command", JsonValue::string(session.command));
+    return o.dump() + "\n";
+}
+
+std::string runLine(const PersistedRun &r, unsigned long long attempt)
 {
     JsonValue o = JsonValue::object();
     o.set("type", JsonValue::string("run"));
+    o.set("attempt", JsonValue::number(static_cast<double>(attempt)));
     o.set("initial", JsonValue::string(r.initialMarking));
 
     JsonValue steps = JsonValue::array();
@@ -287,6 +305,42 @@ bool isBlank(const std::string &s)
     return s.find_first_not_of(" \t\r\n") == std::string::npos;
 }
 
+// DeepSeek V4.1 Flash: the attempt number recorded in a session or run line
+// (v0.1.8 item 1).  A missing, non-numeric or non-positive value is 0, which
+// means "not recorded"; the reader then groups by session and header
+// boundaries instead.
+unsigned long long recordedAttempt(const JsonValue &o)
+{
+    const JsonValue *v = o.find("attempt");
+    if (!v || !v->isNumber())
+        return 0;
+    const double d = v->asNumber();
+    if (d < 1 || d != static_cast<double>(static_cast<unsigned long long>(d)))
+        return 0;
+    return static_cast<unsigned long long>(d);
+}
+
+// The database stores explicit attempt numbers, so the reader can keep them.
+// A run from before the column existed has 0 and joins attempt 1.  Attempt
+// metadata comes from the session table; a run whose attempt has no session
+// row (an upgraded database) gets an empty synthetic entry.
+std::size_t ensureAttempt(RunLogContents &contents, unsigned long long id,
+                          const std::string &started = std::string(),
+                          const std::string &tool = std::string(),
+                          const std::string &command = std::string())
+{
+    for (std::size_t i = 0; i < contents.attempts.size(); ++i)
+        if (contents.attempts[i].id == id)
+            return i;
+    RunLogAttempt attempt;
+    attempt.id = id;
+    attempt.started = started;
+    attempt.tool = tool;
+    attempt.command = command;
+    contents.attempts.push_back(std::move(attempt));
+    return contents.attempts.size() - 1;
+}
+
 bool readWhole(const std::string &path, std::string &out)
 {
     std::ifstream in(path, std::ios::binary);
@@ -313,9 +367,28 @@ constexpr const char *kSchema[] = {
     " PRIMARY KEY (name)"
     ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
 
+    // DeepSeek V4.1 Flash: one row per attempt (campaign invocation), the
+    // database counterpart of the file log's session line (v0.1.8 item 1).
+    // The stamp is kept as the same ISO-8601 UTC text the file uses, so the
+    // two backends report the same metadata. A database written before this
+    // table existed has no rows; its runs are attempt 1.
+    "CREATE TABLE IF NOT EXISTS eggembt_sessions ("
+    " log_name VARCHAR(191) NOT NULL,"
+    " attempt BIGINT UNSIGNED NOT NULL,"
+    " started VARCHAR(32) NOT NULL,"
+    " tool VARCHAR(64) NOT NULL,"
+    " command TEXT NOT NULL,"
+    " PRIMARY KEY (log_name, attempt),"
+    " CONSTRAINT eggembt_sessions_log FOREIGN KEY (log_name)"
+    "   REFERENCES eggembt_logs(name) ON DELETE CASCADE"
+    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+
     "CREATE TABLE IF NOT EXISTS eggembt_runs ("
     " log_name VARCHAR(191) NOT NULL,"
     " seq BIGINT UNSIGNED NOT NULL,"
+    // DeepSeek V4.1 Flash: the file-local attempt (v0.1.8 item 1). Old rows
+    // keep 0, which readers treat as attempt 1.
+    " attempt BIGINT UNSIGNED NOT NULL DEFAULT 0,"
     " initial_marking VARCHAR(255) NOT NULL,"
     " outcome VARCHAR(32) NOT NULL,"
     " detail TEXT NOT NULL,"
@@ -362,7 +435,8 @@ constexpr const char *kSchema[] = {
     // clauses are idempotent on MariaDB; an old database keeps working with
     // zero values for the new aggregates until its next write.
     "ALTER TABLE eggembt_runs"
-    " ADD COLUMN IF NOT EXISTS crash_kind VARCHAR(64) NOT NULL DEFAULT ''",
+    " ADD COLUMN IF NOT EXISTS crash_kind VARCHAR(64) NOT NULL DEFAULT '',"
+    " ADD COLUMN IF NOT EXISTS attempt BIGINT UNSIGNED NOT NULL DEFAULT 0",
 
     "ALTER TABLE eggembt_transitions"
     " ADD COLUMN IF NOT EXISTS input_measured BIGINT UNSIGNED NOT NULL DEFAULT 0,"
@@ -433,10 +507,41 @@ RunLogReadResult readDatabase(const std::string &path)
     }
     result.contents.fingerprint = rows[0][2];
 
-    if (!db.select("SELECT run_json FROM eggembt_runs WHERE log_name=" + logName + " ORDER BY seq",
+    // DeepSeek V4.1 Flash: the session rows name the attempts (v0.1.8 item
+    // 1). A database written before the table existed has none; the runs
+    // then form attempt 1, exactly as in an old file log.
+    std::vector<std::vector<std::string>> sessions;
+    if (!db.select("SELECT attempt, started, tool, command FROM eggembt_sessions"
+                   " WHERE log_name=" + logName + " ORDER BY attempt",
+                   &sessions, &error)) {
+        if (!db.lastErrorWasMissingTable()) {
+            result.error = url.display + ": " + error;
+            return result;
+        }
+        sessions.clear();
+    }
+    for (const std::vector<std::string> &row : sessions) {
+        if (row.size() < 4)
+            continue;
+        const unsigned long long id = std::strtoull(row[0].c_str(), nullptr, 10);
+        if (id != 0)
+            ensureAttempt(result.contents, id, row[1], row[2], row[3]);
+    }
+
+    // The attempt column arrived with the session table. An old database
+    // that has not been written since then still has the old shape, so fall
+    // back to the run JSON alone; every row is then an unrecorded attempt.
+    bool haveAttemptColumn = true;
+    if (!db.select("SELECT run_json, attempt FROM eggembt_runs WHERE log_name=" + logName
+                       + " ORDER BY seq",
                    &rows, &error)) {
-        result.error = url.display + ": " + error;
-        return result;
+        haveAttemptColumn = false;
+        if (!db.select("SELECT run_json FROM eggembt_runs WHERE log_name=" + logName
+                           + " ORDER BY seq",
+                       &rows, &error)) {
+            result.error = url.display + ": " + error;
+            return result;
+        }
     }
     for (std::size_t i = 0; i < rows.size(); ++i) {
         JsonValue o;
@@ -450,8 +555,21 @@ RunLogReadResult readDatabase(const std::string &path)
             result.error = url.display + ": run " + std::to_string(i + 1) + ": " + err;
             return result;
         }
+        unsigned long long attempt = 0;
+        if (haveAttemptColumn && rows[i].size() > 1)
+            attempt = std::strtoull(rows[i][1].c_str(), nullptr, 10);
+        if (attempt == 0)
+            attempt = 1;
+        const std::size_t index = ensureAttempt(result.contents, attempt);
+        run.attempt = attempt;
         result.contents.runs.push_back(std::move(run));
+        ++result.contents.attempts[index].runs;
     }
+    // DeepSeek V4.1 Flash: an upgraded database has old runs (attempt 1) after
+    // the session rows of newer attempts, so the sessions alone are not in
+    // reading order. The table and the JSON list oldest first.
+    std::sort(result.contents.attempts.begin(), result.contents.attempts.end(),
+              [](const RunLogAttempt &a, const RunLogAttempt &b) { return a.id < b.id; });
     result.ok = true;
     return result;
 }
@@ -501,6 +619,25 @@ RunLogReadResult readRunLog(const std::string &path)
     }
 
     bool haveHeader = false;
+    // DeepSeek V4.1 Flash: attempts are assigned in reading order (v0.1.8
+    // item 1). A session line starts one; so does a second header (a
+    // concatenated log) or a run whose recorded attempt differs from the
+    // current session's. A run log without any marker becomes attempt 1.
+    std::size_t current = std::string::npos;
+    unsigned long long nextAttempt = 0;
+    unsigned long long currentRecorded = 0;
+    const auto startAttempt = [&](const std::string &started, const std::string &tool,
+                                  const std::string &command, unsigned long long recorded) {
+        RunLogAttempt attempt;
+        attempt.id = ++nextAttempt;
+        attempt.started = started;
+        attempt.tool = tool;
+        attempt.command = command;
+        result.contents.attempts.push_back(std::move(attempt));
+        current = result.contents.attempts.size() - 1;
+        currentRecorded = recorded;
+    };
+
     for (int i = 0; i <= last; ++i) {
         const std::string &line = lines[static_cast<std::size_t>(i)];
         if (isBlank(line))
@@ -527,6 +664,29 @@ RunLogReadResult readRunLog(const std::string &path)
             return result;
         }
         const std::string type = stringOf(o, "type");
+        if (type == "header") {
+            // A second header is a concatenated log, not a damaged one. Its
+            // runs start a new attempt, so the combined file is a supported
+            // input. A differing graph is named, because those runs may not
+            // replay against the first model.
+            std::string graph;
+            std::string err;
+            if (!parseHeader(line, graph, &err)) {
+                result.error = "line " + lineNo + ": " + err;
+                return result;
+            }
+            if (graph != result.contents.fingerprint)
+                result.contents.warnings.push_back(
+                    "line " + lineNo + ": another header names a different model; its runs follow");
+            current = std::string::npos;
+            currentRecorded = 0;
+            continue;
+        }
+        if (type == "session") {
+            startAttempt(stringOf(o, "time"), stringOf(o, "tool"), stringOf(o, "command"),
+                         recordedAttempt(o));
+            continue;
+        }
         if (type != "run") {
             result.contents.warnings.push_back("line " + lineNo + ": ignored unknown record type \"" + type + "\"");
             continue;
@@ -537,7 +697,13 @@ RunLogReadResult readRunLog(const std::string &path)
             result.error = "line " + lineNo + ": " + err;
             return result;
         }
+        const unsigned long long recorded = recordedAttempt(o);
+        if (current == std::string::npos
+            || (recorded != 0 && currentRecorded != 0 && recorded != currentRecorded))
+            startAttempt(std::string(), std::string(), std::string(), recorded);
+        run.attempt = result.contents.attempts[current].id;
         result.contents.runs.push_back(std::move(run));
+        ++result.contents.attempts[current].runs;
     }
     result.ok = true;
     return result;
@@ -775,21 +941,28 @@ bool RunLogWriter::isOpen() const
     return file_.is_open() || db_ != nullptr;
 }
 
-bool RunLogWriter::open(const std::string &path, const std::string &fingerprint, std::string *error)
+bool RunLogWriter::open(const std::string &path, const std::string &fingerprint,
+                        const RunLogSession &session, std::string *error)
 {
     close();
     // DeepSeek V4.1 Flash: one switch, two backends (v0.1.2 item 3).
     if (isRunLogUrl(path))
-        return openDatabase(path, fingerprint, error);
-    return openFile(path, fingerprint, error);
+        return openDatabase(path, fingerprint, session, error);
+    return openFile(path, fingerprint, session, error);
+}
+
+bool RunLogWriter::open(const std::string &path, const std::string &fingerprint, std::string *error)
+{
+    return open(path, fingerprint, RunLogSession{}, error);
 }
 
 bool RunLogWriter::openFile(const std::string &path, const std::string &fingerprint,
-                            std::string *error)
+                            const RunLogSession &session, std::string *error)
 {
     std::error_code ec;
     const bool existing = std::filesystem::exists(path, ec) && std::filesystem::file_size(path, ec) > 0;
     bool needsNewline = false;
+    unsigned long long nextAttempt = 0;
 
     if (existing) {
         std::string all;
@@ -823,11 +996,64 @@ bool RunLogWriter::openFile(const std::string &path, const std::string &fingerpr
                         *error = "cannot repair " + path + ": " + ec.message();
                     return false;
                 }
+                all.resize(pos + 1);
             } else {
                 needsNewline = true;  // only a header without its newline
             }
         }
+
+        // DeepSeek V4.1 Flash: count the attempts the reader will see (v0.1.8
+        // item 1). A session starts one; so does a second header or the first
+        // run after one, and a run whose recorded number differs from the
+        // current session's. A file written before the markers has no session
+        // lines, so its runs are attempt 1 and the next one is 2; a combined
+        // old log with three headers is three attempts, and appending to it
+        // must continue at 4 rather than reuse a local number. A recorded
+        // number that is higher than the local count is trusted, which keeps
+        // a hand-merged log's numbering from colliding.
+        unsigned long long localAttempts = 0;
+        unsigned long long maxRecorded = 0;
+        bool haveCurrent = false;
+        unsigned long long currentRecorded = 0;
+        std::size_t start = firstNl == std::string::npos ? all.size() : firstNl + 1;
+        while (start < all.size()) {
+            const std::size_t nl = all.find('\n', start);
+            if (nl == std::string::npos)
+                break;
+            JsonValue o;
+            if (JsonValue::parse(all.substr(start, nl - start), o) && o.isObject()) {
+                const std::string type = stringOf(o, "type");
+                const unsigned long long recorded = recordedAttempt(o);
+                if (type == "header") {
+                    haveCurrent = false;
+                    currentRecorded = 0;
+                } else if (type == "session") {
+                    ++localAttempts;
+                    haveCurrent = true;
+                    currentRecorded = recorded;
+                } else if (type == "run") {
+                    if (!haveCurrent
+                        || (recorded != 0 && currentRecorded != 0
+                            && recorded != currentRecorded)) {
+                        ++localAttempts;
+                        haveCurrent = true;
+                        currentRecorded = recorded;
+                    }
+                }
+                maxRecorded = std::max(maxRecorded, recorded);
+            }
+            start = nl + 1;
+        }
+        if (maxRecorded > 0)
+            nextAttempt = maxRecorded + 1;
+        if (localAttempts > 0)
+            nextAttempt = std::max(nextAttempt, localAttempts + 1);
+        if (nextAttempt == 0)
+            nextAttempt = 1;
     }
+
+    if (nextAttempt == 0)
+        nextAttempt = 1;  // a new file, or an existing header with no entries
 
     file_.open(path, std::ios::binary | std::ios::app);
     if (!file_) {
@@ -835,10 +1061,12 @@ bool RunLogWriter::openFile(const std::string &path, const std::string &fingerpr
             *error = "cannot open " + path + " for writing";
         return false;
     }
+    attempt_ = nextAttempt;
     if (!existing)
         file_ << headerLine(fingerprint);
     else if (needsNewline)
         file_ << '\n';
+    file_ << sessionLine(attempt_, session);
     file_.flush();
     if (!file_) {
         if (error)
@@ -850,7 +1078,7 @@ bool RunLogWriter::openFile(const std::string &path, const std::string &fingerpr
 }
 
 bool RunLogWriter::openDatabase(const std::string &path, const std::string &fingerprint,
-                                std::string *error)
+                                const RunLogSession &session, std::string *error)
 {
     RunLogUrl url;
     auto db = std::make_unique<MariaDb>();
@@ -904,6 +1132,58 @@ bool RunLogWriter::openDatabase(const std::string &path, const std::string &fing
         }
     }
 
+    // DeepSeek V4.1 Flash: the next attempt continues the database's session
+    // rows (v0.1.8 item 1). A database written before the table existed has
+    // runs with attempt 0; those are attempt 1, so the new one is 2.
+    unsigned long long sessions = 0;
+    unsigned long long runs = 0;
+    unsigned long long maxAttempt = 0;
+    if (!db->select("SELECT COUNT(*), COALESCE(MAX(attempt), 0) FROM eggembt_runs"
+                    " WHERE log_name=" + logName,
+                    &rows, &err)) {
+        if (error)
+            *error = url.display + ": " + err;
+        return false;
+    }
+    if (!rows.empty() && rows[0].size() >= 2) {
+        runs = std::strtoull(rows[0][0].c_str(), nullptr, 10);
+        maxAttempt = std::strtoull(rows[0][1].c_str(), nullptr, 10);
+    }
+    if (!db->select("SELECT COUNT(*) FROM eggembt_sessions WHERE log_name=" + logName,
+                    &rows, &err)) {
+        if (error)
+            *error = url.display + ": " + err;
+        return false;
+    }
+    if (!rows.empty() && !rows[0].empty())
+        sessions = std::strtoull(rows[0][0].c_str(), nullptr, 10);
+
+    unsigned long long attempt = 0;
+    if (maxAttempt > 0)
+        attempt = maxAttempt + 1;
+    if (sessions > 0)
+        attempt = std::max(attempt, sessions + 1);
+    if (attempt == 0)
+        attempt = runs > 0 ? 2 : 1;
+    const std::string tool = session.tool.empty() ? EGGEMBT_VERSION : session.tool;
+    const std::string started = campaignLogTime();
+    for (const std::string *text : {&session.command, &tool, &started}) {
+        if (!MariaDb::storable(*text)) {
+            if (error)
+                *error = url.display + ": a session value contains a NUL byte and cannot be stored";
+            return false;
+        }
+    }
+    const std::string insertSession =
+        "INSERT INTO eggembt_sessions (log_name, attempt, started, tool, command) VALUES ("
+        + logName + ", " + std::to_string(attempt) + ", " + db->literal(started) + ", "
+        + db->literal(tool) + ", " + db->literal(session.command) + ")";
+    if (!db->exec(insertSession, &err)) {
+        if (error)
+            *error = url.display + ": " + err;
+        return false;
+    }
+
     if (!db->select("SELECT COALESCE(MAX(seq) + 1, 0) FROM eggembt_runs WHERE log_name=" + logName,
                     &rows, &err)) {
         if (error)
@@ -918,6 +1198,7 @@ bool RunLogWriter::openDatabase(const std::string &path, const std::string &fing
     dbLogName_ = url.log;
     dbDisplay_ = url.display;
     dbNextSeq_ = next;
+    attempt_ = attempt;
     return true;
 }
 
@@ -926,7 +1207,7 @@ bool RunLogWriter::append(const PersistedRun &run, std::string *error)
     if (db_) {
         // The whole run goes in as one row; the columns beside run_json make
         // the real-world questions ("which runs crashed?") answerable in SQL.
-        const std::string line = runLine(run);
+        const std::string line = runLine(run, attempt_);
         const std::string payload = line.substr(0, line.size() - 1);  // no line end in a row
         for (const std::string *text : {&run.initialMarking, &run.detail, &run.note,
                                         &run.crashAttribution, &run.crashKind, &payload}) {
@@ -938,9 +1219,10 @@ bool RunLogWriter::append(const PersistedRun &run, std::string *error)
         }
         const std::string sql =
             "INSERT INTO eggembt_runs"
-            " (log_name, seq, initial_marking, outcome, detail, note, crash_attribution,"
-            " crash_kind, run_json)"
+            " (log_name, seq, attempt, initial_marking, outcome, detail, note,"
+            " crash_attribution, crash_kind, run_json)"
             " VALUES (" + db_->literal(dbLogName_) + ", " + std::to_string(dbNextSeq_) + ", "
+            + std::to_string(attempt_) + ", "
             + db_->literal(run.initialMarking) + ", " + db_->literal(toString(run.outcome)) + ", "
             + db_->literal(run.detail) + ", " + db_->literal(run.note) + ", "
             + db_->literal(run.crashAttribution) + ", " + db_->literal(run.crashKind) + ", "
@@ -1040,7 +1322,7 @@ bool RunLogWriter::append(const PersistedRun &run, std::string *error)
             *error = "run log is not open";
         return false;
     }
-    file_ << runLine(run);
+    file_ << runLine(run, attempt_);
     file_.flush();
     if (!file_) {
         if (error)
@@ -1059,6 +1341,7 @@ void RunLogWriter::close()
     dbLogName_.clear();
     dbDisplay_.clear();
     dbNextSeq_ = 0;
+    attempt_ = 0;
 }
 
 }  // namespace pn

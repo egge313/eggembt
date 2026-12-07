@@ -91,6 +91,18 @@ begin database-schema-and-rows
     || fail "the initial marking column is not queryable"
 [ "$(sql "SELECT JSON_VALID(run_json) FROM eggembt_test.eggembt_runs WHERE log_name='runs' LIMIT 1")" = "1" ] \
     || fail "the stored run JSON is not valid"
+# DeepSeek V4.1 Flash: the attempt and its session row (v0.1.8 item 1). The
+# command is the redacted campaign line, like the campaign log's.
+[ "$(sql "SELECT COUNT(*) FROM eggembt_test.eggembt_sessions WHERE log_name='runs'")" = "1" ] \
+    || fail "no session row was stored"
+[ "$(sql "SELECT DISTINCT attempt FROM eggembt_test.eggembt_runs WHERE log_name='runs'")" = "1" ] \
+    || fail "the first run was not stored as attempt 1"
+[ -n "$(sql "SELECT started FROM eggembt_test.eggembt_sessions WHERE log_name='runs'")" ] \
+    || fail "the session row has no start time"
+[ -n "$(sql "SELECT tool FROM eggembt_test.eggembt_sessions WHERE log_name='runs'")" ] \
+    || fail "the session row has no tool version"
+[ "$(sql "SELECT command LIKE '%eggembt campaign%' FROM eggembt_test.eggembt_sessions WHERE log_name='runs'")" = "1" ] \
+    || fail "the session row does not keep the command line"
 
 begin database-transitions
 # DeepSeek V4.1 Flash: transition visit and firing-interval statistics
@@ -135,12 +147,51 @@ FIRST=$(sql "SELECT COUNT(*) FROM eggembt_test.eggembt_runs WHERE log_name='runs
 run 0 "$EGGEMBT" run "$MODEL" --simulate --seed 4 --quiescence 40 --max-runs 1 \
     --log "$URL1" --no-color
 has "Continuing from mariadb://root@localhost/eggembt_test/runs?socket=$SOCK: $FIRST earlier run(s) restored"
+# DeepSeek V4.1 Flash: the second open is attempt 2 (v0.1.8 item 1).
+[ "$(sql "SELECT COUNT(*) FROM eggembt_test.eggembt_sessions WHERE log_name='runs'")" = "2" ] \
+    || fail "the second session did not add a session row"
+[ "$(sql "SELECT COUNT(DISTINCT attempt) FROM eggembt_test.eggembt_runs WHERE log_name='runs'")" = "2" ] \
+    || fail "the runs do not form two attempts"
+[ "$(sql "SELECT attempt FROM eggembt_test.eggembt_runs WHERE log_name='runs' ORDER BY seq DESC LIMIT 1")" = "2" ] \
+    || fail "the new run was not stored as attempt 2"
 
 begin database-report
 RUNS=$(sql "SELECT COUNT(*) FROM eggembt_test.eggembt_runs WHERE log_name='runs'")
 run 0 "$EGGEMBT" report "$MODEL" --log "$URL1" --no-color
 has "Run log  mariadb://root@localhost/eggembt_test/runs?socket=$SOCK: $RUNS of $RUNS runs replayed" \
-    && has "Coverage" && has "Runs  $RUNS recorded"
+    && has "Coverage" && has "Runs  $RUNS recorded" && has "Attempts  2 in the log"
+# The attempt filter works on the database exactly as on a file.
+run 0 "$EGGEMBT" report "$MODEL" --log "$URL1" --attempt 1 --no-color
+has "1 of 1 runs replayed  (attempt 1 of 2)"
+run 0 "$EGGEMBT" report "$MODEL" --log "$URL1" --attempt 2 --no-color
+has "1 of 1 runs replayed  (attempt 2 of 2)"
+run 2 "$EGGEMBT" report "$MODEL" --log "$URL1" --attempt 9 --no-color
+has "no attempt 9"
+
+begin database-old-schema
+# A database written before the session table and the attempt column reads as
+# one attempt, like an old file log. The next writer recreates the schema and
+# continues at attempt 2 instead of reusing 1.
+LEGACY="mariadb://root@localhost/eggembt_test/legacy?socket=$SOCK"
+run 0 "$EGGEMBT" run "$MODEL" --simulate --seed 3 --quiescence 40 --max-runs 1 \
+    --log "$LEGACY" --quiet
+sql 'DROP TABLE eggembt_test.eggembt_sessions'
+sql 'ALTER TABLE eggembt_test.eggembt_runs DROP COLUMN attempt'
+run 0 "$EGGEMBT" report "$MODEL" --log "$LEGACY" --no-color
+has "1 of 1 runs replayed" && hasnt "Attempts"
+run 0 "$EGGEMBT" run "$MODEL" --simulate --seed 4 --quiescence 40 --max-runs 1 \
+    --log "$LEGACY" --quiet
+[ "$(sql "SELECT COUNT(*) FROM eggembt_test.eggembt_sessions WHERE log_name='legacy'")" = "1" ] \
+    || fail "the old database did not regain the session table"
+[ "$(sql "SELECT attempt FROM eggembt_test.eggembt_runs WHERE log_name='legacy' ORDER BY seq DESC LIMIT 1")" = "2" ] \
+    || fail "the old database did not continue at attempt 2"
+run 0 "$EGGEMBT" report "$MODEL" --log "$LEGACY" --attempt 2 --no-color
+has "1 of 1 runs replayed  (attempt 2 of 2)"
+run 0 "$EGGEMBT" report "$MODEL" --log "$LEGACY" --no-color
+has "Attempts  2 in the log" && has "attempt 1   1 run(s)" && has "attempt 2   1 run(s)"
+awk '/attempt 1   1 run/ {one=NR} /attempt 2   1 run/ {two=NR}
+     END {exit !(one && two && one < two)}' "$TMP/out" \
+    || fail "the attempt table is not oldest first"
 
 begin database-compare
 run 0 "$EGGEMBT" campaign "$MODEL" --simulate --seed 7 --quiescence 40 --max-runs 3 \
@@ -206,6 +257,8 @@ has "Deleted run log" && has "retired"
     || fail "the runs were not deleted with the log"
 [ "$(sql "SELECT COUNT(*) FROM eggembt_test.eggembt_transitions WHERE log_name='retired'")" = "0" ] \
     || fail "the transition statistics were not deleted with the log"
+[ "$(sql "SELECT COUNT(*) FROM eggembt_test.eggembt_sessions WHERE log_name='retired'")" = "0" ] \
+    || fail "the session rows were not deleted with the log"
 grep -q '"deleted":"retired"' "$TMP/deleted.json" || fail "the deletion JSON has no deleted log"
 run 2 "$EGGEMBT" report "$MODEL" --log "$RETIRED" --no-color
 has "no run log named \"retired\""

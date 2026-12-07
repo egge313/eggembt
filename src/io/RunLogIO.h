@@ -1,11 +1,20 @@
 // JSON-lines run log: one header line, then one line per finished run.
 //
 //   {"type":"header","format":"eggembt-runlog","version":1,"graph":"<fingerprint>"}
-//   {"type":"run","initial":"start","steps":["open_cmd",...],"outcome":"completed", ...}
-//   {"type":"run","initial":"start","steps":[],"events":[{"kind":"stimulated","label":"door.open","t":12},...],...}
+//   {"type":"session","attempt":1,"time":"2026-12-06T10:11:12Z","tool":"v0.1.8","command":"..."}
+//   {"type":"run","attempt":1,"initial":"start","steps":["open_cmd",...],"outcome":"completed", ...}
+//   {"type":"run","attempt":1,"initial":"start","steps":[],"events":[{"kind":"stimulated","label":"door.open","t":12},...],...}
 //
 // "steps" holds the transition ids of a path run; "events" holds the live
 // events of an event run (see engine/RunLog.h).
+//
+// A "session" line starts an attempt (one campaign invocation that appends to
+// the log), and every run names its attempt.  Attempts are file-local,
+// oldest first.  A run log written before this marker has no session lines
+// and no attempt fields; its runs are attempt 1, so an old file and a
+// concatenation of old files stay readable (each second header starts a new
+// attempt).  `report --attempt N` replays one attempt; without the option
+// every attempt is replayed.
 //
 // Runs are appended and flushed to the operating system as each run ends, so a
 // crash of the SUT (or of the tester) loses at most the run in progress. The
@@ -26,9 +35,22 @@ namespace pn {
 
 class MariaDb;
 
+// DeepSeek V4.1 Flash: one attempt (session) in a run log (v0.1.8 item 1).
+// `id` is file-local and counts from 1 in reading order; `runs` is the number
+// of run records assigned to it.  The start time, tool, and command are
+// empty for an attempt synthesised for an old log, which had no session line.
+struct RunLogAttempt {
+    unsigned long long id = 0;
+    std::string started;   // ISO-8601 UTC, or empty
+    std::string tool;
+    std::string command;
+    std::size_t runs = 0;
+};
+
 struct RunLogContents {
     std::string fingerprint;
     std::vector<PersistedRun> runs;
+    std::vector<RunLogAttempt> attempts;
     std::vector<std::string> warnings;  // e.g. "line 7: ignored truncated last line"
 };
 
@@ -116,6 +138,14 @@ TransitionStatsResult listTransitionStats(const std::string &path);
 // compare both paths on the same runs.
 TransitionStatsResult transitionStatsFromRuns(const std::vector<PersistedRun> &runs);
 
+// DeepSeek V4.1 Flash: what a session line records about the campaign that
+// opens the log (v0.1.8 item 1).  The command line is the same redacted text
+// the campaign log keeps; the tool is the product version.
+struct RunLogSession {
+    std::string command;
+    std::string tool;
+};
+
 class RunLogWriter {
 public:
     RunLogWriter();
@@ -123,21 +153,30 @@ public:
 
     // Creates the log with a header, or validates the header of an existing
     // log and appends to it. A file is created on disk; a `mariadb://` path
-    // creates the schema and the named log in its database.
+    // creates the schema and the named log in its database.  Every open
+    // starts a new attempt: a session line is appended (or a session row is
+    // inserted), and the runs that follow carry its number.
+    bool open(const std::string &path, const std::string &fingerprint,
+              const RunLogSession &session, std::string *error);
+    // The same without campaign metadata, for callers that only need a log.
     bool open(const std::string &path, const std::string &fingerprint, std::string *error);
     bool append(const PersistedRun &run, std::string *error);  // one run, flushed
     void close();
     bool isOpen() const;
+    unsigned long long attempt() const { return attempt_; }
 
 private:
-    bool openFile(const std::string &path, const std::string &fingerprint, std::string *error);
-    bool openDatabase(const std::string &path, const std::string &fingerprint, std::string *error);
+    bool openFile(const std::string &path, const std::string &fingerprint,
+                  const RunLogSession &session, std::string *error);
+    bool openDatabase(const std::string &path, const std::string &fingerprint,
+                      const RunLogSession &session, std::string *error);
 
     std::ofstream file_;
     std::unique_ptr<MariaDb> db_;
     std::string dbLogName_;
     std::string dbDisplay_;
     unsigned long long dbNextSeq_ = 0;
+    unsigned long long attempt_ = 0;
 };
 
 }  // namespace pn

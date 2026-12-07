@@ -1303,7 +1303,7 @@ install it — prerequisites, `cmake --install`, platform notes, troubleshooting
 ### 8.1 The commands
 
 ```
-eggembt v0.1.7 - model-based testing with Petri-net specifications
+eggembt v0.1.8 - model-based testing with Petri-net specifications
 
 Usage: eggembt <command> [options]
 
@@ -1315,9 +1315,10 @@ Commands:
                    simulator)
   campaign MODEL   test runs until everything explored is covered or a limit is
                    hit
-  report MODEL     replay a run log and show the coverage reached so far
+  report MODEL     replay a run log, or one attempt, and show the coverage
+                   reached so far
   logs URL         list the named run logs in a MariaDB database, or delete one
-  campaign-log FILE  read the --log-file campaign diary, run by run
+  campaign-log FILE  read the --log-file campaign diary, attempt by attempt
   diff OLD NEW     compare two specification versions and report what changed
   compare MODEL    mutual overlap of two run logs' coverage (Jaccard, CSV for
                    plots)
@@ -1538,7 +1539,7 @@ Output:
 
 | option | meaning |
 |--------|---------|
-| `--log FILE` | append every run to FILE; if it exists, continue from it (§4). FILE may be a `mariadb://` URL (below) |
+| `--log FILE` | append every run to FILE; if it exists, continue from it and start a new attempt (§4). FILE may be a `mariadb://` URL (below) |
 | `--json FILE` | write a machine-readable report |
 | `--coverage-elements` | add every known state and edge with its hit counts to `--json` (§10.5) |
 | `--dump-pheromone FILE` | write the colony's pheromone — per edge and per (marking, T-suffix) pair — as JSON (§10.5) |
@@ -1555,18 +1556,32 @@ works with `run --log`, `report --log`, `compare`, `--reuse-log`, and the
 The database is required; the log name defaults to `default`. `?socket=PATH`
 selects a Unix socket instead of a TCP connection, which is how a private
 server without a fixed port is reached. `run` and `campaign` create the tables
-(`eggembt_logs`, `eggembt_runs`, and `eggembt_transitions`) and the named log
-on first use, and refuse a log recorded for a different model, exactly as they
-refuse a file. Each run is one row with its initial marking, outcome, detail,
-note, crash attribution, crash kind, timestamp, and the full run JSON, so the
-questions a project asks in SQL ("which runs crashed?", "which spec
-version?", "which kind of crash?") are answerable without parsing the JSON.
-The schema grows in place: the writer adds the v0.1.5 split and crash-kind
-columns with `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`, and a reader falls
-back to the old columns when they are not there yet, so an existing database
+(`eggembt_logs`, `eggembt_sessions`, `eggembt_runs`, and
+`eggembt_transitions`) and the named log on first use, and refuse a log
+recorded for a different model, exactly as they refuse a file. Each run is one
+row with its attempt, initial marking, outcome, detail, note, crash
+attribution, crash kind, timestamp, and the full run JSON, so the questions a
+project asks in SQL ("which runs crashed?", "which spec version?", "which
+kind of crash?") are answerable without parsing the JSON. The schema grows in
+place: the writer adds the v0.1.5 split and crash-kind columns and the v0.1.8
+attempt column with `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`, creates the
+v0.1.8 session table with `CREATE TABLE IF NOT EXISTS`, and a reader falls
+back to the old shape when they are not there yet, so an existing database
 keeps working. A password is redacted from every message, and without
 libmariadb the URL is refused with a clear message while files work
 unchanged.
+
+**Attempts in the run log.** Every invocation that opens a log starts a new
+**attempt** — one campaign's span in the file — with a `session` line naming
+the attempt, the time, the tool version, and the command line. Every run names
+its attempt. The numbers are file-local and count from 1 in reading order; a
+run log written before the marker has no session line and reads as attempt 1.
+A second header (a concatenated log) or a change of the recorded number also
+starts a new attempt, so a combined log is a supported input instead of a
+damaged one. `report` replays every attempt by default; `--attempt N` replays
+only one and says so when the log has no such attempt. In MariaDB the
+sessions are rows in `eggembt_sessions`, and `eggembt_runs.attempt` carries
+the number; a database from before the table reads as one attempt.
 
 **Transition statistics.** Every certainly credited transition visit is
 recorded with three intervals. The first is the event interval that carried
@@ -1612,6 +1627,7 @@ Inspection (`report` only; §10.5):
 
 | option | meaning |
 |--------|---------|
+| `--attempt N` | replay only attempt N of the run log; N counts from the oldest (§8.3) |
 | `--runs` | print every run's recorded steps (a long run keeps its last 20) |
 | `--trace N` | print run N's recorded steps in full; N counts from 1 |
 | `--dot FILE` | write the reachability graph for Graphviz, coloured by the coverage reached |
@@ -1916,16 +1932,19 @@ engine's replayable record of every step; the campaign log is a compact
 management-facing diary. It is JSON Lines: a header, one entry per finished
 run, and one entry per campaign. Every entry repeats the specification and
 SUT versions, the command line, and the notes, so a line stays meaningful when
-the file spans several revisions. The run verdict is the manager's word:
+the file spans several revisions. The header and every entry also carry a
+**campaign id**: the first open writes 1 and each later open the next number,
+so a restarted campaign is visible as a new attempt and not only as a run
+number that starts again. The run verdict is the manager's word:
 `pass` (completed), `finding` (error reached), `crash` (SUT crashed),
 `fail` (deviation, quiescence, or livelock), or `aborted`. The campaign verdict is
 `complete` or `incomplete`; the entry also carries the stop reason, the run,
 fault, and crash counts, the wall-clock time, and the coverage figures.
 
 ```
-{"type":"header","format":"eggembt-log","version":1,"tool":"v0.0.9","time":"2026-11-28T02:30:54Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'","notes":["Test Manager: Phase 7 complete."]}
-{"type":"run","time":"2026-11-28T02:30:54Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","run":1,"outcome":"completed","verdict":"pass","detail":"good target marking 'done': the campaign ends here","events":1,"inputs":1,"dumps":0,"new_states":2,"new_edges":1,"duration_ms":20,"budget_reached":false,"coverage_done":false,"stuck":false,"errors_reached":[],"milestones_reached":[],"good_target":"done","notes":[],"command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'"}
-{"type":"campaign","time":"2026-11-28T02:30:54Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","complete":true,"verdict":"complete","stop_reason":"the good target marking 'done' was reached","runs":1,"faults":0,"crashes":0,"wall_ms":21,"coverage":{"states_known":2,"states_covered":2,"edges_known":1,"edges_covered":1,"transitions_total":1,"transitions_covered":1,"places_total":2,"places_covered":2},"warnings":[],"notes":["Test Manager: Phase 7 complete."],"command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'"}
+{"type":"header","format":"eggembt-log","version":1,"campaign":1,"tool":"v0.1.8","time":"2026-12-06T09:50:03Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'","notes":["Test Manager: Phase 7 complete."]}
+{"type":"run","campaign":1,"time":"2026-12-06T09:50:03Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","run":1,"outcome":"completed","verdict":"pass","detail":"good target marking 'done': the campaign ends here","events":1,"inputs":1,"dumps":0,"new_states":2,"new_edges":1,"duration_ms":20.483062,"budget_reached":false,"coverage_done":false,"stuck":false,"errors_reached":[],"milestones_reached":[],"fixed_disproved":[],"good_target":"done","notes":[],"command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'"}
+{"type":"campaign","campaign":1,"time":"2026-12-06T09:50:03Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","complete":true,"verdict":"complete","stop_reason":"the good target marking 'done' was reached","runs":1,"faults":0,"crashes":0,"fixed_disproved_count":0,"wall_ms":20.624148000000002,"coverage":{"states_known":2,"states_covered":2,"edges_known":1,"edges_covered":1,"transitions_total":1,"transitions_covered":1,"places_total":2,"places_covered":2},"warnings":[],"notes":["Test Manager: Phase 7 complete."],"command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'"}
 ```
 
 The location comes from `--log-file FILE`, which overrides the model's
@@ -1935,23 +1954,30 @@ connection leaves no empty campaign behind. It is append-only and refuses to
 append to a file whose first line is not an eggembt campaign-log header, so a
 typo cannot quietly mix two formats.
 
-`eggembt campaign-log FILE [--runs] [--json FILE]` reads the diary back.
+`eggembt campaign-log FILE [--campaign N | --last N] [--runs]
+[--json FILE]` reads the diary back.
 The default view prints the header and one block per campaign: its verdict
 and stop reason, the run, fault, and crash counts, the coverage, the
 wall-clock time, the notes, and the command line when it differs from the
-header's. `--runs` adds every run entry, oldest first, with its verdict,
-outcome, event count, the states and edges it added, and its duration.
-`--json FILE` writes the header, the runs, the campaigns, and the warnings as
-one JSON object.
+header's. `--campaign N` selects one attempt and `--last N` the last few;
+`--runs` adds every run entry of the selected attempts, oldest first, with its
+verdict, outcome, event count, the states and edges it added, and its
+duration. `--json FILE` writes the header, the runs, the campaigns, and the
+warnings as one JSON object.
 
 The reader validates the header and treats a malformed **last** line as a
 warning — the truncated append of an interrupted writer — while any other
 malformed line is an error. A file that is not a campaign log is refused with
 `not an eggembt campaign log`, the same rule the writer applies before it
-appends. The file itself stays ordinary JSON Lines, so `jq` and scripts can
-still read it directly. The campaign log is **not** the run log: `report`
-cannot replay it, because the diary has no steps; `campaign-log` is its
-reader, and §10.7 collects both logs and what each one yields.
+appends. Entries written before the campaign id existed get one **in memory**
+in file order: the runs before a campaign entry belong to it, and the next run
+opens the next attempt. The file on disk is never rewritten by the reader. The
+writer, before its own append, drops a killed fragment the same way the run
+log does, so the next entry does not glue itself onto half an object. The file
+stays ordinary JSON Lines, so `jq` and scripts can still read it directly. The
+campaign log is **not** the run log: `report` cannot replay it, because the
+diary has no steps; `campaign-log` is its reader, and §10.7 collects both logs
+and what each one yields.
 
 ### 8.9 Comparing specification versions and reusing pheromone
 
@@ -2484,18 +2510,23 @@ exist for different readers.
 | | run log | campaign log |
 |---|---|---|
 | option | `--log FILE` or `mariadb://` | `--log-file FILE` or `log_file` |
-| entries | one per run, with every step | one per run and campaign |
+| entries | one session per attempt, one per run | one per run and campaign |
 | replayable | yes — `report` restores | no — no steps |
-| reader | `report`, `compare`, `logs` | `campaign-log`, `jq` |
+| reader | `report` (all attempts or `--attempt N`), `compare`, `logs` | `campaign-log` (all campaigns or `--campaign N`), `jq` |
 | answers | what happened, how long | what it concluded, against what |
 
-**The run log** is the engine's record. A run is one entry with its initial
-marking, outcome, detail, crash attribution and kind, timestamp, event and
-input counts, the ordered steps and events, and the per-visit timing. Because
-the steps are there, the log can be replayed and the colony rebuilt. From it:
+**The run log** is the engine's record. A `session` line opens each attempt
+with its time, tool version, and command line, and every run names its
+attempt; a file written before the marker reads as attempt 1, and a
+concatenated file starts a new attempt at each header. A run is one entry with
+its initial marking, outcome, detail, crash attribution and kind, timestamp,
+event and input counts, the ordered steps and events, and the per-visit
+timing. Because the steps are there, the log can be replayed and the colony
+rebuilt. From it:
 
 - `report MODEL --log FILE` prints the coverage, outcomes, crash
-  predictions, fixed claims, hook records, and the timing table.
+  predictions, fixed claims, hook records, and the timing table; with more
+  than one attempt it names them all, and `--attempt N` replays only one.
 - `report --runs` or `--trace N` prints the recorded steps of every run or
   of one run in full; an event's note travels with it.
 - `report --json FILE` writes the same figures for scripts;
@@ -2511,24 +2542,29 @@ the steps are there, the log can be replayed and the colony rebuilt. From it:
 - `--log FILE` on a new campaign continues from the recorded runs, and
   `--reuse-log OLD` replays old runs against a new specification.
 - In MariaDB, `logs URL` lists or deletes named logs, `--transitions` sums
-  visits and intervals, and every run is a row with its full run JSON, so
-  SQL can ask which runs crashed or which specification version they saw.
+  visits and intervals, and every run is a row with its attempt and full run
+  JSON, so SQL can ask which runs crashed, which specification version they
+  saw, or which attempt they belonged to.
 - The file is ordinary JSON Lines; `jq` reads it like the campaign log.
 
 **The campaign log** is the management diary. It carries the header, one
-entry per finished run, and one per campaign, each with the command line, the
-specification and SUT versions, a verdict, and the coverage. It has no steps,
-so it cannot be replayed and no pheromone can be rebuilt from it; its value
-is the audit trail and the quick answer "how did the campaign go?". From it:
+entry per finished run, and one per campaign, each with the campaign id, the
+command line, the specification and SUT versions, a verdict, and the
+coverage. It has no steps, so it cannot be replayed and no pheromone can be
+rebuilt from it; its value is the audit trail and the quick answer "how did
+the campaign go?". From it:
 
 - `campaign-log FILE` prints the header and one block per campaign: verdict,
   stop reason, run, fault, and crash counts, coverage, wall-clock time,
-  notes, and a command line that differs from the header's.
-- `campaign-log FILE --runs` adds every run entry, oldest first, with its
-  verdict, outcome, event count, new states and edges, and duration.
+  notes, and a command line that differs from the header's. `--campaign N`
+  selects one attempt and `--last N` the last few.
+- `campaign-log FILE --runs` adds every run entry of the selected attempts,
+  oldest first, with its verdict, outcome, event count, new states and
+  edges, and duration; each line is prefixed with its campaign id.
 - `campaign-log FILE --json FILE` writes the header, runs, campaigns, and
   warnings as one JSON object for a report generator.
-- `jq` reads the untouched file; the reader changes nothing on disk.
+- `jq` reads the untouched file; the reader changes nothing on disk, and the
+  writer drops a killed fragment before its next append.
 
 Use the run log when you need the steps, the timing, or a continuation; use
 the campaign log when you need the verdict and the revisions that produced
@@ -2558,14 +2594,15 @@ run log never records.
 | **trace** | the ordered steps of one run (§4) |
 | **definite step** | a step the tool knows exactly (certain); ambiguous stretches are credited transition-wise only |
 | **run / campaign / round** | one encounter with the SUT / all runs of one invocation / one invocation (§4) |
-| **run log** | the record every run is appended to — a file or a named log in a MariaDB database; continuing replays it, and `report`, `compare`, and `logs` read it (§4, §7.3, §8.3, §10.7) |
-| **MariaDB run log** | the optional database backend: `mariadb://` URL, one `eggembt_logs` row per named log, one `eggembt_runs` row per run with the full run JSON and the crash kind, and one `eggembt_transitions` row per run and transition for visit and duration statistics (§8.3) |
+| **attempt (of a log)** | one campaign invocation's span in a run log, marked by a `session` line and named `campaign` in the campaign log; `report --attempt N` and `campaign-log --campaign N` select one (§8.3, §8.8, §10.7) |
+| **run log** | the record every run is appended to — a file or a named log in a MariaDB database; a session line opens each attempt, continued runs replay, and `report`, `compare`, and `logs` read it (§4, §7.3, §8.3, §10.7) |
+| **MariaDB run log** | the optional database backend: `mariadb://` URL, one `eggembt_logs` row per named log, one `eggembt_sessions` row per attempt, one `eggembt_runs` row per run with its attempt and full run JSON, and one `eggembt_transitions` row per run and transition for visit and duration statistics (§8.3) |
 | **firing interval (upper bound)** | the event-to-event time that carried a visit; includes transport and timer grain, so it bounds the firing time rather than sampling it (§8.3) |
 | **input-to-output interval** | the agent's capture of an input acknowledgement to its capture of the identifying output; excludes the transport to and from the tester (§8.3) |
 | **end-to-end interval** | the tester's send of an input to its processing of the identifying event; includes both transports (§8.3) |
 | **crash kind** | the machine-readable death category (`segfault`, `abort`, `normal-exit`, ...) beside the human-readable label (§8.2, §8.3) |
-| **campaign log** | the management-facing JSON-lines diary beside the run log: header, run and campaign entries with command line, versions, verdict, and coverage (§8.8) |
-| **campaign-log reader** | `eggembt campaign-log FILE [--runs] [--json FILE]` validates the diary and prints its campaigns, runs, and warnings; the diary itself is never replayed (§8.8, §10.7) |
+| **campaign log** | the management-facing JSON-lines diary beside the run log: header, run and campaign entries with campaign id, command line, versions, verdict, and coverage (§8.8) |
+| **campaign-log reader** | `eggembt campaign-log FILE [--campaign N \| --last N] [--runs] [--json FILE]` validates the diary and prints its campaigns, runs, and warnings; the diary itself is never replayed (§8.8, §10.7) |
 | **specification version / SUT version** | the free-form `spec_version` and `sut_version` strings that tie a model and a campaign to a revision (§2.3, §8.8) |
 | **structural compatibility** | equal graph fingerprints: every place, arc, bound and initial marking is the same, so old pheromone is structurally reusable; labels and annotations may still differ, and replay decides whether a run fits (§8.9) |
 | **coverage** | what has been tested so far, counted per transition/place/state/edge; complete after `--threshold` visits |

@@ -44,6 +44,12 @@ struct PersistedRun {
     std::string initialMarking;             // name in net.initialMarkings
     std::vector<std::string> transitions;   // path run: transition ids, in firing order
     std::vector<SutEvent> events;           // event run: live events (then `transitions` is empty)
+    // DeepSeek V4.1 Flash: the file-local attempt (campaign invocation) this
+    // run belongs to (v0.1.8 item 1). The reader assigns it; 0 means the
+    // record did not name one, and an old log without markers becomes
+    // attempt 1. The writer stamps its own attempt, so a run built by a
+    // session does not need to set it.
+    std::uint64_t attempt = 0;
     RunOutcome outcome = RunOutcome::Completed;
     std::string detail;
     std::string note;

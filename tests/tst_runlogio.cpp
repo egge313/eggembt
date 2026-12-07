@@ -5,6 +5,7 @@
 #include "io/RunLogUrl.h"  // DeepSeek V4.1 Flash: mariadb:// run logs (v0.1.2 item 3)
 
 #include <fstream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -47,6 +48,16 @@ std::vector<JsonValue> readCampaignLog(const std::string &path)
         lines.push_back(std::move(value));
     }
     return lines;
+}
+
+// DeepSeek V4.1 Flash: a concatenated log is built by reading two files and
+// appending the second's bytes (v0.1.8 item 1).
+std::string readFileText(const std::string &path)
+{
+    std::ifstream in(path, std::ios::binary);
+    std::ostringstream text;
+    text << in.rdbuf();
+    return text.str();
 }
 
 }  // namespace
@@ -298,6 +309,175 @@ struct TstRunLogIO {
         T_VERIFY2(r.ok, minitest::cstr(r.error));
         T_COMPARE(r.contents.runs.size(), std::size_t(2));
         T_COMPARE(r.contents.runs[1].note, std::string("second session"));
+    }
+
+    // DeepSeek V4.1 Flash: every open marks a new attempt, and a run names
+    // its own (v0.1.8 item 1). The attempt list keeps the session metadata.
+    void attemptsAcrossSessions()
+    {
+        TempDir dir;
+        const std::string path = dir.filePath("runs.jsonl");
+        std::string err;
+        {
+            RunLogWriter w;
+            RunLogSession s;
+            s.command = "eggembt run first.json --simulate";
+            T_VERIFY2(w.open(path, "aaaa", s, &err), minitest::cstr(err));
+            T_COMPARE(w.attempt(), 1ull);
+            T_VERIFY2(w.append(sampleRun("first", RunOutcome::Completed), &err), minitest::cstr(err));
+        }
+        {
+            RunLogWriter w;
+            RunLogSession s;
+            s.command = "eggembt run second.json --simulate";
+            T_VERIFY2(w.open(path, "aaaa", s, &err), minitest::cstr(err));
+            T_COMPARE(w.attempt(), 2ull);
+            T_VERIFY2(w.append(sampleRun("second", RunOutcome::Completed), &err), minitest::cstr(err));
+            T_VERIFY2(w.append(sampleRun("third", RunOutcome::Completed), &err), minitest::cstr(err));
+        }
+
+        const RunLogReadResult r = readRunLog(path);
+        T_VERIFY2(r.ok, minitest::cstr(r.error));
+        T_VERIFY(r.contents.warnings.empty());
+        T_COMPARE(r.contents.runs.size(), std::size_t(3));
+        T_COMPARE(r.contents.attempts.size(), std::size_t(2));
+        if (r.contents.attempts.size() == 2) {
+            T_COMPARE(r.contents.attempts[0].id, 1ull);
+            T_COMPARE(r.contents.attempts[0].runs, std::size_t(1));
+            T_COMPARE(r.contents.attempts[0].command,
+                      std::string("eggembt run first.json --simulate"));
+            T_VERIFY(!r.contents.attempts[0].tool.empty());
+            T_VERIFY(!r.contents.attempts[0].started.empty());
+            T_COMPARE(r.contents.attempts[1].id, 2ull);
+            T_COMPARE(r.contents.attempts[1].runs, std::size_t(2));
+            T_COMPARE(r.contents.attempts[1].command,
+                      std::string("eggembt run second.json --simulate"));
+        }
+        T_COMPARE(r.contents.runs[0].attempt, 1ull);
+        T_COMPARE(r.contents.runs[1].attempt, 2ull);
+        T_COMPARE(r.contents.runs[2].attempt, 2ull);
+    }
+
+    // DeepSeek V4.1 Flash: a log written before the markers has no session
+    // line and no attempt field (v0.1.8 item 1). It reads as attempt 1, and
+    // the next writer starts attempt 2 instead of reusing the number.
+    void oldLogWithoutMarkersIsAttemptOne()
+    {
+        TempDir dir;
+        const std::string path = dir.filePath("old.jsonl");
+        dir.append("old.jsonl",
+                   "{\"type\":\"header\",\"format\":\"eggembt-runlog\",\"version\":1,\"graph\":\"old\"}\n"
+                   "{\"type\":\"run\",\"initial\":\"start\",\"steps\":[\"go\"],"
+                   "\"outcome\":\"completed\",\"note\":\"one\"}\n"
+                   "{\"type\":\"run\",\"initial\":\"start\",\"steps\":[\"go\"],"
+                   "\"outcome\":\"completed\",\"note\":\"two\"}\n");
+
+        const RunLogReadResult before = readRunLog(path);
+        T_VERIFY2(before.ok, minitest::cstr(before.error));
+        T_COMPARE(before.contents.runs.size(), std::size_t(2));
+        T_COMPARE(before.contents.attempts.size(), std::size_t(1));
+        if (before.contents.attempts.size() == 1) {
+            T_COMPARE(before.contents.attempts[0].id, 1ull);
+            T_COMPARE(before.contents.attempts[0].runs, std::size_t(2));
+            T_VERIFY(before.contents.attempts[0].started.empty());
+        }
+        T_COMPARE(before.contents.runs[0].attempt, 1ull);
+        T_COMPARE(before.contents.runs[1].attempt, 1ull);
+
+        std::string err;
+        RunLogWriter w;
+        RunLogSession s;
+        s.command = "eggembt run old.json --simulate";
+        T_VERIFY2(w.open(path, "old", s, &err), minitest::cstr(err));
+        T_COMPARE(w.attempt(), 2ull);
+        T_VERIFY2(w.append(sampleRun("three", RunOutcome::Completed), &err), minitest::cstr(err));
+        w.close();
+
+        const RunLogReadResult after = readRunLog(path);
+        T_VERIFY2(after.ok, minitest::cstr(after.error));
+        T_COMPARE(after.contents.runs.size(), std::size_t(3));
+        T_COMPARE(after.contents.attempts.size(), std::size_t(2));
+        T_COMPARE(after.contents.runs[2].attempt, 2ull);
+        if (after.contents.attempts.size() == 2)
+            T_COMPARE(after.contents.attempts[1].runs, std::size_t(1));
+    }
+
+    // DeepSeek V4.1 Flash: concatenating two logs is supported (v0.1.8 item
+    // 1). Each header ends the preceding attempt, so the runs of the second
+    // file are attempt 2; a header of another model is a warning, not an
+    // error.
+    void concatenatedLogStartsNewAttempt()
+    {
+        TempDir dir;
+        const std::string a = dir.filePath("a.jsonl");
+        const std::string b = dir.filePath("b.jsonl");
+        const std::string combined = dir.filePath("combined.jsonl");
+        std::string err;
+        {
+            RunLogWriter w;
+            T_VERIFY2(w.open(a, "aaaa", &err), minitest::cstr(err));
+            T_VERIFY2(w.append(sampleRun("left", RunOutcome::Completed), &err), minitest::cstr(err));
+        }
+        {
+            RunLogWriter w;
+            T_VERIFY2(w.open(b, "aaaa", &err), minitest::cstr(err));
+            T_VERIFY2(w.append(sampleRun("right", RunOutcome::Completed), &err), minitest::cstr(err));
+            T_VERIFY2(w.append(sampleRun("right too", RunOutcome::Completed), &err), minitest::cstr(err));
+        }
+        dir.append("combined.jsonl", readFileText(a) + readFileText(b));
+
+        const RunLogReadResult r = readRunLog(combined);
+        T_VERIFY2(r.ok, minitest::cstr(r.error));
+        T_VERIFY(r.contents.warnings.empty());
+        T_COMPARE(r.contents.runs.size(), std::size_t(3));
+        T_COMPARE(r.contents.attempts.size(), std::size_t(2));
+        if (r.contents.attempts.size() == 2) {
+            T_COMPARE(r.contents.attempts[0].runs, std::size_t(1));
+            T_COMPARE(r.contents.attempts[1].runs, std::size_t(2));
+        }
+        T_COMPARE(r.contents.runs[0].attempt, 1ull);
+        T_COMPARE(r.contents.runs[1].attempt, 2ull);
+        T_COMPARE(r.contents.runs[2].attempt, 2ull);
+
+        // The same with another fingerprint: the union still loads, but the
+        // reader names the model change.
+        const std::string other = dir.filePath("other.jsonl");
+        {
+            RunLogWriter w;
+            T_VERIFY2(w.open(other, "bbbb", &err), minitest::cstr(err));
+            T_VERIFY2(w.append(sampleRun("other", RunOutcome::Completed), &err), minitest::cstr(err));
+        }
+        dir.append("mixed.jsonl", readFileText(a) + readFileText(other));
+        const RunLogReadResult mixed = readRunLog(dir.filePath("mixed.jsonl"));
+        T_VERIFY2(mixed.ok, minitest::cstr(mixed.error));
+        T_COMPARE(mixed.contents.attempts.size(), std::size_t(2));
+        T_COMPARE(mixed.contents.warnings.size(), std::size_t(1));
+        if (!mixed.contents.warnings.empty())
+            T_VERIFY(minitest::contains(mixed.contents.warnings[0], "different model"));
+
+        // Three old logs concatenated have no session lines: only their
+        // headers mark the attempts. Appending must continue at 4, not at 2
+        // as a single old log would, or the recorded number would collide.
+        const std::string oldCombined = dir.filePath("old-combined.jsonl");
+        const std::string oldHeader =
+            "{\"type\":\"header\",\"format\":\"eggembt-runlog\",\"version\":1,"
+            "\"graph\":\"aaaa\"}\n";
+        const std::string oldRun =
+            "{\"type\":\"run\",\"initial\":\"start\",\"steps\":[\"go\"],"
+            "\"outcome\":\"completed\",\"note\":\"old\"}\n";
+        const std::string oldBody = oldHeader + oldRun;
+        dir.append("old-combined.jsonl", oldBody + oldBody + oldBody);
+        RunLogWriter combinedWriter;
+        T_VERIFY2(combinedWriter.open(oldCombined, "aaaa", &err), minitest::cstr(err));
+        T_COMPARE(combinedWriter.attempt(), 4ull);
+        T_VERIFY2(combinedWriter.append(sampleRun("four", RunOutcome::Completed), &err),
+                  minitest::cstr(err));
+        combinedWriter.close();
+        const RunLogReadResult oldAfter = readRunLog(oldCombined);
+        T_VERIFY2(oldAfter.ok, minitest::cstr(oldAfter.error));
+        T_COMPARE(oldAfter.contents.runs.size(), std::size_t(4));
+        T_COMPARE(oldAfter.contents.attempts.size(), std::size_t(4));
+        T_COMPARE(oldAfter.contents.runs[3].attempt, 4ull);
     }
 
     void refusesLogOfAnotherModel()
@@ -603,6 +783,144 @@ struct TstRunLogIO {
         T_VERIFY(minitest::contains(err, "not an eggembt campaign log"));
         T_VERIFY(!refused.isOpen());
     }
+
+    // DeepSeek V4.1 Flash: a campaign id marks the attempt in the campaign
+    // log too (v0.1.8 item 2). Every open counts up, and the id is on the
+    // header and on every run and campaign entry.
+    void campaignLogCampaignIdsAcrossOpens()
+    {
+        TempDir dir;
+        const std::string path = dir.filePath("campaign.jsonl");
+        Net net;
+        net.name = "drink-machine";
+        net.specVersion = "1";
+
+        CampaignLog first;
+        std::string err;
+        T_VERIFY2(first.open(path, net, "eggembt run a", {}, &err), minitest::cstr(err));
+        T_COMPARE(first.campaign(), 1ull);
+        RunReport run;
+        run.outcome = RunOutcome::Completed;
+        T_VERIFY2(first.appendRun(run, &err), minitest::cstr(err));
+        CampaignReport campaign;
+        campaign.complete = true;
+        campaign.stopReason = "covered";
+        T_VERIFY2(first.appendCampaign(campaign, &err), minitest::cstr(err));
+        first.close();
+
+        CampaignLog second;
+        T_VERIFY2(second.open(path, net, "eggembt run b", {}, &err), minitest::cstr(err));
+        T_COMPARE(second.campaign(), 2ull);
+        run.outcome = RunOutcome::ErrorReached;
+        T_VERIFY2(second.appendRun(run, &err), minitest::cstr(err));
+        T_VERIFY2(second.appendCampaign(campaign, &err), minitest::cstr(err));
+        second.close();
+
+        const std::vector<JsonValue> lines = readCampaignLog(path);
+        T_COMPARE(lines.size(), std::size_t(5));
+        if (lines.size() != 5)
+            return;
+        T_COMPARE(lines[0].find("campaign")->asNumber(), 1.0);  // header
+        T_COMPARE(lines[1].find("campaign")->asNumber(), 1.0);  // first run
+        T_COMPARE(lines[2].find("campaign")->asNumber(), 1.0);  // first campaign
+        T_COMPARE(lines[3].find("campaign")->asNumber(), 2.0);  // second run
+        T_COMPARE(lines[4].find("campaign")->asNumber(), 2.0);  // second campaign
+    }
+
+    // DeepSeek V4.1 Flash: entries written before the id existed are assigned
+    // one in memory, in file order (v0.1.8 item 2). Runs before a campaign
+    // entry belong to it; the next run opens the next attempt. The file is
+    // not rewritten.
+    void campaignLogOldEntriesGetImplicitCampaigns()
+    {
+        TempDir dir;
+        const std::string path = dir.filePath("old.jsonl");
+        const std::string text =
+            "{\"type\":\"header\",\"format\":\"eggembt-log\",\"version\":1,"
+            "\"spec\":\"n\",\"spec_version\":\"1\"}\n"
+            "{\"type\":\"run\",\"run\":1,\"outcome\":\"completed\"}\n"
+            "{\"type\":\"run\",\"run\":2,\"outcome\":\"completed\"}\n"
+            "{\"type\":\"campaign\",\"runs\":2,\"complete\":true}\n"
+            "{\"type\":\"run\",\"run\":1,\"outcome\":\"completed\"}\n";
+        dir.append("old.jsonl", text);
+
+        CampaignLogContents contents;
+        std::string err;
+        T_VERIFY2(readCampaignLog(path, contents, err), minitest::cstr(err));
+        T_VERIFY(contents.warnings.empty());
+        T_COMPARE(contents.runs.size(), std::size_t(3));
+        T_COMPARE(contents.campaigns.size(), std::size_t(1));
+        if (contents.runs.size() != 3 || contents.campaigns.size() != 1)
+            return;
+        T_COMPARE(contents.runs[0].find("campaign")->asNumber(), 1.0);
+        T_COMPARE(contents.runs[1].find("campaign")->asNumber(), 1.0);
+        T_COMPARE(contents.campaigns[0].find("campaign")->asNumber(), 1.0);
+        T_COMPARE(contents.runs[2].find("campaign")->asNumber(), 2.0);
+
+        // The reader only annotates its copy: the file keeps its old shape,
+        // and the next writer continues at the next free id.
+        T_COMPARE(readFileText(path), text);
+        Net net;
+        net.name = "n";
+        CampaignLog next;
+        T_VERIFY2(next.open(path, net, "eggembt run c", {}, &err), minitest::cstr(err));
+        T_COMPARE(next.campaign(), 3ull);
+        RunReport run;
+        run.outcome = RunOutcome::Completed;
+        T_VERIFY2(next.appendRun(run, &err), minitest::cstr(err));
+        next.close();
+        const std::vector<JsonValue> lines = readCampaignLog(path);
+        T_COMPARE(lines.size(), std::size_t(6));
+        if (lines.size() == 6)
+            T_COMPARE(lines[5].find("campaign")->asNumber(), 3.0);
+    }
+
+    // DeepSeek V4.1 Flash: a killed append leaves a partial last line (v0.1.8
+    // item 2). The reader reports it and keeps the finished entries; the next
+    // writer drops the fragment before appending, so the file stays JSON.
+    void campaignLogRepairsTruncatedAppend()
+    {
+        TempDir dir;
+        const std::string path = dir.filePath("campaign.jsonl");
+        Net net;
+        net.name = "n";
+        std::string err;
+        {
+            CampaignLog log;
+            T_VERIFY2(log.open(path, net, "eggembt run a", {}, &err), minitest::cstr(err));
+            RunReport run;
+            run.outcome = RunOutcome::Completed;
+            T_VERIFY2(log.appendRun(run, &err), minitest::cstr(err));
+        }
+        dir.append("campaign.jsonl", "{\"type\":\"run\",\"run\":");
+
+        CampaignLogContents broken;
+        T_VERIFY2(readCampaignLog(path, broken, err), minitest::cstr(err));
+        T_COMPARE(broken.runs.size(), std::size_t(1));
+        T_COMPARE(broken.warnings.size(), std::size_t(1));
+        if (!broken.warnings.empty())
+            T_VERIFY(minitest::contains(broken.warnings[0], "truncated"));
+
+        CampaignLog log;
+        T_VERIFY2(log.open(path, net, "eggembt run b", {}, &err), minitest::cstr(err));
+        T_COMPARE(log.campaign(), 2ull);
+        RunReport run;
+        run.outcome = RunOutcome::Completed;
+        T_VERIFY2(log.appendRun(run, &err), minitest::cstr(err));
+        log.close();
+
+        CampaignLogContents repaired;
+        T_VERIFY2(readCampaignLog(path, repaired, err), minitest::cstr(err));
+        T_VERIFY(repaired.warnings.empty());
+        T_COMPARE(repaired.runs.size(), std::size_t(2));
+        if (repaired.runs.size() == 2) {
+            T_COMPARE(repaired.runs[0].find("campaign")->asNumber(), 1.0);
+            T_COMPARE(repaired.runs[1].find("campaign")->asNumber(), 2.0);
+        }
+        // Every line parses now; the fragment is gone.
+        const std::vector<JsonValue> lines = readCampaignLog(path);
+        T_COMPARE(lines.size(), std::size_t(3));  // header and two runs
+    }
 };
 
 int main()
@@ -613,6 +931,9 @@ int main()
     T_RUN(TstRunLogIO, timingSplitAndCrashKindRoundTrip);  // DeepSeek V4.1 Flash
     T_RUN(TstRunLogIO, oldLogWithoutSplitFieldsLoads);     // DeepSeek V4.1 Flash
     T_RUN(TstRunLogIO, appendsAcrossSessions);
+    T_RUN(TstRunLogIO, attemptsAcrossSessions);  // DeepSeek V4.1 Flash
+    T_RUN(TstRunLogIO, oldLogWithoutMarkersIsAttemptOne);  // DeepSeek V4.1 Flash
+    T_RUN(TstRunLogIO, concatenatedLogStartsNewAttempt);  // DeepSeek V4.1 Flash
     T_RUN(TstRunLogIO, refusesLogOfAnotherModel);
     T_RUN(TstRunLogIO, toleratesTruncatedLastLine);
     T_RUN(TstRunLogIO, damagedLineInTheMiddleIsAnError);
@@ -621,5 +942,8 @@ int main()
     T_RUN(TstRunLogIO, campaignLogWritesHeaderRunAndCampaign);  // DeepSeek V4.1 Flash
     T_RUN(TstRunLogIO, campaignLogVerdictWords);  // DeepSeek V4.1 Flash
     T_RUN(TstRunLogIO, campaignLogAppendsAndRefusesForeignFiles);  // DeepSeek V4.1 Flash
+    T_RUN(TstRunLogIO, campaignLogCampaignIdsAcrossOpens);  // DeepSeek V4.1 Flash
+    T_RUN(TstRunLogIO, campaignLogOldEntriesGetImplicitCampaigns);  // DeepSeek V4.1 Flash
+    T_RUN(TstRunLogIO, campaignLogRepairsTruncatedAppend);  // DeepSeek V4.1 Flash
     return T_SUMMARY();
 }
