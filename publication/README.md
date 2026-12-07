@@ -3,7 +3,7 @@
 `kettunen2026.tex` is a self-contained LaTeX article that defines, in mathematical
 terms, the Petri nets, reachability graph, coverage and target machinery, the
 off-target region, the ant-colony equations (including the T-suffix layer) and
-the suggester score used by `eggembt` at version `v0.1.8`.  The definitions
+the suggester score used by `eggembt` at version `v0.1.9`.  The definitions
 follow the implementation; the final correspondence section maps every symbol
 to its implementation component.
 
@@ -29,7 +29,7 @@ PATH=/usr/local/texlive/2025/bin/x86_64-linux:$PATH \
 ```
 
 The checked-in PDF was built this way on 7 December 2026 for version
-`v0.1.8` (48 pages).
+`v0.1.9` (51 pages).
 
 The result is `kettunen2026.pdf`.  With `latexmk` installed, one command does the same:
 
@@ -83,6 +83,9 @@ tracked.
   the gdb agent's breakpoints, breakpoint commands, and per-event notes, and
   the MariaDB run log with its `logs` maintenance and transition-statistics
   commands;
+- a chapter on the collaboration between the human test manager and the AI
+  assistant, using the scaled long-running campaign as the worked example and
+  separating the manager's accountability from the assistant's labour;
 - a table of default parameters and a symbol-to-implementation-component table.
 
 The engineering history behind the definitions, including the rename to

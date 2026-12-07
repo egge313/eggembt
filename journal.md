@@ -4782,3 +4782,55 @@ Egge's review, commit, and push. The untracked backup files, the lock file,
 `publication/svg-inkscape/`, `temp/`, `#cli_test.sh#`, and
 `s-trace-deep-route-agent.cpp~` were not staged. `TODO.md` is Egge's file and
 was left as modified.
+
+## 58. Update: 7 December 2026 (DeepSeek V4.1 Flash)
+
+### The v0.1.9 work list
+
+The 7 December 2026 `TODO.md` had two items: add a publication chapter about
+the AI agent as an assistant test engineer, and make `git add` part of the
+standing order while Egge keeps commit and push. The chapter is the only
+content work; the version moves to `v0.1.9` because the branch does.
+
+### The assistant test engineer chapter
+
+The new Section 12 of the publication is "Having an AI agent as one's
+assistant test engineer". It starts with Egge's sentence, "By now it is
+obvious, that this kind of testing will not be run by humans only." The first
+half is the test manager's view: what the assistant did in the project, how
+the long-running campaign became the worked example, and why review and
+accountability remain with the human. The second half changes to the AI's
+view: what the assistant can see and do, why it could produce the campaign
+matrix and the equal-run curves, and where its failure modes lie.
+
+The long-running example is the 480-second, 800-run campaign with the
+32,252-marking, 43,002-edge pipeline. The chapter records the correction of
+the earlier fixed-time ranking: the T-suffix campaign had shared the machine,
+completed fewer runs, and only looked worse; at equal runs it was identical
+to vanilla through 134 runs. It also records the seed-sensitive no-ant
+control and the throughput controls (`--poll 1` and the solo campaign). The
+manager asked for equal-run comparisons and several seeds; the assistant
+could run them, but could not decide which question mattered. The chapter
+closes with the division of labour: the assistant supplies scale, the manager
+supplies purpose, judgement, and the signature.
+
+The introduction now names the new section, and `publication/README.md` adds
+it to the chapter list. The publication version strings and draft date are
+`v0.1.9` and 7 December 2026.
+
+### Tests, version, and build
+
+`src/Version.h`, `README.md`, `INSTALL.md`, `userdoc.md`, `cli_test.sh`, and
+the publication README name `v0.1.9`. The command transcript and the campaign
+log example in the manual show the new version. The PDF was rebuilt with TeX
+Live 2025: 51 pages, no overfull boxes, and no undefined references. Appendix
+II is byte-for-byte unchanged.
+
+The suite is 21 CTest entries: 19 unit suites with 340 tests, `cli_test.sh`
+with 61 scenarios, and `mariadb_test.sh` with 15 checks. `ctest --test-dir
+build` passed 21/21 in 39 seconds.
+
+### What remains
+
+Egge's review, commit, and push. The tracked changes are staged; the untracked
+backup files, the lock file, `publication/svg-inkscape/`, and `temp/` are not.

@@ -92,6 +92,11 @@
 // campaign-log writer's truncated-append repair, the relation between the
 // contrib and publication fork benchmarks with their 10-seed result, and
 // the tests that cover all of it (journal §57).
+//
+// v0.1.9 (7 December 2026): the publication's chapter on the AI agent as an
+// assistant test engineer, written first from the test manager's point of
+// view and then from the assistant's, with the scaled long-running campaign
+// as the worked example (journal §58).
 #pragma once
 
-#define EGGEMBT_VERSION "v0.1.8"
+#define EGGEMBT_VERSION "v0.1.9"

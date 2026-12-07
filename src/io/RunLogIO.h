@@ -1,7 +1,7 @@
 // JSON-lines run log: one header line, then one line per finished run.
 //
 //   {"type":"header","format":"eggembt-runlog","version":1,"graph":"<fingerprint>"}
-//   {"type":"session","attempt":1,"time":"2026-12-06T10:11:12Z","tool":"v0.1.8","command":"..."}
+//   {"type":"session","attempt":1,"time":"2026-12-07T10:11:12Z","tool":"v0.1.9","command":"..."}
 //   {"type":"run","attempt":1,"initial":"start","steps":["open_cmd",...],"outcome":"completed", ...}
 //   {"type":"run","attempt":1,"initial":"start","steps":[],"events":[{"kind":"stimulated","label":"door.open","t":12},...],...}
 //

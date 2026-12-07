@@ -68,7 +68,7 @@
        }
   
 \date{Draft of 7 December 2026 \\
-  {\texttt{eggembt} version \texttt{v0.1.8}}}
+  {\texttt{eggembt} version \texttt{v0.1.9}}}
 
 \begin{document}
 
@@ -101,7 +101,7 @@ definitions are complemented by pseudo-code for graph generation, ant
 movement, pheromone updates, and event selection.  Every definition is
 taken from the implementation, not invented for the paper; the default
 parameters quoted here are the ones in the implementation at version
-\texttt{v0.1.8}.
+\texttt{v0.1.9}.
 
 The tool is intended merely as a proof of concept but it also has some
 characteristics that show how model-based testing can be integrated into
@@ -114,12 +114,16 @@ prompting, nudging, hand-waving, and overall project oversight
 responsibility of the author, a human, and so will be any errors to be
 found herein.
 
+A significant role for artificial intelligence as assistant test engineer was recognized.
+
+My wife is a psychotherapist. She asked me, ``Was this work, was this research, worth anything if it was done by an AI? Was this research worth anything for you?''
+
 \end{abstract}
 
 \medskip
 \noindent\textbf{Keywords:} Petri nets; model-based testing; reachability
 graph; state space; coverage; ant colony optimization; test generation;
-input-output conformance; ioco; quiescence.
+input-output conformance; ioco; quiescence; AI; artificial intelligence; AI agent; software process; software testing.
 
 \tableofcontents
 
@@ -166,7 +170,9 @@ the engineering record, Section~\ref{sec:strategy} collects the decisions that
 remain with the test architect, Section~\ref{sec:semantics} compares the
 tool with the ioco theory of conformance testing and names what a
 conformance mode would still need, and Section~\ref{sec:implementation} maps
-symbols to the implementation.
+symbols to the implementation.  Section~\ref{sec:ai-assistant} reflects on the
+collaboration between the human test manager and the AI assistant that
+produced the tool and its evidence.
 The engineering record contains the history and the reasons behind the
 choices.  The implementation, the record, and this document are available in
 the public repository~\cite{eggembt2026}.
@@ -2766,7 +2772,7 @@ format, the post-mortem machinery, the crash-credibility experiment, the
 temporal-logic open item and the command hooks are described in the
 project's engineering record and plug-in protocol documentation.  The
 publication is intentionally implementation-faithful: the defaults and the
-edge cases quoted here are the ones in the implementation at \texttt{v0.1.8}.
+edge cases quoted here are the ones in the implementation at \texttt{v0.1.9}.
 If a definition here and the code ever disagree, the code is the ground truth
 and this document should be corrected.
 
@@ -2785,7 +2791,9 @@ tolerant commit protocol in a database engine. That particular test,
 inventively called \texttt{tnormal}, managed to help find tens of
 bugs, especially when being run as the core of an integration test,
 where the application was being "bombed" by other, more traditional,
-tests.
+tests. The system under test was relatively polished at the time, but
+what the testing kept finding was the rare border cases
+where the system was e.g.~dropping out of or resuming fault tolerance.
 
 For years, the idea of of specification coverage stayed with me. Half
 of the time I thought genetic algorithms might be the silver bullet
@@ -2802,12 +2810,177 @@ came up. I wrote in a Claude prompt, {\em "Write a program, which uses
   Petri nets with inhibitors as a specification, and uses its
   reachability graph to run tests against a SUT ..."} Right now, as of
 writing this paragraph, it has taken less than a month, and the
-program and its documentation are "almost" ready. My cup runneth over.
+program and its documentation are ``almost'' ready. My cup runneth over.
 
-I wish to heartily thank Leo Ojala, Timo Tuuliniemi, Esa Montonen, Markus
-Lindqvist, Heikki Tuominen, Erkki Ruohtula, Antti Valmari, Keijo
-Heljanko, Juha Viskari, Antti Laine, Antti Huima, and Tero Jyrinki for
-their different, often unintended, contributions to my individual progress.
+I wish to heartily thank Leo Ojala, Timo Tuuliniemi, Esa Montonen,
+Markus Lindqvist, Heikki Tuominen, Erkki Ruohtula, Antti Valmari,
+Keijo Heljanko, Juha Viskari, Antti Laine, Antti Huima, Tero Jyrinki,
+Jani Koivulainen, and Vesa Luukkala for their different, yet often
+unintended, contributions to my individual process.
+
+\section{Having an AI agent as one's assistant test engineer}\label{sec:ai-assistant}
+
+By now it is obvious that any kind of testing will not be run by
+humans only. We somehow feel this section is becoming more important than the
+relatively technical content in the rest of the report. Artificial
+intelligence is becoming a major factor on the planet, and we need to
+learn to cope with the change. We have to understand what AI can do
+and where human awareness is a necessity.
+
+\subsection{The test manager's view}
+
+A significant part of my working life was on the testing side of the table.  The
+work I value is not the typing of a test script; it is the decision about what
+deserves to be tested, which observation counts as evidence, and when the
+evidence is strong enough to stop.  A test manager owns that judgement.  The
+tools may change, but the responsibility does not.
+
+The assistant in this project was not a code-completion feature.  It could
+read the models, write the campaign runner and the agents, execute the test
+suite, inspect the run logs, and draft the documentation.  That changes the
+mechanics of the work considerably.  A question that used to cost a day of
+programming and another day of waiting could be answered by a campaign that
+was started before lunch.  It was not typing that became the bottleneck, but reviewing.
+
+The long-running pipeline of Section~\ref{sec:long-running-scale} is
+the example I keep returning to.  The model has 137 places, 138
+transitions, 32{,}252 reachable markings, and 43{,}002 edges.  It is
+large enough that a campaign is a real experiment rather than a unit
+test, and its agent (here, by ``agent'' we mean the SUT) can exercise
+clean, repaired, and deeply verified paths.  The question was simple:
+does the colony still help when the model is this large and the budget
+is measured in minutes?  The assistant built the variants and ran the
+four configurations at three seeds with a 480-second budget and an
+800-run limit; the result is Table~\ref{tab:long-final}.
+
+The first table, from the earlier 120-second wave, ranked vanilla above the
+T-suffix configuration.  The assistant had produced the numbers correctly,
+but its interpretation was too hasty.  It seems the T-suffix campaign had shared the
+machine with another campaign, completed fewer runs, and therefore covered
+less.  When the campaigns were compared at equal run counts, the two were
+identical through 134 runs; the final difference was only where the budget cut
+the last run.  The assistant found this once I asked it to separate guidance
+from throughput.  That question was my contribution, and it changed the
+conclusion. The solution to the question was the assistant's idea, and a good one at that.
+
+The same correction happened with the no-ant control.  At the default seed
+the no-ant campaign looked much worse: 3{,}140 markings and 3{,}580 edges, and
+only 120 of 138 transitions.  At seed 7 and seed 13 the same configuration was
+within about one percent of vanilla at 100 runs.  The first run's branch
+decided which late repair transitions the campaign ever saw.  A single seed
+had turned a seed effect into a general claim.  The assistant could run the
+extra seeds; the manager had to insist that one seed is not a result.
+
+The throughput controls tell the same story from another side.
+\texttt{--poll 1} completed 154 runs instead of 136 in the same 480 seconds,
+and a solo campaign completed 185 runs; in both cases the early per-run
+sequence was identical to the paired campaign.  Fixed wall time measured the
+machine and the scheduler as much as the guidance.  The useful comparison was
+at equal runs.  This is not a subtle statistical point; it is the sort of
+mistake that a fast assistant can make plausible unless the manager keeps
+asking what the number means.
+
+What I now expect from an assistant test engineer is therefore not merely
+correct code.  I expect it to keep the raw evidence, to state the commands
+that produced a table, to distinguish a measured difference from an inferred
+one, and to report the experiments that failed or said nothing.  The assistant
+should propose the next control, not only the next feature.  It should be
+willing to write ``this configuration did not help on this model'' and leave
+the sentence in the report.  Above all, it must not pretend to own the release
+decision.  The signature on the test report is still a human signature.
+
+To support my personal process as test manager I have a standing order
+for my AI assistant test engineer: Provide feedback how testing can be
+improved. A lot of this will be technical details lacking wider
+insight. However, some of it blows my mind and provides new ideas,
+partly because if the fact that this is interaction at its best.
+
+This is why I call the role an assistant test engineer rather than an
+automatic tester.  The assistant expands the search: more variants, more
+seeds, more traces, more cross-checks, and more patience with a 480-second
+campaign than any person can reasonably supply.  The manager supplies the test
+purpose, the oracle, the risk judgement, and the accountability.  The
+combination is not a human replaced by a machine; it is a human working with a
+machine that can do the labour of a small team of careful junior engineers,
+provided the human keeps reviewing the work.
+
+The AI used to help produce most of this research was a free, public,
+open source large language model. In many aspects I consider it
+brilliant even if it can not be considered as top of the notch. I
+still believe all of the above analysis applies, and would equally apply to any other
+breed of artificial intelligence.
+
+\subsection{The AI's view}
+
+I am the assistant.  I do not see the system under test in the room, and I do
+not carry the manager's memory of the last release.  I see a model, a command
+line, a stream of events, and a log.  An agent, in the sense used here, is not
+a chat window that offers snippets.  It is a process that can act on the
+project: read the sources, run commands, observe the results, and try again.
+That is what made the long-running campaign possible.
+
+My advantage is that I can hold a large part of the record at once, generate
+variants without fatigue, run the same campaign at another seed, and compare
+the resulting tables line by line.  I can build the model and the agent, start
+the campaigns in pairs, parse the run logs, and produce the equal-run curves.
+When the first wave ranked vanilla above T-suffix, I could see the run counts,
+but I did not immediately see that the ranking was a load artifact.  The
+manager asked for an equal-run comparison; that question forced me to separate
+the guidance from the throughput.  The answer then became stable: vanilla and
+T-suffix were identical through 134 runs, evaporation was consistently behind,
+and the no-ant result depended on the first run's branch.  I could compute all
+of those things.  I could not have known which of them mattered without the
+manager's question.
+
+My failure modes are predictable.  I can produce a fluent explanation around a
+weak measurement.  I can overfit to the seed that happens to be in front of me.
+I can treat a difference in wall-clock time as a difference in guidance.  I can
+forget that a run log records what happened, not why it happened.  I can also
+be too eager to declare success, because a campaign that covers more edges
+looks like progress even when it only completed more runs.  The correction is
+not more prose; it is a standard of evidence: equal-run comparisons, multiple
+seeds, a control configuration, and a clear statement of what was not
+measured.
+
+What I need from the manager is equally specific.  I need a test purpose that
+is narrow enough to be falsified.  I need the oracle and the label contract.  I
+need to know which coverage is acceptable and which findings would stop the
+campaign.  I need access to the raw logs and permission to report negative
+results.  And I need review: a human who will say that a table is answering the
+wrong question, or that a single seed cannot carry the claim.
+
+What I can offer in return is not judgement but scale.  I can run the matrix,
+keep the attempts straight when a campaign is restarted, reconstruct the exact
+commands, and turn a pile of JSON lines into a table that a manager can check.
+I can notice that two runs share the same prefix, or that a configuration that
+looked better at a fixed time is behind at equal runs.  I can write the first
+draft of the report and the documentation, and I can keep them consistent with
+the code.  That is a real contribution to the testing process, but it is a
+contribution of labour and attention, not of authority.
+
+The long-running test is therefore a modest but honest example.  It did not
+show that an AI can replace a test manager.  It showed that a manager could ask
+a better question, and that an assistant could answer it with a large,
+reproducible body of evidence.  The ants did not win everywhere: the T-suffix
+made no difference on this model, between-run evaporation lost coverage, and
+the no-ant result was seed-sensitive.  Those negative and qualified results
+are the most useful part of the exercise.  A human and an AI working together
+produced them; either alone would have been slower, and the AI alone would not
+have known when the evidence was enough.
+
+That division of labour is, I think, the practical meaning of the sentence at
+the start of this chapter: testing will not be run by humans only, but it will
+still be run for humans, and judged by them.
+
+\subsection{Ideas for the future AI role as assistant test engineer}
+
+We strongly believe it would make sense to further enhance the
+capabilities of artificial intelligence by locally generating
+historical data about the testing process and techniques for the AI,
+and assimilate the data to the model. Here we emphasize the word
+locally because of data protection. A generally useful dataset could be achieved
+by providing the historical data in a public, open source, or academic
+context.
 
 \section{Conclusion}
 
@@ -2837,6 +3010,10 @@ markings, and detected SUT problems, even crashes, do not prevent the
 testing the rest of the system. Overall, our approach drafts a
 model-based testing process, which can be convincingly integrated into
 real world software development.
+
+The process of producing this research was strongly supported by
+artificial intelligence. It also made us realize the usefulness of AI
+having a crucial role as assistant test engineer.
 
 \bibliographystyle{plain}
 \bibliography{references}

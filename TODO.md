@@ -2,17 +2,16 @@
 
 Egge stores and communicates his thoughts via this file. 
 
-2026-12-06
+2026-12-07
 
 [Rewritten. The new text applies and overrides the old one.]
 
-1. Make the campaign log a first-class artifact.
-The scaled experiment needed per-run records from several campaigns. The
-`--log` file already has them, but a campaign that appends to an existing log
-leaves two attempts in one file with no attempt marker; the first attempt and
-the restart can only be separated by the run-number reset. Add a campaign id
-or a session-start record to the log header, and let `report` select one
-attempt. This would also make the combined log a supported input instead of
-a concatenation.
+1. I want a new chapter in the publication: "Having an AI agent as
+one's assistant test engineer", starting with the sentence, "By now it
+is obvious, that this kind of testing will not be run by humans only."
+Write it as if you were an experienced test manager, then change the
+point of view to that of an AI. Explain our experience with the
+long-running test as an example.
 
-2. Do the rest of your latest suggestions in TODO-suggestions-by-AI.md.
+2. Standing order: It is okay for the AI to do "git add" for all of
+the changed files. I'll still be doing "git commit" and "git push".
