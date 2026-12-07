@@ -97,6 +97,11 @@
 // assistant test engineer, written first from the test manager's point of
 // view and then from the assistant's, with the scaled long-running campaign
 // as the worked example (journal §58).
+//
+// v0.2.0 (7 December 2026): the MariaDB schema version marker and the
+// refusal of a newer layout, the quiescence timer recorded per attempt and
+// the report's calibration warning when a measured interval exceeds it, and
+// the `logs --delete --dry-run` preview (journal §59).
 #pragma once
 
-#define EGGEMBT_VERSION "v0.1.9"
+#define EGGEMBT_VERSION "v0.2.0"

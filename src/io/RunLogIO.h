@@ -1,7 +1,7 @@
 // JSON-lines run log: one header line, then one line per finished run.
 //
 //   {"type":"header","format":"eggembt-runlog","version":1,"graph":"<fingerprint>"}
-//   {"type":"session","attempt":1,"time":"2026-12-07T10:11:12Z","tool":"v0.1.9","command":"..."}
+//   {"type":"session","attempt":1,"time":"2026-12-07T10:11:12Z","tool":"v0.2.0","quiescence_ms":500,"command":"..."}
 //   {"type":"run","attempt":1,"initial":"start","steps":["open_cmd",...],"outcome":"completed", ...}
 //   {"type":"run","attempt":1,"initial":"start","steps":[],"events":[{"kind":"stimulated","label":"door.open","t":12},...],...}
 //
@@ -44,6 +44,10 @@ struct RunLogAttempt {
     std::string started;   // ISO-8601 UTC, or empty
     std::string tool;
     std::string command;
+    // DeepSeek V4.1 Flash: the campaign's quiescence timer, 0 when an old
+    // session line did not record it. The report compares the measured
+    // intervals against it (journal §59).
+    unsigned long long quiescenceMs = 0;
     std::size_t runs = 0;
 };
 
@@ -71,7 +75,8 @@ RunLogReadResult readRunLog(const std::string &path);
 // DeepSeek V4.1 Flash: database maintenance (v0.1.3 item 1.2). A URL that
 // names a log in its path limits the listing to it; `--delete` requires such
 // an explicit name, so the implicit "default" can never be destroyed by a
-// typo. Both helpers only speak to a `mariadb://` URL.
+// typo. Both helpers only speak to a `mariadb://` URL. `dryRun` makes the
+// delete path stop after the lookup and the run count (v0.2.0).
 struct RunLogInfo {
     std::string name;
     std::string graph;
@@ -97,7 +102,7 @@ struct RunLogDeleteResult {
     unsigned long long runs = 0;
 };
 
-RunLogDeleteResult deleteRunLog(const std::string &path);
+RunLogDeleteResult deleteRunLog(const std::string &path, bool dryRun = false);
 
 // DeepSeek V4.1 Flash: the transition statistics the database aggregates per
 // run (v0.1.4 item 5). The URL's log, when named, limits the query; without
@@ -130,6 +135,28 @@ struct TransitionStatsResult {
     std::vector<TransitionStat> stats;
 };
 
+// DeepSeek V4.1 Flash: whether a campaign's measured intervals fit inside the
+// quiescence timer it ran with (journal §59). One entry per attempt that
+// recorded a timer and has at least one measured interval. The maximum prefers
+// the tester-clock end-to-end interval and falls back to the event-to-event
+// upper bound for logs written before the split existed. `exceeds()` is the
+// warning condition: a silence longer than the timer can be a false
+// quiescence.
+struct QuiescenceCheck {
+    unsigned long long attempt = 0;
+    unsigned long long quiescenceMs = 0;
+    unsigned long long maxIntervalMs = 0;
+    std::string transition;
+    std::string interval;  // "end-to-end" or "event-to-event"
+    bool measured = false;
+
+    bool exceeds() const { return measured && maxIntervalMs > quiescenceMs; }
+};
+
+// `onlyAttempt` = 0 checks every attempt; otherwise only that one.
+std::vector<QuiescenceCheck> quiescenceChecks(const RunLogContents &contents,
+                                              unsigned long long onlyAttempt = 0);
+
 TransitionStatsResult listTransitionStats(const std::string &path);
 
 // DeepSeek V4.1 Flash: the same aggregation over runs already read from a
@@ -144,6 +171,8 @@ TransitionStatsResult transitionStatsFromRuns(const std::vector<PersistedRun> &r
 struct RunLogSession {
     std::string command;
     std::string tool;
+    // The campaign's quiescence timer, 0 when the caller does not record one.
+    unsigned long long quiescenceMs = 0;
 };
 
 class RunLogWriter {

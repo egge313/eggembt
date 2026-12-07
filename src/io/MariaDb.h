@@ -48,6 +48,11 @@ public:
     // database.
     bool lastErrorWasMissingTable() const { return lastMissingTable_; }
 
+    // True when the last exec()/select() failed because a column is missing.
+    // The readers use it to fall back to the pre-versioning schema, and the
+    // schema check uses it to treat an old table as legacy rather than broken.
+    bool lastErrorWasUnknownColumn() const { return lastUnknownColumn_; }
+
     // Quotes a value as a SQL literal, including the surrounding quotes.
     std::string literal(const std::string &value) const;
 
@@ -61,6 +66,7 @@ private:
     struct Impl;
     Impl *impl_ = nullptr;
     bool lastMissingTable_ = false;
+    bool lastUnknownColumn_ = false;
 };
 
 }  // namespace pn

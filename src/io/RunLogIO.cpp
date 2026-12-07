@@ -18,6 +18,11 @@ namespace pn {
 namespace {
 
 constexpr int kFormatVersion = 1;
+// The database layout version (v0.2.0). It is separate from the run-log JSON
+// format: this number says which columns and constraints the tables have. A
+// reader refuses a database with a larger number instead of discovering a
+// missing column halfway through.
+constexpr int kSchemaVersion = 1;
 
 std::string headerLine(const std::string &fingerprint)
 {
@@ -39,6 +44,8 @@ std::string sessionLine(unsigned long long attempt, const RunLogSession &session
     o.set("attempt", JsonValue::number(static_cast<double>(attempt)));
     o.set("time", JsonValue::string(campaignLogTime()));
     o.set("tool", JsonValue::string(session.tool.empty() ? EGGEMBT_VERSION : session.tool));
+    if (session.quiescenceMs > 0)
+        o.set("quiescence_ms", JsonValue::number(static_cast<double>(session.quiescenceMs)));
     if (!session.command.empty())
         o.set("command", JsonValue::string(session.command));
     return o.dump() + "\n";
@@ -320,6 +327,20 @@ unsigned long long recordedAttempt(const JsonValue &o)
     return static_cast<unsigned long long>(d);
 }
 
+// DeepSeek V4.1 Flash: the quiescence timer on a session line (journal §59).
+// A missing or malformed value is 0, which means "not recorded"; the report
+// then has nothing to compare against and stays silent.
+unsigned long long recordedQuiescence(const JsonValue &o)
+{
+    const JsonValue *v = o.find("quiescence_ms");
+    if (!v || !v->isNumber())
+        return 0;
+    const double d = v->asNumber();
+    if (d < 0 || d != static_cast<double>(static_cast<unsigned long long>(d)))
+        return 0;
+    return static_cast<unsigned long long>(d);
+}
+
 // The database stores explicit attempt numbers, so the reader can keep them.
 // A run from before the column existed has 0 and joins attempt 1.  Attempt
 // metadata comes from the session table; a run whose attempt has no session
@@ -327,7 +348,8 @@ unsigned long long recordedAttempt(const JsonValue &o)
 std::size_t ensureAttempt(RunLogContents &contents, unsigned long long id,
                           const std::string &started = std::string(),
                           const std::string &tool = std::string(),
-                          const std::string &command = std::string())
+                          const std::string &command = std::string(),
+                          unsigned long long quiescenceMs = 0)
 {
     for (std::size_t i = 0; i < contents.attempts.size(); ++i)
         if (contents.attempts[i].id == id)
@@ -337,6 +359,7 @@ std::size_t ensureAttempt(RunLogContents &contents, unsigned long long id,
     attempt.started = started;
     attempt.tool = tool;
     attempt.command = command;
+    attempt.quiescenceMs = quiescenceMs;
     contents.attempts.push_back(std::move(attempt));
     return contents.attempts.size() - 1;
 }
@@ -362,6 +385,9 @@ constexpr const char *kSchema[] = {
     " name VARCHAR(191) NOT NULL,"
     " format VARCHAR(32) NOT NULL,"
     " format_version INT NOT NULL,"
+    // DeepSeek V4.1 Flash: the database layout version (v0.2.0). The writer
+    // stamps it on creation; a reader refuses a larger number.
+    " schema_version INT NOT NULL DEFAULT 1,"
     " graph VARCHAR(191) NOT NULL,"
     " created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,"
     " PRIMARY KEY (name)"
@@ -378,6 +404,9 @@ constexpr const char *kSchema[] = {
     " started VARCHAR(32) NOT NULL,"
     " tool VARCHAR(64) NOT NULL,"
     " command TEXT NOT NULL,"
+    // DeepSeek V4.1 Flash: the timer the attempt ran with (v0.2.0); 0 means
+    // that an older session did not record it.
+    " quiescence_ms BIGINT UNSIGNED NOT NULL DEFAULT 0,"
     " PRIMARY KEY (log_name, attempt),"
     " CONSTRAINT eggembt_sessions_log FOREIGN KEY (log_name)"
     "   REFERENCES eggembt_logs(name) ON DELETE CASCADE"
@@ -446,7 +475,16 @@ constexpr const char *kSchema[] = {
     " ADD COLUMN IF NOT EXISTS end_measured BIGINT UNSIGNED NOT NULL DEFAULT 0,"
     " ADD COLUMN IF NOT EXISTS end_total_ms BIGINT UNSIGNED NOT NULL DEFAULT 0,"
     " ADD COLUMN IF NOT EXISTS end_min_ms BIGINT UNSIGNED NOT NULL DEFAULT 0,"
-    " ADD COLUMN IF NOT EXISTS end_max_ms BIGINT UNSIGNED NOT NULL DEFAULT 0"};
+    " ADD COLUMN IF NOT EXISTS end_max_ms BIGINT UNSIGNED NOT NULL DEFAULT 0",
+
+    // DeepSeek V4.1 Flash: the version marker and the per-attempt timer
+    // (v0.2.0). Adding the marker with its default stamps an old database 1
+    // on its next write; adding the timer leaves old sessions at 0.
+    "ALTER TABLE eggembt_logs"
+    " ADD COLUMN IF NOT EXISTS schema_version INT NOT NULL DEFAULT 1",
+
+    "ALTER TABLE eggembt_sessions"
+    " ADD COLUMN IF NOT EXISTS quiescence_ms BIGINT UNSIGNED NOT NULL DEFAULT 0"};
 
 bool connectLog(const std::string &path, RunLogUrl *url, MariaDb *db, std::string *error)
 {
@@ -469,6 +507,34 @@ bool connectLog(const std::string &path, RunLogUrl *url, MariaDb *db, std::strin
     return true;
 }
 
+// DeepSeek V4.1 Flash: refuse a database whose layout is newer than this
+// binary understands (v0.2.0). A table without the marker column is the
+// pre-versioning layout and stays readable; a missing table is simply an
+// empty database. The error is already prefixed with the display name.
+bool checkSchemaVersion(MariaDb &db, const RunLogUrl &url, std::string *error)
+{
+    std::vector<std::vector<std::string>> rows;
+    std::string err;
+    if (!db.select("SELECT COALESCE(MAX(schema_version), 0) FROM eggembt_logs", &rows, &err)) {
+        if (db.lastErrorWasMissingTable() || db.lastErrorWasUnknownColumn())
+            return true;
+        if (error)
+            *error = url.display + ": " + err;
+        return false;
+    }
+    unsigned long long version = 0;
+    if (!rows.empty() && !rows[0].empty())
+        version = std::strtoull(rows[0][0].c_str(), nullptr, 10);
+    if (version > static_cast<unsigned long long>(kSchemaVersion)) {
+        if (error)
+            *error = url.display + " uses database schema version " + std::to_string(version)
+                     + "; this eggembt supports up to " + std::to_string(kSchemaVersion)
+                     + " -- upgrade eggembt before reading it";
+        return false;
+    }
+    return true;
+}
+
 RunLogReadResult readDatabase(const std::string &path)
 {
     RunLogReadResult result;
@@ -476,6 +542,10 @@ RunLogReadResult readDatabase(const std::string &path)
     MariaDb db;
     std::string error;
     if (!connectLog(path, &url, &db, &error)) {
+        result.error = error;
+        return result;
+    }
+    if (!checkSchemaVersion(db, url, &error)) {
         result.error = error;
         return result;
     }
@@ -511,21 +581,40 @@ RunLogReadResult readDatabase(const std::string &path)
     // 1). A database written before the table existed has none; the runs
     // then form attempt 1, exactly as in an old file log.
     std::vector<std::vector<std::string>> sessions;
-    if (!db.select("SELECT attempt, started, tool, command FROM eggembt_sessions"
-                   " WHERE log_name=" + logName + " ORDER BY attempt",
+    // DeepSeek V4.1 Flash: the timer column arrived in v0.2.0. A session
+    // table written before it is read without the column, and its attempts
+    // simply have no timer to check.
+    bool haveQuiescence = true;
+    if (!db.select("SELECT attempt, started, tool, command, quiescence_ms"
+                   " FROM eggembt_sessions WHERE log_name=" + logName
+                   + " ORDER BY attempt",
                    &sessions, &error)) {
-        if (!db.lastErrorWasMissingTable()) {
+        if (db.lastErrorWasMissingTable()) {
+            sessions.clear();
+        } else if (db.lastErrorWasUnknownColumn()) {
+            haveQuiescence = false;
+            if (!db.select("SELECT attempt, started, tool, command FROM eggembt_sessions"
+                           " WHERE log_name=" + logName + " ORDER BY attempt",
+                           &sessions, &error)) {
+                if (!db.lastErrorWasMissingTable()) {
+                    result.error = url.display + ": " + error;
+                    return result;
+                }
+                sessions.clear();
+            }
+        } else {
             result.error = url.display + ": " + error;
             return result;
         }
-        sessions.clear();
     }
     for (const std::vector<std::string> &row : sessions) {
         if (row.size() < 4)
             continue;
         const unsigned long long id = std::strtoull(row[0].c_str(), nullptr, 10);
+        const unsigned long long quiescence =
+            haveQuiescence && row.size() > 4 ? std::strtoull(row[4].c_str(), nullptr, 10) : 0;
         if (id != 0)
-            ensureAttempt(result.contents, id, row[1], row[2], row[3]);
+            ensureAttempt(result.contents, id, row[1], row[2], row[3], quiescence);
     }
 
     // The attempt column arrived with the session table. An old database
@@ -627,12 +716,14 @@ RunLogReadResult readRunLog(const std::string &path)
     unsigned long long nextAttempt = 0;
     unsigned long long currentRecorded = 0;
     const auto startAttempt = [&](const std::string &started, const std::string &tool,
-                                  const std::string &command, unsigned long long recorded) {
+                                  const std::string &command, unsigned long long recorded,
+                                  unsigned long long quiescenceMs) {
         RunLogAttempt attempt;
         attempt.id = ++nextAttempt;
         attempt.started = started;
         attempt.tool = tool;
         attempt.command = command;
+        attempt.quiescenceMs = quiescenceMs;
         result.contents.attempts.push_back(std::move(attempt));
         current = result.contents.attempts.size() - 1;
         currentRecorded = recorded;
@@ -684,7 +775,7 @@ RunLogReadResult readRunLog(const std::string &path)
         }
         if (type == "session") {
             startAttempt(stringOf(o, "time"), stringOf(o, "tool"), stringOf(o, "command"),
-                         recordedAttempt(o));
+                         recordedAttempt(o), recordedQuiescence(o));
             continue;
         }
         if (type != "run") {
@@ -700,7 +791,7 @@ RunLogReadResult readRunLog(const std::string &path)
         const unsigned long long recorded = recordedAttempt(o);
         if (current == std::string::npos
             || (recorded != 0 && currentRecorded != 0 && recorded != currentRecorded))
-            startAttempt(std::string(), std::string(), std::string(), recorded);
+            startAttempt(std::string(), std::string(), std::string(), recorded, 0);
         run.attempt = result.contents.attempts[current].id;
         result.contents.runs.push_back(std::move(run));
         ++result.contents.attempts[current].runs;
@@ -719,6 +810,10 @@ RunLogListResult listRunLogs(const std::string &path)
     MariaDb db;
     std::string error;
     if (!connectLog(path, &url, &db, &error)) {
+        result.error = error;
+        return result;
+    }
+    if (!checkSchemaVersion(db, url, &error)) {
         result.error = error;
         return result;
     }
@@ -755,8 +850,10 @@ RunLogListResult listRunLogs(const std::string &path)
 }
 
 // DeepSeek V4.1 Flash: delete one explicitly named log (v0.1.3 item 1.2). The
-// schema's ON DELETE CASCADE removes its runs with it.
-RunLogDeleteResult deleteRunLog(const std::string &path)
+// schema's ON DELETE CASCADE removes its runs with it. A dry run stops after
+// the lookup and the run count, so a careful user can check the URL first
+// (journal §59).
+RunLogDeleteResult deleteRunLog(const std::string &path, bool dryRun)
 {
     RunLogDeleteResult result;
     RunLogUrl url;
@@ -793,6 +890,11 @@ RunLogDeleteResult deleteRunLog(const std::string &path)
     }
     if (!rows.empty() && !rows[0].empty())
         result.runs = std::strtoull(rows[0][0].c_str(), nullptr, 10);
+
+    if (dryRun) {
+        result.ok = true;
+        return result;
+    }
 
     if (!db.exec("DELETE FROM eggembt_logs WHERE name=" + logName, &error)) {
         if (db.lastErrorWasMissingTable()) {
@@ -850,6 +952,52 @@ TransitionStatsResult transitionStatsFromRuns(const std::vector<PersistedRun> &r
     return result;
 }
 
+// DeepSeek V4.1 Flash: the report's quiescence calibration (v0.2.0). Each
+// attempt that recorded a timer contributes its longest measured interval; an
+// end-to-end value is preferred because it includes the transport that the
+// timer also sees, and an old log without the split falls back to the
+// event-to-event upper bound.
+std::vector<QuiescenceCheck> quiescenceChecks(const RunLogContents &contents,
+                                              unsigned long long onlyAttempt)
+{
+    std::vector<QuiescenceCheck> checks;
+    for (const RunLogAttempt &attempt : contents.attempts) {
+        if (attempt.quiescenceMs == 0)
+            continue;
+        if (onlyAttempt != 0 && attempt.id != onlyAttempt)
+            continue;
+        QuiescenceCheck check;
+        check.attempt = attempt.id;
+        check.quiescenceMs = attempt.quiescenceMs;
+        for (const PersistedRun &run : contents.runs) {
+            if (run.attempt != attempt.id)
+                continue;
+            for (const PersistedTransitionTiming &timing : run.timings) {
+                unsigned long long value = 0;
+                std::string interval;
+                if (timing.endToEndMeasured) {
+                    value = timing.endToEndMs;
+                    interval = "end-to-end";
+                } else if (timing.measured) {
+                    value = timing.durationMs;
+                    interval = "event-to-event";
+                } else {
+                    continue;
+                }
+                if (!check.measured || value > check.maxIntervalMs) {
+                    check.measured = true;
+                    check.maxIntervalMs = value;
+                    check.transition = timing.transition;
+                    check.interval = interval;
+                }
+            }
+        }
+        if (check.measured)
+            checks.push_back(std::move(check));
+    }
+    return checks;
+}
+
 TransitionStatsResult listTransitionStats(const std::string &path)
 {
     TransitionStatsResult result;
@@ -857,6 +1005,10 @@ TransitionStatsResult listTransitionStats(const std::string &path)
     MariaDb db;
     std::string error;
     if (!connectLog(path, &url, &db, &error)) {
+        result.error = error;
+        return result;
+    }
+    if (!checkSchemaVersion(db, url, &error)) {
         result.error = error;
         return result;
     }
@@ -1088,6 +1240,13 @@ bool RunLogWriter::openDatabase(const std::string &path, const std::string &fing
             *error = err;
         return false;
     }
+    // DeepSeek V4.1 Flash: do not run the migration statements on a schema a
+    // newer eggembt wrote (v0.2.0).
+    if (!checkSchemaVersion(*db, url, &err)) {
+        if (error)
+            *error = err;
+        return false;
+    }
     for (const char *statement : kSchema) {
         if (!db->exec(statement, &err)) {
             if (error)
@@ -1122,8 +1281,9 @@ bool RunLogWriter::openDatabase(const std::string &path, const std::string &fing
         }
     } else {
         const std::string insert =
-            "INSERT INTO eggembt_logs (name, format, format_version, graph) VALUES (" + logName
-            + ", " + db->literal("eggembt-runlog") + ", " + std::to_string(kFormatVersion) + ", "
+            "INSERT INTO eggembt_logs (name, format, format_version, schema_version, graph)"
+            " VALUES (" + logName + ", " + db->literal("eggembt-runlog") + ", "
+            + std::to_string(kFormatVersion) + ", " + std::to_string(kSchemaVersion) + ", "
             + db->literal(fingerprint) + ")";
         if (!db->exec(insert, &err)) {
             if (error)
@@ -1175,9 +1335,11 @@ bool RunLogWriter::openDatabase(const std::string &path, const std::string &fing
         }
     }
     const std::string insertSession =
-        "INSERT INTO eggembt_sessions (log_name, attempt, started, tool, command) VALUES ("
+        "INSERT INTO eggembt_sessions"
+        " (log_name, attempt, started, tool, command, quiescence_ms) VALUES ("
         + logName + ", " + std::to_string(attempt) + ", " + db->literal(started) + ", "
-        + db->literal(tool) + ", " + db->literal(session.command) + ")";
+        + db->literal(tool) + ", " + db->literal(session.command) + ", "
+        + std::to_string(session.quiescenceMs) + ")";
     if (!db->exec(insertSession, &err)) {
         if (error)
             *error = url.display + ": " + err;

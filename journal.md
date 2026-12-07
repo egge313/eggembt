@@ -4834,3 +4834,71 @@ build` passed 21/21 in 39 seconds.
 
 Egge's review, commit, and push. The tracked changes are staged; the untracked
 backup files, the lock file, `publication/svg-inkscape/`, and `temp/` are not.
+
+## 59. Update: 7 December 2026 (DeepSeek V4.1 Flash)
+
+### The v0.2.0 work list
+
+The 7 December 2026 `TODO.md` still carried the stale v0.1.9 chapter
+request; Egge's file was left unedited. The safety suggestions in
+`TODO-suggestions-by-AI.md` were still open. Three of them protect the result
+directly: the MariaDB schema version, the quiescence calibration from
+measured intervals, and the dry run for `logs --delete`. They are
+implemented together and the branch moves to `v0.2.0`.
+
+### A schema version for MariaDB
+
+`eggembt_logs` now carries `schema_version` (currently 1). `run` and
+`campaign` stamp it on creation and add it to an old table with `ALTER TABLE
+... ADD COLUMN IF NOT EXISTS`; a reader that sees a larger number refuses the
+database before any migration or read touches it, with the message "uses
+database schema version N; this eggembt supports up to 1 -- upgrade eggembt
+before reading it". A table without the column is the pre-versioning layout
+and stays readable, and a missing table is still an empty database. `report`
+and `run` exit 2 on the refusal; `logs` listing and `--transitions` exit 3.
+`--delete` remains available, so a mistaken upgrade can still remove the log.
+
+### Quiescence calibration
+
+The session line and `eggembt_sessions.quiescence_ms` now record the
+campaign's `--quiescence` timer. `report` takes each attempt's longest
+measured interval, preferring end-to-end and falling back to event-to-event
+for older logs, and warns when it exceeds the timer:
+
+    warning  attempt 1: 999 ms on 'serve_coffee' exceeds the 1 ms quiescence
+             a silence longer than the timer can be a false quiescence
+
+The JSON report adds `quiescence_checks` with the timer, the maximum, the
+transition, the interval kind, and `exceeds`. Attempts without a timer or
+without a measured interval stay out. The manual's §6.5 names the warning
+and §8.3 documents the storage and the JSON.
+
+### A dry run for deletion
+
+`logs URL --delete --dry-run` looks up the log and counts its runs, prints
+"Would delete run log ... (N run(s))", and stops before the delete. Without
+`--delete` the option is a usage error. The JSON file writes
+`"dry_run":true` with `log` and `runs`; the ordinary delete keeps `deleted`.
+The manual's maintenance paragraph and `help logs` document both.
+
+### Tests, version, and build
+
+The unit suite gained `quiescenceChecksFitTheTimer` (341 tests now), and the
+attempt fixture carries per-session timers. `cli_test.sh` rewrites a log's
+timer to 1 ms and its end-to-end intervals to 999 ms, then checks the warning
+and `"exceeds":true`. `mariadb_test.sh` now checks the stored schema version
+and timer, the report's JSON checks, the legacy column drop/restore, the
+future-schema refusal (2 for readers, 3 for `logs`), and the dry run's
+untouched rows. The suite is 21 CTest entries: 341 unit tests, 61 CLI
+scenarios, and 16 MariaDB checks; `ctest --test-dir build` passed 21/21.
+
+`src/Version.h`, `README.md`, `INSTALL.md`, `userdoc.md`, `cli_test.sh`, and
+the publication README name `v0.2.0`; the manual's command transcript and
+campaign-log example show it. The PDF was rebuilt with TeX Live 2025: 52
+pages, no overfull boxes, and no undefined references. Appendix II is
+byte-for-byte unchanged.
+
+### What remains
+
+Egge's review, commit, and push. The tracked changes are staged; the untracked
+backup files, the lock file, `publication/svg-inkscape/`, and `temp/` are not.

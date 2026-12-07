@@ -322,6 +322,7 @@ struct TstRunLogIO {
             RunLogWriter w;
             RunLogSession s;
             s.command = "eggembt run first.json --simulate";
+            s.quiescenceMs = 500;
             T_VERIFY2(w.open(path, "aaaa", s, &err), minitest::cstr(err));
             T_COMPARE(w.attempt(), 1ull);
             T_VERIFY2(w.append(sampleRun("first", RunOutcome::Completed), &err), minitest::cstr(err));
@@ -330,6 +331,7 @@ struct TstRunLogIO {
             RunLogWriter w;
             RunLogSession s;
             s.command = "eggembt run second.json --simulate";
+            s.quiescenceMs = 250;
             T_VERIFY2(w.open(path, "aaaa", s, &err), minitest::cstr(err));
             T_COMPARE(w.attempt(), 2ull);
             T_VERIFY2(w.append(sampleRun("second", RunOutcome::Completed), &err), minitest::cstr(err));
@@ -346,16 +348,109 @@ struct TstRunLogIO {
             T_COMPARE(r.contents.attempts[0].runs, std::size_t(1));
             T_COMPARE(r.contents.attempts[0].command,
                       std::string("eggembt run first.json --simulate"));
+            T_COMPARE(r.contents.attempts[0].quiescenceMs, 500ull);
             T_VERIFY(!r.contents.attempts[0].tool.empty());
             T_VERIFY(!r.contents.attempts[0].started.empty());
             T_COMPARE(r.contents.attempts[1].id, 2ull);
             T_COMPARE(r.contents.attempts[1].runs, std::size_t(2));
             T_COMPARE(r.contents.attempts[1].command,
                       std::string("eggembt run second.json --simulate"));
+            T_COMPARE(r.contents.attempts[1].quiescenceMs, 250ull);
         }
         T_COMPARE(r.contents.runs[0].attempt, 1ull);
         T_COMPARE(r.contents.runs[1].attempt, 2ull);
         T_COMPARE(r.contents.runs[2].attempt, 2ull);
+    }
+
+    // DeepSeek V4.1 Flash: the report compares each attempt's measured
+    // intervals with the timer the session recorded (v0.2.0). Attempts
+    // without a timer stay out of the check, and an old log without the split
+    // falls back to the event-to-event upper bound.
+    void quiescenceChecksFitTheTimer()
+    {
+        RunLogContents contents;
+        RunLogAttempt slow;
+        slow.id = 1;
+        slow.quiescenceMs = 100;
+        slow.runs = 1;
+        contents.attempts.push_back(slow);
+        RunLogAttempt fast;
+        fast.id = 2;
+        fast.quiescenceMs = 500;
+        fast.runs = 1;
+        contents.attempts.push_back(fast);
+        RunLogAttempt old;
+        old.id = 3;
+        old.runs = 1;
+        contents.attempts.push_back(old);
+
+        PersistedRun first;
+        first.attempt = 1;
+        PersistedTransitionTiming drink;
+        drink.transition = "drink";
+        drink.endToEndMs = 150;
+        drink.endToEndMeasured = true;
+        drink.durationMs = 40;  // the preferred end-to-end value wins
+        drink.measured = true;
+        first.timings.push_back(drink);
+        contents.runs.push_back(first);
+
+        PersistedRun second;
+        second.attempt = 2;
+        PersistedTransitionTiming coin;
+        coin.transition = "coin";
+        coin.endToEndMs = 450;
+        coin.endToEndMeasured = true;
+        second.timings.push_back(coin);
+        contents.runs.push_back(second);
+
+        PersistedRun third;
+        third.attempt = 3;
+        PersistedTransitionTiming ignored;
+        ignored.transition = "ignored";
+        ignored.endToEndMs = 999;
+        ignored.endToEndMeasured = true;
+        third.timings.push_back(ignored);
+        contents.runs.push_back(third);
+
+        const std::vector<QuiescenceCheck> checks = quiescenceChecks(contents);
+        T_COMPARE(checks.size(), std::size_t(2));
+        if (checks.size() == 2) {
+            T_COMPARE(checks[0].attempt, 1ull);
+            T_COMPARE(checks[0].quiescenceMs, 100ull);
+            T_COMPARE(checks[0].maxIntervalMs, 150ull);
+            T_COMPARE(checks[0].transition, std::string("drink"));
+            T_COMPARE(checks[0].interval, std::string("end-to-end"));
+            T_VERIFY(checks[0].exceeds());
+            T_COMPARE(checks[1].attempt, 2ull);
+            T_VERIFY(!checks[1].exceeds());
+        }
+
+        const std::vector<QuiescenceCheck> only = quiescenceChecks(contents, 2);
+        T_COMPARE(only.size(), std::size_t(1));
+        if (only.size() == 1)
+            T_COMPARE(only[0].attempt, 2ull);
+
+        RunLogContents oldContents;
+        RunLogAttempt oldAttempt;
+        oldAttempt.id = 1;
+        oldAttempt.quiescenceMs = 10;
+        oldContents.attempts.push_back(oldAttempt);
+        PersistedRun oldRun;
+        oldRun.attempt = 1;
+        PersistedTransitionTiming eventOnly;
+        eventOnly.transition = "settle";
+        eventOnly.durationMs = 20;
+        eventOnly.measured = true;
+        oldRun.timings.push_back(eventOnly);
+        oldContents.runs.push_back(oldRun);
+        const std::vector<QuiescenceCheck> fallback = quiescenceChecks(oldContents);
+        T_COMPARE(fallback.size(), std::size_t(1));
+        if (fallback.size() == 1) {
+            T_COMPARE(fallback[0].interval, std::string("event-to-event"));
+            T_COMPARE(fallback[0].maxIntervalMs, 20ull);
+            T_VERIFY(fallback[0].exceeds());
+        }
     }
 
     // DeepSeek V4.1 Flash: a log written before the markers has no session
@@ -932,6 +1027,7 @@ int main()
     T_RUN(TstRunLogIO, oldLogWithoutSplitFieldsLoads);     // DeepSeek V4.1 Flash
     T_RUN(TstRunLogIO, appendsAcrossSessions);
     T_RUN(TstRunLogIO, attemptsAcrossSessions);  // DeepSeek V4.1 Flash
+    T_RUN(TstRunLogIO, quiescenceChecksFitTheTimer);  // DeepSeek V4.1 Flash
     T_RUN(TstRunLogIO, oldLogWithoutMarkersIsAttemptOne);  // DeepSeek V4.1 Flash
     T_RUN(TstRunLogIO, concatenatedLogStartsNewAttempt);  // DeepSeek V4.1 Flash
     T_RUN(TstRunLogIO, refusesLogOfAnotherModel);

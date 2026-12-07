@@ -40,6 +40,7 @@ bool MariaDb::open(const MariaDbConfig &config, std::string *error)
 {
     close();
     lastMissingTable_ = false;
+    lastUnknownColumn_ = false;
 #ifdef MBT_HAVE_MARIADB
     MYSQL *db = mysql_init(nullptr);
     if (!db) {
@@ -95,6 +96,7 @@ void MariaDb::close()
 bool MariaDb::exec(const std::string &sql, std::string *error)
 {
     lastMissingTable_ = false;
+    lastUnknownColumn_ = false;
 #ifdef MBT_HAVE_MARIADB
     if (!impl_ || !impl_->db) {
         if (error)
@@ -103,6 +105,7 @@ bool MariaDb::exec(const std::string &sql, std::string *error)
     }
     if (mysql_real_query(impl_->db, sql.data(), static_cast<unsigned long>(sql.size())) != 0) {
         lastMissingTable_ = mysql_errno(impl_->db) == 1146;  // ER_NO_SUCH_TABLE
+        lastUnknownColumn_ = mysql_errno(impl_->db) == 1054;  // ER_BAD_FIELD_ERROR
         if (error)
             *error = serverError(impl_->db);
         return false;
@@ -129,6 +132,7 @@ bool MariaDb::select(const std::string &sql, std::vector<std::vector<std::string
                      std::string *error)
 {
     lastMissingTable_ = false;
+    lastUnknownColumn_ = false;
     rows->clear();
 #ifdef MBT_HAVE_MARIADB
     if (!impl_ || !impl_->db) {
@@ -138,6 +142,7 @@ bool MariaDb::select(const std::string &sql, std::vector<std::vector<std::string
     }
     if (mysql_real_query(impl_->db, sql.data(), static_cast<unsigned long>(sql.size())) != 0) {
         lastMissingTable_ = mysql_errno(impl_->db) == 1146;
+        lastUnknownColumn_ = mysql_errno(impl_->db) == 1054;
         if (error)
             *error = serverError(impl_->db);
         return false;

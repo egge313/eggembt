@@ -56,7 +56,7 @@ hasnt() { ! grep -q -- "$1" "$TMP/out" || fail "output unexpectedly has \"$1\"";
 
 begin version
 # DeepSeek V4.1 Flash: the version follows the git branch (doku section 20).
-run 0 "$EGGEMBT" version && has "^eggembt v0[.]1[.]9$"
+run 0 "$EGGEMBT" version && has "^eggembt v0[.]2[.]0$"
 
 # GLM-5.3-Flash: the credits, byte for byte as Egge asked for them.
 begin credits
@@ -669,6 +669,24 @@ grep -q '"in_out_measured":[1-9]' "$TMP/runs-transitions.json" \
     || fail "the file-log statistics lack the input-to-output count"
 grep -q '"e2e_measured":[1-9]' "$TMP/runs-transitions.json" \
     || fail "the file-log statistics lack the end-to-end count"
+# DeepSeek V4.1 Flash: the session line records the timer, and report warns
+# when a measured interval exceeds it (v0.2.0). The rewritten log pretends
+# that a 999 ms silence was accepted under a 1 ms timer.
+rm -f "$TMP/quiet.jsonl"
+run 0 "$EGGEMBT" run "$DRINKS" --simulate --quiescence 40 --log "$TMP/quiet.jsonl" --quiet
+grep -q '"quiescence_ms":40' "$TMP/quiet.jsonl" \
+    || fail "the session line does not record the quiescence timer"
+grep -q '"e2e_ms":' "$TMP/quiet.jsonl" || fail "the run log has no end-to-end interval"
+sed -e 's/"quiescence_ms":40/"quiescence_ms":1/' \
+    -e 's/"e2e_ms":[0-9][0-9]*/"e2e_ms":999/' \
+    "$TMP/quiet.jsonl" >"$TMP/quiet-slow.jsonl"
+run 0 "$EGGEMBT" report "$DRINKS" --log "$TMP/quiet-slow.jsonl" \
+    --json "$TMP/quiet-slow.json" --no-color
+has "exceeds the 1 ms quiescence" && has "can be a false quiescence"
+grep -q '"quiescence_checks":\[' "$TMP/quiet-slow.json" \
+    || fail "the report JSON lacks the quiescence checks"
+grep -q '"exceeds":true' "$TMP/quiet-slow.json" \
+    || fail "the report JSON does not mark the exceeded timer"
 
 begin agent-as-child-process
 run 0 "$EGGEMBT" run "$DRINKS" --agent "$EGGEMBT agent-sim $DRINKS" --quiescence 40 && has "eggembt-agent-sim" && has "coverage complete" && has "transitions  6 of 6"

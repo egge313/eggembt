@@ -83,6 +83,8 @@ begin database-schema-and-rows
     || fail "the log header was not stored"
 [ "$(sql "SELECT format_version FROM eggembt_test.eggembt_logs WHERE name='runs'")" = "1" ] \
     || fail "the format version was not stored"
+[ "$(sql "SELECT schema_version FROM eggembt_test.eggembt_logs WHERE name='runs'")" = "1" ] \
+    || fail "the schema version was not stored"
 [ "$(sql "SELECT COUNT(*) FROM eggembt_test.eggembt_runs WHERE log_name='runs'")" -ge 1 ] \
     || fail "no run row was stored"
 [ "$(sql "SELECT DISTINCT outcome FROM eggembt_test.eggembt_runs WHERE log_name='runs'")" = "completed" ] \
@@ -103,6 +105,9 @@ begin database-schema-and-rows
     || fail "the session row has no tool version"
 [ "$(sql "SELECT command LIKE '%eggembt campaign%' FROM eggembt_test.eggembt_sessions WHERE log_name='runs'")" = "1" ] \
     || fail "the session row does not keep the command line"
+# DeepSeek V4.1 Flash: the timer is stored with the attempt (v0.2.0).
+[ "$(sql "SELECT quiescence_ms FROM eggembt_test.eggembt_sessions WHERE log_name='runs'")" = "40" ] \
+    || fail "the session row does not keep the quiescence timer"
 
 begin database-transitions
 # DeepSeek V4.1 Flash: transition visit and firing-interval statistics
@@ -160,6 +165,13 @@ RUNS=$(sql "SELECT COUNT(*) FROM eggembt_test.eggembt_runs WHERE log_name='runs'
 run 0 "$EGGEMBT" report "$MODEL" --log "$URL1" --no-color
 has "Run log  mariadb://root@localhost/eggembt_test/runs?socket=$SOCK: $RUNS of $RUNS runs replayed" \
     && has "Coverage" && has "Runs  $RUNS recorded" && has "Attempts  2 in the log"
+# DeepSeek V4.1 Flash: the timer travels in the session rows and the report
+# emits the calibration data (v0.2.0).
+run 0 "$EGGEMBT" report "$MODEL" --log "$URL1" --json "$TMP/db-report.json" --no-color
+grep -q '"quiescence_checks"' "$TMP/db-report.json" \
+    || fail "the report JSON lacks the quiescence checks"
+grep -q '"quiescence_ms":40' "$TMP/db-report.json" \
+    || fail "the report JSON lacks the recorded timer"
 # The attempt filter works on the database exactly as on a file.
 run 0 "$EGGEMBT" report "$MODEL" --log "$URL1" --attempt 1 --no-color
 has "1 of 1 runs replayed  (attempt 1 of 2)"
@@ -177,12 +189,17 @@ run 0 "$EGGEMBT" run "$MODEL" --simulate --seed 3 --quiescence 40 --max-runs 1 \
     --log "$LEGACY" --quiet
 sql 'DROP TABLE eggembt_test.eggembt_sessions'
 sql 'ALTER TABLE eggembt_test.eggembt_runs DROP COLUMN attempt'
+# DeepSeek V4.1 Flash: a database from before the version marker is the
+# pre-versioning layout, not a broken one (v0.2.0).
+sql 'ALTER TABLE eggembt_test.eggembt_logs DROP COLUMN schema_version'
 run 0 "$EGGEMBT" report "$MODEL" --log "$LEGACY" --no-color
 has "1 of 1 runs replayed" && hasnt "Attempts"
 run 0 "$EGGEMBT" run "$MODEL" --simulate --seed 4 --quiescence 40 --max-runs 1 \
     --log "$LEGACY" --quiet
 [ "$(sql "SELECT COUNT(*) FROM eggembt_test.eggembt_sessions WHERE log_name='legacy'")" = "1" ] \
     || fail "the old database did not regain the session table"
+[ "$(sql "SELECT schema_version FROM eggembt_test.eggembt_logs WHERE name='legacy'")" = "1" ] \
+    || fail "the old database did not regain the schema version"
 [ "$(sql "SELECT attempt FROM eggembt_test.eggembt_runs WHERE log_name='legacy' ORDER BY seq DESC LIMIT 1")" = "2" ] \
     || fail "the old database did not continue at attempt 2"
 run 0 "$EGGEMBT" report "$MODEL" --log "$LEGACY" --attempt 2 --no-color
@@ -192,6 +209,24 @@ has "Attempts  2 in the log" && has "attempt 1   1 run(s)" && has "attempt 2   1
 awk '/attempt 1   1 run/ {one=NR} /attempt 2   1 run/ {two=NR}
      END {exit !(one && two && one < two)}' "$TMP/out" \
     || fail "the attempt table is not oldest first"
+
+begin database-future-schema
+# DeepSeek V4.1 Flash: a database whose layout is newer than this binary
+# knows is refused before a migration or a read touches it (v0.2.0). A reader
+# must not discover an unknown column halfway through.
+sql "UPDATE eggembt_test.eggembt_logs SET schema_version=2 WHERE name='runs'"
+run 2 "$EGGEMBT" report "$MODEL" --log "$URL1" --no-color
+has "uses database schema version 2; this eggembt supports up to 1 -- upgrade eggembt before reading it"
+run 2 "$EGGEMBT" run "$MODEL" --simulate --quiescence 40 --max-runs 1 \
+    --log "$URL1" --quiet
+has "uses database schema version 2; this eggembt supports up to 1"
+run 3 "$EGGEMBT" logs "$URL1" --no-color
+has "uses database schema version 2; this eggembt supports up to 1"
+run 3 "$EGGEMBT" logs "$URL1" --transitions --no-color
+has "uses database schema version 2; this eggembt supports up to 1"
+sql "UPDATE eggembt_test.eggembt_logs SET schema_version=1 WHERE name='runs'"
+run 0 "$EGGEMBT" report "$MODEL" --log "$URL1" --no-color
+has "runs replayed"
 
 begin database-compare
 run 0 "$EGGEMBT" campaign "$MODEL" --simulate --seed 7 --quiescence 40 --max-runs 3 \
@@ -247,8 +282,20 @@ run 0 "$EGGEMBT" run "$MODEL" --simulate --seed 3 --quiescence 40 --max-runs 1 \
     || fail "the retired log has no runs to cascade"
 run 2 "$EGGEMBT" logs "$BASE?socket=$SOCK" --delete --no-color
 has "name it in the URL"
+run 2 "$EGGEMBT" logs "$RETIRED" --dry-run --no-color
+has "--dry-run needs --delete"
 run 2 "$EGGEMBT" logs "mariadb://root@localhost/eggembt_test/absent?socket=$SOCK" --delete --no-color
 has "no run log named \"absent\""
+# DeepSeek V4.1 Flash: a dry run reports the log and its run count and leaves
+# the rows alone (v0.2.0).
+run 0 "$EGGEMBT" logs "$RETIRED" --delete --dry-run --json "$TMP/dry-run.json" --no-color
+has "Would delete run log" && has "retired"
+[ "$(sql "SELECT COUNT(*) FROM eggembt_test.eggembt_logs WHERE name='retired'")" = "1" ] \
+    || fail "the dry run deleted the log row"
+[ "$(sql "SELECT COUNT(*) FROM eggembt_test.eggembt_runs WHERE log_name='retired'")" -ge 1 ] \
+    || fail "the dry run deleted the runs"
+grep -q '"dry_run":true' "$TMP/dry-run.json" || fail "the dry-run JSON has no dry_run flag"
+grep -q '"runs":' "$TMP/dry-run.json" || fail "the dry-run JSON has no run count"
 run 0 "$EGGEMBT" logs "$RETIRED" --delete --json "$TMP/deleted.json" --no-color
 has "Deleted run log" && has "retired"
 [ "$(sql "SELECT COUNT(*) FROM eggembt_test.eggembt_logs WHERE name='retired'")" = "0" ] \

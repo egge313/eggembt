@@ -639,7 +639,8 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
         else
             out << "    --max-runs N          stop after N runs (default 20)\n";
         out << "    --max-events N        events per run (default 10000)\n"
-            << "    --quiescence MS       silence before the agent reports it (default 500)\n"
+            << "    --quiescence MS       silence before the agent reports it (default 500);\n"
+            << "                          recorded in the run log for report's calibration check\n"
             << "    --livelock-timeout MS run-time livelock detection, 0 = off (default 0)\n"
             << "    --livelock-min-events N  default 3\n"
             << "    --idle-timeout MS     abort a run if the SUT is silent while it owes output (default 10000)\n"
@@ -767,6 +768,9 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             << "A campaign that appends to an existing log starts a new attempt. The log marks\n"
             << "each attempt's start, so a restarted campaign and a concatenated log are one\n"
             << "supported input; without --attempt every attempt is replayed, oldest first.\n\n"
+            << "The session line also records the campaign's --quiescence. If a measured\n"
+            << "end-to-end interval exceeds that timer, report warns: the silence may have\n"
+            << "been read as quiescence before a slow SUT answered.\n\n"
             // DeepSeek V4.1 Flash: the inspection views (doku section 21).
             << "  --attempt N          replay only attempt N (1 counts from the oldest)\n"
             << "  --runs               print every run's recorded steps (a long one keeps its last 20)\n"
@@ -783,13 +787,16 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             << "  --tsuffix N            rebuild the (marking, T-suffix) pairs at length N; give the campaign's --tsuffix\n";
     } else if (command == "logs") {
         // DeepSeek V4.1 Flash: database maintenance (v0.1.3 item 1.2).
-        out << "eggembt logs URL [--delete | --transitions] [--json FILE] [--no-color]\n\n"
+        out << "eggembt logs URL [--delete [--dry-run] | --transitions]\n"
+            << "             [--json FILE] [--no-color]\n\n"
             << "Lists the named run logs of a MariaDB database without an SQL client: each name,\n"
             << "its number of runs, when it was created and the graph fingerprint it belongs to.\n"
             << "The URL is mariadb://[user[:password]@]host[:port]/database[/log][?socket=PATH];\n"
             << "a log in the path limits the listing to that log.\n\n"
             << "  --delete       delete the log named in the URL and all of its runs; the log\n"
             << "                 must be named explicitly, so \"default\" is never implicit\n"
+            << "  --dry-run      with --delete, show the log and its run count and stop before\n"
+            << "                 the irreversible call; scripts can check the URL first\n"
             << "  --transitions  sum each transition's visits and measured firing intervals;\n"
             << "                 a log in the URL limits the sums to that log, otherwise every\n"
             << "                 log in the database contributes (a weekly report is a GROUP BY)\n"
@@ -1324,7 +1331,7 @@ int cmdLogs(const std::vector<std::string> &argv, std::ostream &out, std::ostrea
 {
     ArgSpec spec;
     addCommonSpec(spec);
-    spec.flags.insert({"delete", "transitions"});
+    spec.flags.insert({"delete", "transitions", "dry-run"});
     spec.valued.insert("json");
     Args args;
     std::string error;
@@ -1347,22 +1354,34 @@ int cmdLogs(const std::vector<std::string> &argv, std::ostream &out, std::ostrea
 
     if (args.has("delete") && args.has("transitions"))
         return usageError(con, "--delete and --transitions are mutually exclusive", "logs");
+    if (args.has("dry-run") && !args.has("delete"))
+        return usageError(con, "--dry-run needs --delete", "logs");
 
     if (args.has("delete")) {
         if (!url.explicitLog)
             return usageError(con, "to delete a log, name it in the URL: mariadb://HOST/DATABASE/LOG", "logs");
-        const RunLogDeleteResult r = deleteRunLog(location);
+        const bool dryRun = args.has("dry-run");
+        const RunLogDeleteResult r = deleteRunLog(location, dryRun);
         if (!r.ok) {
             err << "eggembt logs: " << r.error << "\n";
             return r.missing ? kExitUsage : kExitInfra;
         }
-        out << con.bold("Deleted run log") << "  " << url.log << " from " << url.display << " ("
-            << r.runs << " run(s))\n";
+        if (dryRun)
+            out << con.bold("Would delete run log") << "  " << url.log << " from "
+                << url.display << " (" << r.runs << " run(s))\n";
+        else
+            out << con.bold("Deleted run log") << "  " << url.log << " from " << url.display
+                << " (" << r.runs << " run(s))\n";
         if (args.given("json")) {
             JsonValue j = JsonValue::object();
             j.set("url", JsonValue::string(url.display));
             j.set("database", JsonValue::string(url.database));
-            j.set("deleted", JsonValue::string(url.log));
+            if (dryRun) {
+                j.set("dry_run", JsonValue::boolean(true));
+                j.set("log", JsonValue::string(url.log));
+            } else {
+                j.set("deleted", JsonValue::string(url.log));
+            }
             j.set("runs", JsonValue::number(static_cast<double>(r.runs)));
             std::ofstream f(args.get("json"));
             f << j.dump() << "\n";
@@ -1719,6 +1738,12 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
                 runs.push_back(run);
     }
 
+    // DeepSeek V4.1 Flash: the timer each attempt ran with, and its longest
+    // measured interval (v0.2.0). The warning below is the practical guard
+    // against a quiescence timer that fired before a slow SUT answered.
+    const std::vector<QuiescenceCheck> qChecks =
+        quiescenceChecks(log.contents, attempt > 0 ? static_cast<unsigned long long>(attempt) : 0);
+
     SessionConfig cfg;
     cfg.ants.tsuffixLength = static_cast<std::size_t>(tsuffix);
     Session session(*net, cfg);
@@ -1746,6 +1771,14 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
                 out << " started " << a.started;
             out << "\n";
         }
+    }
+    for (const QuiescenceCheck &qc : qChecks) {
+        if (!qc.exceeds())
+            continue;
+        err << con.yellow("warning") << "  attempt " << qc.attempt << ": " << qc.maxIntervalMs
+            << " ms on '" << qc.transition << "' exceeds the " << qc.quiescenceMs
+            << " ms quiescence\n"
+            << "         a silence longer than the timer can be a false quiescence\n";
     }
     out << "\n";
     printCoverage(con, *net, session.coverage());
@@ -1810,10 +1843,25 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
             ao.set("runs", JsonValue::number(static_cast<double>(a.runs)));
             ao.set("started", JsonValue::string(a.started));
             ao.set("tool", JsonValue::string(a.tool));
+            ao.set("quiescence_ms", JsonValue::number(static_cast<double>(a.quiescenceMs)));
             ao.set("command", JsonValue::string(a.command));
             attempts.push(std::move(ao));
         }
         j.set("attempts", std::move(attempts));
+        // DeepSeek V4.1 Flash: the quiescence calibration data (v0.2.0), so a
+        // script can see the same warning the console prints.
+        JsonValue qJson = JsonValue::array();
+        for (const QuiescenceCheck &qc : qChecks) {
+            JsonValue qo = JsonValue::object();
+            qo.set("attempt", JsonValue::number(static_cast<double>(qc.attempt)));
+            qo.set("quiescence_ms", JsonValue::number(static_cast<double>(qc.quiescenceMs)));
+            qo.set("max_interval_ms", JsonValue::number(static_cast<double>(qc.maxIntervalMs)));
+            qo.set("transition", JsonValue::string(qc.transition));
+            qo.set("interval", JsonValue::string(qc.interval));
+            qo.set("exceeds", JsonValue::boolean(qc.exceeds()));
+            qJson.push(std::move(qo));
+        }
+        j.set("quiescence_checks", std::move(qJson));
         if (attempt > 0)
             j.set("attempt", JsonValue::number(static_cast<double>(attempt)));
         j.set("coverage", coverageJson(*net, session.coverage(), args.has("coverage-elements")));
@@ -2411,6 +2459,7 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
         // keeps (v0.1.8 item 1).
         RunLogSession logSession;
         logSession.command = commandLineText(command, argv);
+        logSession.quiescenceMs = static_cast<unsigned long long>(quiescence);
         if (!writer.open(logPath, fingerprint, logSession, &error)) {
             log.err << prefix << error << "\n";
             return kExitUsage;

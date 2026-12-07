@@ -1025,3 +1025,42 @@ configurations through a real agent, which is a different claim.
   database fixture written by an older binary is not checked in; the test
   drops the session table and the attempt column instead, which exercises the
   reader's fallback but not a real historical dump.
+
+## Follow-up: v0.2.0 closes the safety three
+
+The three suggestions selected from this file's earlier rounds are
+implemented: the MariaDB schema version, the quiescence calibration, and the
+`logs --delete` dry run.
+
+`eggembt_logs.schema_version` is 1. The writer stamps it on creation and adds
+it to an old table; a database with a larger number is refused with the
+version it found and the supported maximum, while a table without the column
+is the pre-versioning layout and stays readable. This is a marker, not a
+migration engine: a future column change still has to decide what its new
+number means. The refusal is tested by setting the column to 2 and checking
+exit 2 for `report` and `run` and exit 3 for `logs`; `--delete` stays
+available.
+
+The session line and `eggembt_sessions.quiescence_ms` record the timer.
+`report` warns when an attempt's longest measured interval exceeds it, and
+`quiescence_checks` carries the same data in JSON. The check prefers
+end-to-end and falls back to the older event-to-event upper bound. It is a
+warning, not a verdict: a long interval can still be a genuinely slow
+transition that the model allows, so the tool does not fail the campaign.
+
+`logs URL --delete --dry-run` prints the target and its run count and stops;
+the JSON carries `dry_run`, `log`, and `runs`. Deletion still has no `--yes`
+prompt, because the explicit log name is the guard and scripts should not
+block.
+
+The limits that remain are deliberate:
+
+- The check is per attempt and reports only the single longest interval. A
+  distribution of intervals, or a per-transition comparison with the timer,
+  would say more but would make the warning harder to read.
+- `report --attempt N` checks only that attempt; the default checks all.
+- The schema marker is in `eggembt_logs`, so a database with several logs
+  shares one version. Per-log versions would complicate a future migration
+  whose tables span logs.
+- A dry run cannot prove that the delete will succeed; it stops before the
+  foreign-key cascade and the actual statement.

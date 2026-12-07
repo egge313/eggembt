@@ -604,6 +604,8 @@ silence may equally be a forever loop, a slow operation, or a quiescence
 timer that fired too early. `--dump-on-quiescence` collects a post-mortem;
 `--dump-on-deadlock` is still accepted as the old alias. A silent SUT where
 the model expects output is *not* this outcome — §6.12 sorts the terms out.
+The timer travels in the run log, and `report` warns when a measured interval
+exceeds it (§8.3): that is the signature of a silence read too early.
 
 ### 6.6 Run-time livelocks — `livelock`
 
@@ -1303,7 +1305,7 @@ install it — prerequisites, `cmake --install`, platform notes, troubleshooting
 ### 8.1 The commands
 
 ```
-eggembt v0.1.9 - model-based testing with Petri-net specifications
+eggembt v0.2.0 - model-based testing with Petri-net specifications
 
 Usage: eggembt <command> [options]
 
@@ -1563,25 +1565,45 @@ row with its attempt, initial marking, outcome, detail, note, crash
 attribution, crash kind, timestamp, and the full run JSON, so the questions a
 project asks in SQL ("which runs crashed?", "which spec version?", "which
 kind of crash?") are answerable without parsing the JSON. The schema grows in
-place: the writer adds the v0.1.5 split and crash-kind columns and the v0.1.8
-attempt column with `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`, creates the
-v0.1.8 session table with `CREATE TABLE IF NOT EXISTS`, and a reader falls
-back to the old shape when they are not there yet, so an existing database
-keeps working. A password is redacted from every message, and without
+place: the writer adds the v0.1.5 split and crash-kind columns, the v0.1.8
+attempt column, and the v0.2.0 `schema_version` and quiescence columns with
+`ALTER TABLE ... ADD COLUMN IF NOT EXISTS`, creates the v0.1.8 session table
+with `CREATE TABLE IF NOT EXISTS`, and a reader falls back to the old shape
+when they are not there yet, so an existing database keeps working. The
+`eggembt_logs.schema_version` marker names the layout this binary writes
+(currently 1). A database that records a larger number was written by a newer
+eggembt and is refused before any statement touches it, with the advice to
+upgrade eggembt; a table without the marker is the pre-versioning layout and
+stays readable. A password is redacted from every message, and without
 libmariadb the URL is refused with a clear message while files work
 unchanged.
 
 **Attempts in the run log.** Every invocation that opens a log starts a new
 **attempt** — one campaign's span in the file — with a `session` line naming
-the attempt, the time, the tool version, and the command line. Every run names
-its attempt. The numbers are file-local and count from 1 in reading order; a
-run log written before the marker has no session line and reads as attempt 1.
-A second header (a concatenated log) or a change of the recorded number also
-starts a new attempt, so a combined log is a supported input instead of a
-damaged one. `report` replays every attempt by default; `--attempt N` replays
-only one and says so when the log has no such attempt. In MariaDB the
-sessions are rows in `eggembt_sessions`, and `eggembt_runs.attempt` carries
-the number; a database from before the table reads as one attempt.
+the attempt, the time, the tool version, the quiescence timer, and the command
+line. Every run names its attempt. The numbers are file-local and count from
+1 in reading order; a run log written before the marker has no session line
+and reads as attempt 1. A second header (a concatenated log) or a change of
+the recorded number also starts a new attempt, so a combined log is a
+supported input instead of a damaged one. `report` replays every attempt by
+default; `--attempt N` replays only one and says so when the log has no such
+attempt. In MariaDB the sessions are rows in `eggembt_sessions`, and
+`eggembt_runs.attempt` carries the number; a database from before the table
+reads as one attempt.
+
+**Quiescence calibration.** The session line also keeps the campaign's
+`--quiescence` timer (MariaDB: `eggembt_sessions.quiescence_ms`). `report`
+finds each attempt's longest measured interval — end-to-end when the run
+recorded it, otherwise the event-to-event upper bound of an older log — and
+warns when it exceeds the timer:
+
+    warning  attempt 1: 999 ms on 'serve_coffee' exceeds the 1 ms quiescence
+             a silence longer than the timer can be a false quiescence
+
+The JSON report carries the same data in `quiescence_checks`, one object per
+checked attempt with `quiescence_ms`, `max_interval_ms`, the transition, the
+interval kind, and `exceeds`. An attempt without a recorded timer, or one
+without any measured interval, is left out, so old logs stay quiet.
 
 **Transition statistics.** Every certainly credited transition visit is
 recorded with three intervals. The first is the event interval that carried
@@ -1611,17 +1633,21 @@ needed. The console table keeps the upper bound as its first table and adds
 the two split means in a second, "Timing split" table. `--json FILE` writes
 the numbers for scripts.
 
-**Maintenance without SQL.** `eggembt logs URL [--delete | --transitions]
-[--json FILE]` lists the named logs and keeps the client out of the daily
-loop. Without a log in the URL it shows every log in the database with its run
-count, creation time, and graph fingerprint; a log in the URL narrows the
-listing to that one. `--delete` removes the log named in the URL and, through
-the schema's `ON DELETE CASCADE`, every run and transition row stored in it.
-The log must be named explicitly: a URL that merely omits the log would mean
-`default`, and that is refused, so a typo cannot delete the wrong log.
+**Maintenance without SQL.** `eggembt logs URL [--delete [--dry-run] |
+--transitions] [--json FILE]` lists the named logs and keeps the client out of
+the daily loop. Without a log in the URL it shows every log in the database
+with its run count, creation time, and graph fingerprint; a log in the URL
+narrows the listing to that one. `--delete` removes the log named in the URL
+and, through the schema's `ON DELETE CASCADE`, every run and transition row
+stored in it. The log must be named explicitly: a URL that merely omits the
+log would mean `default`, and that is refused, so a typo cannot delete the
+wrong log. `--delete --dry-run` prints what would be removed — the log, its
+database, and its run count — and stops before the delete, so a script can
+show the target to a person first; `--dry-run` without `--delete` is refused.
 `--transitions` switches the view to the visit and duration statistics.
 `--json FILE` writes the listing, the statistics, or the deleted name and its
-run count, for scripts.
+run count, for scripts; a dry run writes `"dry_run":true` with `log` and
+`runs` instead of `deleted`.
 
 Inspection (`report` only; §10.5):
 
@@ -1942,7 +1968,7 @@ number that starts again. The run verdict is the manager's word:
 fault, and crash counts, the wall-clock time, and the coverage figures.
 
 ```
-{"type":"header","format":"eggembt-log","version":1,"campaign":1,"tool":"v0.1.9","time":"2026-12-07T06:15:00Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'","notes":["Test Manager: Phase 7 complete."]}
+{"type":"header","format":"eggembt-log","version":1,"campaign":1,"tool":"v0.2.0","time":"2026-12-07T06:15:00Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'","notes":["Test Manager: Phase 7 complete."]}
 {"type":"run","campaign":1,"time":"2026-12-07T06:15:00Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","run":1,"outcome":"completed","verdict":"pass","detail":"good target marking 'done': the campaign ends here","events":1,"inputs":1,"dumps":0,"new_states":2,"new_edges":1,"duration_ms":20.483062,"budget_reached":false,"coverage_done":false,"stuck":false,"errors_reached":[],"milestones_reached":[],"fixed_disproved":[],"good_target":"done","notes":[],"command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'"}
 {"type":"campaign","campaign":1,"time":"2026-12-07T06:15:00Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","complete":true,"verdict":"complete","stop_reason":"the good target marking 'done' was reached","runs":1,"faults":0,"crashes":0,"fixed_disproved_count":0,"wall_ms":20.624148000000002,"coverage":{"states_known":2,"states_covered":2,"edges_known":1,"edges_covered":1,"transitions_total":1,"transitions_covered":1,"places_total":2,"places_covered":2},"warnings":[],"notes":["Test Manager: Phase 7 complete."],"command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'"}
 ```
@@ -2365,7 +2391,8 @@ log. The tracker ignores the note for tracking and replay; the file backend
 and the MariaDB backend both keep it with the event, and the full JSON of a
 run preserves it verbatim.
 
-`report --json FILE` writes `runs_replayed`, `coverage` and
+`report --json FILE` writes `runs_replayed`, `attempt`, `attempts`,
+`quiescence_checks`, `coverage` and
 `fixed_disproved`: the fixed claims the recorded spontaneous crashes
 refuted, with each run, transition, claim, and attribution (§6.7).
 
@@ -2596,7 +2623,7 @@ run log never records.
 | **run / campaign / round** | one encounter with the SUT / all runs of one invocation / one invocation (§4) |
 | **attempt (of a log)** | one campaign invocation's span in a run log, marked by a `session` line and named `campaign` in the campaign log; `report --attempt N` and `campaign-log --campaign N` select one (§8.3, §8.8, §10.7) |
 | **run log** | the record every run is appended to — a file or a named log in a MariaDB database; a session line opens each attempt, continued runs replay, and `report`, `compare`, and `logs` read it (§4, §7.3, §8.3, §10.7) |
-| **MariaDB run log** | the optional database backend: `mariadb://` URL, one `eggembt_logs` row per named log, one `eggembt_sessions` row per attempt, one `eggembt_runs` row per run with its attempt and full run JSON, and one `eggembt_transitions` row per run and transition for visit and duration statistics (§8.3) |
+| **MariaDB run log** | the optional database backend: `mariadb://` URL, one `eggembt_logs` row per named log with the schema version, one `eggembt_sessions` row per attempt with its quiescence timer, one `eggembt_runs` row per run with its attempt and full run JSON, and one `eggembt_transitions` row per run and transition for visit and duration statistics (§8.3) |
 | **firing interval (upper bound)** | the event-to-event time that carried a visit; includes transport and timer grain, so it bounds the firing time rather than sampling it (§8.3) |
 | **input-to-output interval** | the agent's capture of an input acknowledgement to its capture of the identifying output; excludes the transport to and from the tester (§8.3) |
 | **end-to-end interval** | the tester's send of an input to its processing of the identifying event; includes both transports (§8.3) |
