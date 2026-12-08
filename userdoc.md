@@ -1027,7 +1027,8 @@ chooses among the edges by a weight that mixes three things:
   weight carries its own novelty, `1/(1 + hits)` (0.01 when the edge is
   saturated), and an ant that reaches a state with an uncovered outgoing edge
   — or one that cannot be expanded within the round's budget — deposits 1.0
-  there and ends its walk, the deposit back-propagating along its way in;
+  there and ends its walk, the deposit back-propagating along its way in
+  (the amount is set by `--unexplored-attraction N`);
 - **offered versus taken** — one of Egge's open items, quoted verbatim:
 
   > Record how often each SUT move is offered versus taken, and feed it to the ants and the robustness estimate.
@@ -1048,6 +1049,15 @@ each when both exist), then draws from that pool in proportion to weight.
 Environment moves use the observed take rates in place of the formula, and
 the (marking, T-suffix) layer (§7.2) adds its pair channels to `attract` and
 `repel` for input edges. A round may expand at most 200 new states.
+
+The frontier deposit is 1.0 by default. `--unexplored-attraction N` sets it
+anywhere from 0 to 1000: a higher value makes the unresolved frontier
+compete more strongly with still-sought targets (which deposit 2.0) and
+milestones (1.5 per rank), so the ants spend more walks at the edge of the
+explored graph. The deposit is capped by `tauMax` 10 like every other one,
+so once a large value saturates the whole five-step back-propagation halo, a
+still larger one changes nothing. The console's `Guidance` block and the
+JSON report both name the effective value.
 
 What the ants find changes the landscape the next real run is steered by:
 
@@ -1263,14 +1273,39 @@ long run it is not: a run that makes 200 suggestions keeps only
 1000-state diamond, six runs of 200 events crash the SUT **three** times and
 cover 586 edges when the colony ages per suggestion; with
 `--evaporate-between-runs` they crash **twice**, keep four runs productive
-and cover **777** edges.
+and cover **777** edges. At 400 events the same direction holds in all
+three counts: per-suggestion aging gives three crashes, three long runs, and
+1,185 edges; boundary aging gives two crashes, four long runs, and
+1,568–1,573 edges. It is a contrast in crashes, productive runs, and
+coverage, not the same edge counts.
 
 A sweep of the rate itself (`journal.md` §31) finds the same outcome from 0.005
 to 0.10 per suggestion on this benchmark: the fork is reached only about
 five suggestions after the lesson is laid, so the short interval survives
 even a fast decay, and the pair layer plus the safe route's attract protect
 the choice twice. The per-suggestion default is on a plateau for this shape,
-not on a cliff; §12.3 explains the timing and what would move it.
+not on a cliff.
+
+The plateau ends when the interval grows. A 200-step corridor to the same
+fork (six runs of 500 events, the ring reduced to 200 positions to keep the
+experiment cheap) gives per-suggestion aging **five** crashes, one long run,
+and 500 edges, while boundary aging gives **two** crashes, two long runs,
+and 605 edges. Running the same corridor with a four-times slower
+per-suggestion repel rate (0.005 instead of 0.02) recovers the boundary
+result exactly — two crashes, two long runs, 605 edges — so the mechanism is
+retention, not the boundary rule itself.
+
+That answers the long-run question. For the default per-suggestion schedule,
+yes: a run that makes many suggestions needs a lower repel rate, because
+retention over `n` suggestions is `(1 - rate)^n` and the default 2 % leaves
+almost nothing of a lesson laid 1,500 suggestions earlier. For
+`--evaporate-between-runs`, no: the aging happens once per run, so the
+retention is 98 % regardless of the run's length. The trade-off moves to
+staleness, which is why the default stays per-suggestion: at equal runs,
+boundary aging was about 10 % behind vanilla on the repair-heavy
+long-running model (§12.3). Lowering the rate would carry the same risk.
+The question is not how long the run is but how far the decision is from
+the deposit and how likely the lesson is to be wrong.
 
 `--evaporate-between-runs` changes *when* the aging happens, not whether the
 ants walk: at every suggestion the ants still walk and still inspect the
@@ -1305,7 +1340,7 @@ install it — prerequisites, `cmake --install`, platform notes, troubleshooting
 ### 8.1 The commands
 
 ```
-eggembt v0.2.2 - model-based testing with Petri-net specifications
+eggembt v0.2.3 - model-based testing with Petri-net specifications
 
 Usage: eggembt <command> [options]
 
@@ -1487,7 +1522,7 @@ Timing:
 | option | default | meaning |
 |--------|---------|---------|
 | `--quiescence MS` | 500 | silence before the agent reports quiescence (§6.5) |
-| `--poll MS` | 20 | how long to wait for events per loop |
+| `--poll MS` | 20 | how long to wait for events per loop; lower values react sooner and fit more runs into a fixed budget, at a higher CPU cost (§8.5) |
 | `--idle-timeout MS` | 10000 | abort if the SUT is silent while it owes output |
 | `--ack-timeout MS` | 5000 | abort if an input is never acknowledged |
 | `--livelock-timeout MS` | 0 (off) | run-time livelock detection window (§6.6) |
@@ -1513,6 +1548,7 @@ Guidance (the ant colony, §7):
 |--------|---------|---------|
 | `--no-ants` | off | switch the colony off |
 | `--ant-seed N` | 1 | seed of the colony's walks |
+| `--unexplored-attraction N` | 1 | the ants' deposit on an unexplored marking or an uncovered edge; 0–1000, higher values push the campaign toward the unresolved frontier (§7.1) |
 | `--flat-catastrophe` | off | catastrophe deposits stay flat instead of growing with the way in |
 | `--tsuffix N` | 0 (off) | the (marking, T-suffix) pair layer; list length 0..8 (§7.2) |
 | `--restored-pheromones N` | 50 | percent of the earlier rounds' pheromone strength a continued campaign starts with (§7.3) |
@@ -1856,6 +1892,15 @@ coverage incomplete). And a budget does not pretend the campaign finished:
 default is 0 — no limit — so a campaign still stops on `--max-runs`,
 `--max-events` or completeness.
 
+**The polling interval.** `--poll MS` sets how long one turn of the run loop
+waits for events when none are queued (default 20 ms). It is a throughput
+parameter, not a modelling choice: a smaller value answers the SUT sooner and
+fits more runs into a fixed `--budget`, at a higher CPU cost. In the v0.1.6
+measurement `--poll 1` completed 13 % more runs in the same budget with an
+identical per-run path. The default stays 20 ms as the compromise; lower it
+when a fixed-time comparison is limited by reaction latency rather than by
+the SUT.
+
 ### 8.6 Exporting to standard PNML
 
 ```
@@ -1970,7 +2015,7 @@ number that starts again. The run verdict is the manager's word:
 fault, and crash counts, the wall-clock time, and the coverage figures.
 
 ```
-{"type":"header","format":"eggembt-log","version":1,"campaign":1,"tool":"v0.2.2","time":"2026-12-07T06:15:00Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'","notes":["Test Manager: Phase 7 complete."]}
+{"type":"header","format":"eggembt-log","version":1,"campaign":1,"tool":"v0.2.3","time":"2026-12-07T06:15:00Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'","notes":["Test Manager: Phase 7 complete."]}
 {"type":"run","campaign":1,"time":"2026-12-07T06:15:00Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","run":1,"outcome":"completed","verdict":"pass","detail":"good target marking 'done': the campaign ends here","events":1,"inputs":1,"dumps":0,"new_states":2,"new_edges":1,"duration_ms":20.483062,"budget_reached":false,"coverage_done":false,"stuck":false,"errors_reached":[],"milestones_reached":[],"fixed_disproved":[],"good_target":"done","notes":[],"command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'"}
 {"type":"campaign","campaign":1,"time":"2026-12-07T06:15:00Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","complete":true,"verdict":"complete","stop_reason":"the good target marking 'done' was reached","runs":1,"faults":0,"crashes":0,"fixed_disproved_count":0,"wall_ms":20.624148000000002,"coverage":{"states_known":2,"states_covered":2,"edges_known":1,"edges_covered":1,"transitions_total":1,"transitions_covered":1,"places_total":2,"places_covered":2},"warnings":[],"notes":["Test Manager: Phase 7 complete."],"command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'"}
 ```
@@ -2084,6 +2129,10 @@ summary names the count:
 ```
 Reusing pheromones from atm-old.jsonl: 2 of 4 run(s) replayed, 2 skipped
 ```
+
+With `--json FILE` the same outcome is machine-readable as
+`"reuse": {"log": "atm-old.jsonl", "replayed": 2, "skipped": 2, "total": 4}`.
+The object appears only when a reuse actually ran.
 
 The fingerprint is a structural verdict, not a semantic one. The replay is a
 second guard, and it is not a proof either. The ATM example shows both sides.
@@ -2233,6 +2282,7 @@ Guidance  ant colony: 9 round(s), 180 ant walk(s)
   post-mortems: on deviation none, on quiescence none, on livelock none
   catastrophes: priced by the way in; unpredictable transitions 0
   milestones: deposit 1.5 per rank; milestone transitions 0
+  unexplored territory: deposit 1 per frontier arrival
   strategy: goals balanced, errors balanced
   evaporation: per suggestion
   restored pheromones: 50%; merge evaporation: off; channels: good and bad
@@ -2299,12 +2349,13 @@ Time  campaign 25.5 ms, mean run 25.4 ms (longest 25.4 ms), 313.7 events/s
 `ant_seed`, `ants`, `ant_walks`, `ant_iterations`,
 `catastrophe_time_pricing`, `coverage_threshold`, `deadlock_policy`,
 `livelock_policy`, `satisfied_target_policy`, `dump_on_deviation`, `dump_on_quiescence`,
-`dump_on_livelock`, `tsuffix`, `restored_pheromones`, `merge_channels`,
-`crash_level`, `crash_attempts`, `crash_predictions`, `crash_kinds`,
-`coverage_curve`, `hook_timeout`,
+`dump_on_livelock`, `tsuffix`, `unexplored_attraction`, `restored_pheromones`,
+`merge_channels`, `crash_level`, `crash_attempts`, `crash_predictions`,
+`crash_kinds`, `coverage_curve`, `hook_timeout`,
 `hook_runs`, `strategy`, `evaporate_between_runs`,
 `evaporate_restored_pheromones`, `time_budget_ms`, `hunt_rare`,
-`rare_transitions`, `overlap`, `time`.
+`rare_transitions`, `overlap`, `time`, and, only after a successful
+`--reuse-log`, `reuse`.
 The metadata keys are always present, empty when the model does not declare
 them; `spec_name` repeats `model` so a reader needs no separate lookup. The
 `strategy` object names the effective priorities (`{"goals": "...",
@@ -2326,9 +2377,13 @@ spontaneous crash refuted, each `{transition, label?, fixed, references}`
 observed kind: `{kind, runs, first_run, last_run}`, with `unclassified` for
 a death the agent did not classify. `coverage_curve` is always present too:
 `{run, states, edges, transitions}` at the fixed checkpoints and at the
-final run, with cumulative first visits.
+final run, with cumulative first visits. `reuse` is the one conditional
+key: when `--reuse-log` ran, it carries `{log, replayed, skipped, total}`,
+the same counts as the console summary (§8.9), so a CI job needs neither
+the console nor the campaign note.
 The two guidance switches of the 17 November batch are always present,
-e.g. `"tsuffix": 0, "restored_pheromones": 50`, and so are the three crash keys
+e.g. `"tsuffix": 0, "restored_pheromones": 50`; `unexplored_attraction` is
+the ants' frontier deposit (§7.1); and so are the three crash keys
 (§6.11): the credibility level, the implicit give-up budget, and per entry
 its site, prediction, status, attempts, crashes, and dumps. The hooks keys (§9) are
 always present too: the synchronous bound `hook_timeout`, and `hook_runs`
@@ -2744,6 +2799,15 @@ So: **pheromones guided only by markings do not work when the good and the
 bad route share their recent history** — which is precisely the interesting
 case for a crash near the start of a run.
 
+The same saturation bounds the unresolved frontier's deposit. The ants'
+default is 1.0; `--unexplored-attraction N` can raise it to 1000, but 64,
+256, and 1000 produce the same campaign run for run on the long-running
+pipeline, because the five-step back-propagation halo is already at `tauMax`
+at every depth when N is 64. At equal runs, values 4 and 16 stay within
+about 1 % of the default, while 0 has about 28 % fewer markings and 25 %
+fewer edges at 200 runs. The default is the setting to keep; an exceptional
+value is not a tuning win.
+
 ### 12.2 The pair layer matches exactly, so it is only as good as the repetition
 
 The pair key is the marking plus the **complete** T-suffix list, element for
@@ -2795,9 +2859,21 @@ the fork is reached about five suggestions after the run starts, so only a
 short interval has to survive, and the pair repel plus the safe route's
 attract protect it twice. Aging between runs is still visibly better (2
 crashes, 4 productive runs, 777 edges), and the same rate × run length gives
-the same profile. The default is therefore on a plateau for this shape, not
-on a cliff; a model whose fork lies much deeper into a run is the case where
-the rate should be lowered or the boundary aging used.
+the same profile.
+
+The plateau was measured on the shallow fork, so v0.2.3 measured the deep
+case directly. With a 200-step corridor, six runs of 500 events, and the
+ring reduced to 200 positions, per-suggestion aging gives 5 crashes, 1 long
+run, and 500 covered edges; boundary aging gives 2 crashes, 2 long runs, and
+605 edges. A four-times slower per-suggestion rate (0.005) gives 2 crashes,
+2 long runs, and 605 edges — the boundary result. So a very long run does
+argue for a lower per-suggestion rate: the default is tuned for intervals of
+tens of suggestions, not hundreds. Boundary aging needs no such adjustment,
+because its retention is one rate step per run whatever the run length; its
+risk is the opposite one, a stale lesson steering a whole run. The
+long-running campaigns price that risk: at equal runs, boundary aging was
+about 10 % behind vanilla on the repair-heavy pipeline. Neither schedule is
+uniformly better; the interval and the staleness decide.
 
 ### 12.4 When the target and the catastrophe are indistinguishable
 
@@ -2963,6 +3039,10 @@ The practical reading:
   thousand events) rather than at either extreme, and measure your own
   model: the comparison is cheap to repeat with `--budget` and two values of
   `--max-events`.
+- Run length is the one lever that changes the *memory*, not only the setup
+  cost: with per-suggestion aging, a run of thousands of suggestions needs a
+  lower repellent rate, or `--evaporate-between-runs`, to keep a lesson
+  across the run (§12.3).
 
 ---
 

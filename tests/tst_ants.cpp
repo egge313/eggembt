@@ -419,6 +419,32 @@ static void testUnexploredTerritoryAttractsAndLazyExpansionIsBudgeted()
         CHECK(colony.stats().exhausted == 1 && colony.stats().foundUnexplored == 0);
         CHECK(rg.numExpanded() == 0);
     }
+    {   // the frontier deposit is the configurable amount (v0.2.3)
+        ReachabilityGraph rg(net);
+        const StateId start = rg.addInitial(0);
+        CoverageDb db(rg);
+        AntConfig cfg;
+        cfg.antsPerIteration = 1;
+        cfg.evaporationAttract = 0.0;
+        cfg.depositUnexplored = 7.5;
+        AntColony colony(rg, db, cfg);
+        colony.iterate({start});
+        CHECK(colony.stats().foundUnexplored == 1);
+        CHECK(near(colony.attract(0), 7.5));
+    }
+    {   // an exceptionally high amount is capped like every deposit
+        ReachabilityGraph rg(net);
+        const StateId start = rg.addInitial(0);
+        CoverageDb db(rg);
+        AntConfig cfg;
+        cfg.antsPerIteration = 1;
+        cfg.evaporationAttract = 0.0;
+        cfg.depositUnexplored = 1000.0;
+        AntColony colony(rg, db, cfg);
+        colony.iterate({start});
+        CHECK(colony.stats().foundUnexplored == 1);
+        CHECK(near(colony.attract(0), cfg.tauMax));
+    }
 }
 
 static void testSaturatedEdgesLoseTheirAttraction()

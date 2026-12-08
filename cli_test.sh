@@ -56,7 +56,7 @@ hasnt() { ! grep -q -- "$1" "$TMP/out" || fail "output unexpectedly has \"$1\"";
 
 begin version
 # DeepSeek V4.1 Flash: the version follows the git branch (doku section 20).
-run 0 "$EGGEMBT" version && has "^eggembt v0[.]2[.]2$"
+run 0 "$EGGEMBT" version && has "^eggembt v0[.]2[.]3$"
 
 # GLM-5.3-Flash: the credits, byte for byte as Egge asked for them.
 begin credits
@@ -300,6 +300,23 @@ grep -q '"catastrophe_time_pricing":false' "$TMP/flat.json" \
     || fail "json does not report the switched-off catastrophe pricing"
 grep -q '"catastrophe_time_pricing":true' "$TMP/r.json" \
     || fail "json does not report the default catastrophe pricing"
+
+begin unexplored-attraction
+# DeepSeek V4.1 Flash: the ants' deposit on the unresolved coverage frontier
+# (v0.2.3) is a guidance switch with a default of 1.0; it appears beside the
+# milestone deposit on the console and as unexplored_attraction in the JSON.
+grep -q '"unexplored_attraction":1' "$TMP/r.json" \
+    || fail "json does not report the default unexplored attraction"
+run 0 "$EGGEMBT" run "$DRINKS" --simulate --quiescence 40 --unexplored-attraction 7.5 --no-color \
+    && has "unexplored territory: deposit 7.5 per frontier arrival"
+run 0 "$EGGEMBT" run "$DRINKS" --simulate --quiescence 40 --unexplored-attraction 7.5 --quiet \
+    --json "$TMP/ua.json"
+grep -q '"unexplored_attraction":7.5' "$TMP/ua.json" \
+    || fail "json does not report the unexplored attraction"
+run 2 "$EGGEMBT" run "$DRINKS" --simulate --unexplored-attraction -1 \
+    && has "unexplored-attraction needs a number from 0 to 1000"
+run 2 "$EGGEMBT" run "$DRINKS" --simulate --unexplored-attraction 1001 \
+    && has "unexplored-attraction needs a number from 0 to 1000"
 
 begin strategy
 # DeepSeek V4.1 Flash: the testing strategy (doku section 27). The model
@@ -615,11 +632,11 @@ run 0 "$EGGEMBT" compare "$ELEVATOR" "$TMP/cmp-a.jsonl" "$TMP/cmp-b.jsonl" --no-
     --json "$TMP/cmp.json" \
     && has "Overlap" && has "run against run" && has "transition overlap" \
     && has "Timing split" && has "in-out" && has "e2e" \
-    && has "tool v0.2.2" && has "command eggembt campaign"
+    && has "tool v0.2.3" && has "command eggembt campaign"
 grep -q '^group,i,j,transitions,states,edges' "$TMP/ov.csv" || fail "csv lacks its header"
 grep -q '^cross,0,0,' "$TMP/ov.csv" || fail "csv lacks cross rows"
 grep -q '^within-a,0,1,' "$TMP/ov.csv" || fail "csv lacks within rows"
-grep -q '"tool":"v0.2.2","command":"eggembt campaign' "$TMP/cmp.json" \
+grep -q '"tool":"v0.2.3","command":"eggembt campaign' "$TMP/cmp.json" \
     || fail "compare json lacks the session metadata"
 grep -q '"timing":{"upper":{"measured":[1-9]' "$TMP/cmp.json" \
     || fail "compare json lacks the timing split"
@@ -1191,8 +1208,18 @@ rm -f "$TMP/specs/old-runs.jsonl"
 run 0 "$EGGEMBT" run "$TMP/specs/old.json" --simulate --quiescence 40 --log "$TMP/specs/old-runs.jsonl" --quiet
 run 0 "$EGGEMBT" run "$TMP/specs/new.json" --simulate --quiescence 40 \
     --previous "$TMP/specs/old.json" --reuse-log "$TMP/specs/old-runs.jsonl" --no-color \
+    --json "$TMP/specs/reuse.json" \
     && has "reachability graph: unchanged" && has "Reusing pheromones" && has "replayed" \
     && has "good target marking 'done'"
+# DeepSeek V4.1 Flash: the same counts are machine-readable (v0.2.3).
+grep -q '"reuse":{"log":"[^"]*","replayed":1,"skipped":0,"total":1}' "$TMP/specs/reuse.json" \
+    || fail "json does not report the reuse outcome"
+# DeepSeek V4.1 Flash: the same declared version on both sides is a warning,
+# not an error (v0.2.3; TODO-suggestions-by-AI item 7).
+run 0 "$EGGEMBT" run "$TMP/specs/new.json" --simulate --quiescence 40 \
+    --previous "$TMP/specs/new.json" --no-color \
+    && has "warning" && has "the specification version did not change" \
+    && has "both say \"2.0\""
 # A structural change still runs; the old run is skipped, not trusted.
 cat >"$TMP/specs/structural.json" <<'EOF'
 {"version":1,"name":"evolving","spec_version":"3.0","sut_version":"sut-3",

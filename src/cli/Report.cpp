@@ -936,7 +936,8 @@ JsonValue coverageJson(const Net &net, const CoverageDb &db, bool elements)
 }
 
 JsonValue campaignJson(const Net &net, const Session &session, const CampaignReport &report,
-                       bool coverageElements)
+                       bool coverageElements,
+                       const std::optional<SessionConfig::ReuseInfo> &reuse)
 {
     JsonValue o = JsonValue::object();
     o.set("model", JsonValue::string(net.name));
@@ -1105,6 +1106,10 @@ JsonValue campaignJson(const Net &net, const Session &session, const CampaignRep
     // lists, 0 when the layer is off; always emitted so the schema does not
     // depend on the setting.
     o.set("tsuffix", JsonValue::number(static_cast<double>(cfg.ants.tsuffixLength)));
+    // DeepSeek V4.1 Flash: the ants' deposit on an unexplored marking or an
+    // uncovered edge (v0.2.3), always emitted so the report says how strongly
+    // the campaign was pushed toward the unresolved coverage frontier.
+    o.set("unexplored_attraction", JsonValue::number(cfg.ants.depositUnexplored));
     // GLM-5.3-Flash: how much of the earlier rounds' pheromone teaching a
     // continued campaign starts with, in percent (doku section 16).
     o.set("restored_pheromones", JsonValue::number(static_cast<double>(cfg.restoredPheromonePercent)));
@@ -1116,6 +1121,17 @@ JsonValue campaignJson(const Net &net, const Session &session, const CampaignRep
     o.set("merge_channels", JsonValue::string(cfg.restoreAttract && cfg.restoreRepel
                                                   ? "good-and-bad"
                                                   : cfg.restoreAttract ? "good-only" : "bad-only"));
+    // DeepSeek V4.1 Flash: the structured outcome of --reuse-log (v0.2.3).
+    // Emitted only when this run reused an older campaign; the console and the
+    // campaign note carry the same counts for a human.
+    if (reuse) {
+        JsonValue reuseJson = JsonValue::object();
+        reuseJson.set("log", JsonValue::string(reuse->log));
+        reuseJson.set("replayed", JsonValue::number(static_cast<double>(reuse->replayed)));
+        reuseJson.set("skipped", JsonValue::number(static_cast<double>(reuse->skipped)));
+        reuseJson.set("total", JsonValue::number(static_cast<double>(reuse->total)));
+        o.set("reuse", reuseJson);
+    }
 
     // GLM-5.3-Flash: the crash predictions of the model and their reproduction
     // experiments (doku section 17), plus the two knobs so a campaign can be

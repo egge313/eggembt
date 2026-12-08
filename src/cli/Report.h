@@ -8,6 +8,7 @@
 #include "io/RunLogIO.h"
 #include "model/NetDiff.h"
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -91,7 +92,8 @@ pn::JsonValue coverageJson(const pn::Net &net, const pn::CoverageDb &db, bool el
 pn::JsonValue crashKindsJson(const pn::CoverageDb &db);
 pn::JsonValue coverageCurveJson(const pn::CoverageDb &db);
 pn::JsonValue campaignJson(const pn::Net &net, const pn::Session &session, const pn::CampaignReport &report,
-                           bool coverageElements = false);
+                           bool coverageElements = false,
+                           const std::optional<pn::SessionConfig::ReuseInfo> &reuse = std::nullopt);
 
 // DeepSeek V4.1 Flash: the colony's pheromone, keyed readably (doku section 21):
 // per edge the source and target markings, the transition, attract, repel and

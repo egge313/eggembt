@@ -5020,3 +5020,180 @@ batch and the fault's run number.
 
 Egge's review, commit, and push. The tracked changes are staged; the untracked
 backup files, the lock file, `publication/svg-inkscape/`, and `temp/` are not.
+
+## 61. Update: 8 December 2026 (DeepSeek V4.1 Flash)
+
+`TODO.md` set five tasks for `v0.2.3`: choose three more suggestions from
+`TODO-suggestions-by-AI.md`, explain the publication's 400-event sentence,
+say what model difference would make `--evaporate-between-runs` shine
+brighter, decide whether very long runs need a lower evaporation rate, and
+run the long-running model with an exceptionally high attraction for
+unresolved markings. The three suggestions selected were the machine-readable
+reuse counts, the `--poll` throughput documentation, and the unchanged-version
+warning test. All five items are answered below; the code, the tests, the
+manual, and the publication carry the result.
+
+### The three suggestions
+
+**Reuse counts in the campaign JSON.** `run --json FILE` now carries a
+conditional `reuse` object when `--reuse-log` replayed an older campaign:
+
+```
+"reuse": {"log": "atm-old.jsonl", "replayed": 2, "skipped": 2, "total": 4}
+```
+
+The counts are the same ones the console summary and the campaign note carry.
+`SessionConfig::ReuseInfo` holds them, but the session does not: a Session
+copies its configuration at construction and the reuse happens after that,
+so storing the object in the config would either freeze an empty value or
+break the session's "the config never changes" rule. `campaignJson` therefore
+takes the optional `ReuseInfo` beside the `Session`; it is report provenance,
+not steering. The `diff-and-reuse` CLI scenario writes the JSON and checks
+the object.
+
+**`--poll` as a throughput parameter.** `help campaign` now says that lower
+polling values react sooner and fit more runs into a fixed budget at a higher
+CPU cost; the option table and §8.5 of the manual repeat the trade-off and
+the v0.1.6 measurement (`--poll 1` completed 13 % more runs in the same
+budget with an identical per-run path). The default stays 20 ms. No summary
+line for the mean wait was added: the existing events-per-second figure and
+the equal-run curve answer the question the suggestion was aimed at, without
+instrumenting every wait.
+
+**The unchanged-version warning.** The warning already existed in
+`runCommand`: when both sides declare the same non-empty `spec_version`,
+`run --previous` prints `the specification version did not change` to
+standard error. The `diff-and-reuse` scenario now runs the new specification
+against itself and asserts the warning and the quoted `"2.0"`. It is a
+warning, not an error; the exit code stays 0.
+
+### The 400-event sentence
+
+The publication said "the same contrast held at 400 events" without saying
+which counts were compared. The 400-event test now records all three counts:
+with graph seed 7 and six runs, the default per-suggestion schedule gives
+three crashes, three long runs, and 1,185 edges on both seeds 1 and 2;
+`--evaporate-between-runs` gives two crashes, four long runs, and 1,568
+(seed 1) or 1,573 (seed 2) edges. The first sentence's 586 is the vanilla
+per-suggestion campaign at 200 events (seeds 1 and 3 give 586, seed 2 gives
+585); 777 is the boundary variant. "The same contrast" means the same
+direction in all three counts: fewer crashes, more long runs, and more
+coverage. The publication now says so and names the 400-event counts.
+
+### What would make boundary evaporation shine brighter
+
+The advantage of `--evaporate-between-runs` is retention over the interval
+between the deposit and the decision. The five-step fork is a short interval:
+the lesson is laid at the end of a run and the fork is reached about five
+suggestions into the next one, so even a 10 % per-suggestion rate leaves
+enough. A deep corridor lengthens that interval without changing the choice.
+`makeDiamondNet()` now takes the corridor depth as a parameter;
+`deepCorridorMakesBoundaryEvaporationMatter` sweeps 5, 25, 50, 100, and 200
+steps with six runs of 500 events and the ring reduced to 200 positions:
+
+```
+corridor   per-suggestion            between runs
+    5      crashes 2 long 1  410      crashes 2 long 1  410
+   25      crashes 2 long 1  430      crashes 2 long 1  430
+   50      crashes 2 long 1  455      crashes 2 long 1  455
+  100      crashes 5 long 1  498      crashes 2 long 1  505
+  200      crashes 5 long 1  500      crashes 2 long 2  605
+```
+
+The schedules coincide up to 50 steps and separate at 100. At 200 steps the
+rate sweep gives the mechanism: the default per-suggestion repel rate 0.02
+gives 5 crashes, 1 long run, and 500 edges; a four-times slower 0.005 gives
+2 crashes, 2 long runs, and 605 edges, exactly the boundary result; 0.001 and
+0.0002 do not improve on it. So the boundary schedule shines brightest when
+a lesson must survive hundreds of suggestions before the next decision — a
+deep corridor, a long prelude, a crash at the end of one run needed after a
+long path in the next — and when the same decision recurs across runs. It
+loses its advantage when the model's lessons go stale within a run, which is
+the long-running pipeline's repair-branch case.
+
+### Do very long runs need lower evaporation?
+
+For the default per-suggestion schedule, yes, in that regime. Retention over
+`n` suggestions is `(1 - rate)^n`; at the default 0.02 a 1,500-suggestion run
+keeps about 7e-14 of a repel lesson, and the 200-step experiment already
+loses it. The 0.005 run restores it. For `--evaporate-between-runs`, no: the
+aging happens once per run, so retention is 0.98 whatever the run length.
+The trade-off moves to staleness: the boundary schedule kept a wrong lesson
+intact for the whole run and was about 10 % behind vanilla at equal runs on
+the repair-heavy pipeline. Lowering the per-suggestion rate carries the same
+risk. The useful question is the distance from the deposit to the decision
+and the chance that the lesson is wrong, not the run length by itself.
+
+### Exceptionally high frontier attraction
+
+The unresolved-marking attraction is `AntConfig::depositUnexplored`, already
+1.0 in the arrival rule but not reachable from the command line. Rather than
+copy the 51 KB long-running model into a second file (the two copies would
+drift), v0.2.3 exposes it as a campaign switch:
+
+```
+--unexplored-attraction N    0..1000, default 1.0
+```
+
+`N` scales both unexplored deposits of the arrival rule: the unexpanded
+marking when the round's expansion budget is spent, and the marking with an
+uncovered outgoing edge. The deposit is capped by `tauMax` 10 and
+back-propagates like every other one. The console's `Guidance` block prints
+`unexplored territory: deposit N per frontier arrival`; the JSON always
+carries `unexplored_attraction`.
+
+The unit test `unexploredTerritoryAttractsAndLazyExpansionIsBudgeted` now also
+checks a deposit of 7.5 and the cap at 1000. The CLI scenario
+`unexplored-attraction` checks the default 1 in the JSON, the console and
+JSON for 7.5, and the range errors for -1 and 1001.
+
+The long-running experiment used `contrib/long-running.json` unchanged, the
+`both-fixed` agent, `--goal-priority coverage`, `--quiescence 40`,
+`--budget 120s`, `--max-runs 800`, and values 0, 1, 4, 16, 64, 256, and
+1000, one campaign after another. The equal-run counts:
+
+```
+ N     runs  final markings/edges   50 runs        100 runs       200 runs
+ 0      295  5,376/6,256           1,285/1,431    2,268/2,564    3,935/4,531
+ 1      245  6,278/7,007           1,913/2,059    3,250/3,546    5,438/6,034
+ 4      244  6,200/6,925           1,903/2,049    3,240/3,536    5,380/5,976
+16      237  6,113/6,817           1,909/2,055    3,261/3,557    5,420/6,016
+64      225  5,889/6,558           1,913/2,059    3,265/3,561    5,417/6,013
+256     232  6,000/6,689           1,913/2,059    3,265/3,561    5,417/6,013
+1000    233  6,041/6,735           1,913/2,059    3,265/3,561    5,417/6,013
+```
+
+The default row reproduces the 480-second campaign's vanilla equal-run counts
+exactly at 50 and 100 runs, so the trajectory is the same even though this
+machine completes many more runs in 120 seconds. The wall-clock run counts
+and event rates are load-dependent and are not compared.
+
+The result is a contrast between zero and any positive value, not a gradient.
+Zero completes the most runs because each is shorter, but reaches 30 % fewer
+markings at 100 runs and 28 % fewer markings (25 % fewer edges) at 200.
+Values 4 and 16 are within about 1 % of the
+default at equal runs, close to the seed spread. The 64, 256, and 1000
+campaigns are identical run for run through 224 runs: with a five-step
+back-propagation halo, 64 * 0.7^4 is already above the cap, so every edge of
+the halo is at `tauMax` and the larger values cannot change the field. An
+exceptionally high attraction is therefore not a tuning win on this model;
+the default 1.0 already gives the frontier the signal it needs.
+
+### Tests, version, and build
+
+`src/Version.h` and the living references name `v0.2.3`; `README.md`,
+`INSTALL.md`, `userdoc.md`, `cli_test.sh`, the publication source and README,
+and the campaign-log sample carry the number. The publication is 53 pages
+(was 52) and was rebuilt with TeX Live on 8 December 2026. Appendix II is
+untouched.
+
+The suite is 21 CTest entries: 345 unit tests, 62 CLI scenarios, and 16
+MariaDB checks; `ctest --test-dir build --output-on-failure` passed 21/21.
+`tst_pheromone` gained the 400-event contrast, the corridor sweep, and the
+rate sweep; `tst_ants` gained the deposit and cap assertions. The full build
+and all tests passed after the publication edit.
+
+### What remains
+
+Egge's review, commit, and push. The tracked changes are staged; the untracked
+backup files, the lock file, `publication/svg-inkscape/`, and `temp/` are not.

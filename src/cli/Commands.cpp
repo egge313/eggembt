@@ -648,7 +648,9 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             << "    --livelock-min-events N  default 3\n"
             << "    --idle-timeout MS     abort a run if the SUT is silent while it owes output (default 10000)\n"
             << "    --ack-timeout MS      abort if an input is never reported back (default 5000)\n"
-            << "    --poll MS             how long to wait for events per loop (default 20)\n"
+            << "    --poll MS             how long to wait for events per loop (default 20);\n"
+            << "                          lower values react sooner and fit more runs into a\n"
+            << "                          fixed budget, at a higher CPU cost\n"
             << "    --threshold N         visits after which a state/edge counts as covered (default 1)\n"
             << "    --initial NAME        start only from this initial marking; repeatable\n"
             // GLM-5.3-Flash: seed for the suggester's tie-breaks.
@@ -656,6 +658,10 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             << "                          deterministic order, the same seed reproduces a campaign\n"
             << "    --no-ants             no ant-colony guidance\n"
             << "    --ant-seed N          seed of the ants' random choices\n"
+            << "    --unexplored-attraction N  the ants' deposit when they reach an\n"
+            << "                          unexplored marking or an uncovered edge (default\n"
+            << "                          1.0); higher values push the campaign toward the\n"
+            << "                          unresolved coverage frontier\n"
             // GLM-5.3-Flash: switch the time-priced catastrophe pheromones off.
             << "    --flat-catastrophe    catastrophe pheromones stay flat instead of growing with the\n"
             << "                          way into the error state (the wall-clock pricing)\n"
@@ -2379,7 +2385,8 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
                        "merge-good-only", "merge-bad-only"});  // DeepSeek V4.1 Flash
     spec.valued.insert({"agent", "connect", "listen", "accept-timeout", "hello-timeout", "max-runs", "max-events",
                         "quiescence", "livelock-timeout", "livelock-min-events", "idle-timeout", "ack-timeout", "poll",
-                        "threshold", "initial", "seed", "ant-seed", "max-states", "deadlock-policy", "livelock-policy",
+                        "threshold", "initial", "seed", "ant-seed", "unexplored-attraction", "max-states",
+                        "deadlock-policy", "livelock-policy",
                         "satisfied-target-policy",  // DeepSeek V4.1 Flash: the phase veto (doku section 28)
                         "dump-on-deviation", "dump-on-quiescence", "dump-on-deadlock", "dump-on-livelock",
                         "log", "json",
@@ -2428,6 +2435,7 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
               acceptTimeout = 60, seed = 0, tsuffix = 0, restoredPheromones = 50, crashAttempts = 6,
               hookTimeout = 60;  // GLM-5.3-Flash: synchronous command hooks
     double crashLevel = 0.95;  // GLM-5.3-Flash
+    double unexploredAttraction = 1.0;  // DeepSeek V4.1 Flash: the ants' frontier deposit
     bool ok = args.getInt("max-runs", maxRuns, 1, 100000000, &error) &&
               args.getInt("max-events", maxEvents, 1, 1000000000, &error) &&
               args.getInt("quiescence", quiescence, 1, 3600000, &error) &&
@@ -2445,6 +2453,7 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
               args.getInt("tsuffix", tsuffix, 0, 8, &error) &&  // GLM-5.3-Flash
               args.getInt("restored-pheromones", restoredPheromones, 0, 100, &error) &&  // GLM-5.3-Flash
               args.getDouble("crash-level", crashLevel, 0.5, 1.0, &error) &&  // GLM-5.3-Flash
+              args.getDouble("unexplored-attraction", unexploredAttraction, 0.0, 1000.0, &error) &&
               args.getInt("crash-attempts", crashAttempts, 1, 1000000, &error) &&  // GLM-5.3-Flash
               args.getInt("hook-timeout", hookTimeout, 1, 3600, &error);  // GLM-5.3-Flash
     if (!ok)
@@ -2469,6 +2478,9 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
     // switches it off; N > 0 makes the (marking, T-suffix) pairs a finer
     // pheromone basis beside the edge channels.
     cfg.ants.tsuffixLength = static_cast<std::size_t>(tsuffix);
+    // DeepSeek V4.1 Flash: how loudly an ant advertises an unresolved piece
+    // of coverage -- an unexplored marking or an uncovered edge (v0.2.3).
+    cfg.ants.depositUnexplored = unexploredAttraction;
     // GLM-5.3-Flash: how much of the inherited pheromone teaching a continued
     // campaign starts with (doku section 16). 100 keeps the old full
     // strength, 0 ignores it; the merge of the earlier runs is unchanged.
@@ -2639,6 +2651,9 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
     };
 
     Session session(net, cfg);
+    // DeepSeek V4.1 Flash: the reuse outcome is provenance for the report, not
+    // steering for the session, so it travels beside the session (v0.2.3).
+    std::optional<SessionConfig::ReuseInfo> reuseInfo;
 
     // DeepSeek V4.1 Flash: compare with the previous specification and reuse
     // its pheromone (doku section 43). The old runs go first, so the current
@@ -2691,6 +2706,15 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
                                 << " no longer fits the model and teaches nothing: " << r.error << "\n";
                 }
             }
+            // DeepSeek V4.1 Flash: the same counts in the machine-readable
+            // report (v0.2.3), so a CI job needs neither the console nor the
+            // campaign note.
+            SessionConfig::ReuseInfo reuse;
+            reuse.log = reuseDisplay;
+            reuse.replayed = replayed;
+            reuse.skipped = skipped;
+            reuse.total = oldLog.contents.runs.size();
+            reuseInfo = reuse;
             if (!log.quiet) {
                 log.out << "Reusing pheromones from " << reuseDisplay << ": " << replayed << " of "
                         << oldLog.contents.runs.size() << " run(s) replayed";
@@ -2880,6 +2904,10 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
             ++milestoneCount;
     log.out << "  milestones: deposit " << sessionCfg.ants.depositMilestone
             << " per rank; milestone transitions " << milestoneCount << "\n";
+    // DeepSeek V4.1 Flash: how loudly an ant advertises an unresolved piece of
+    // coverage (v0.2.3). Same words and order as in the --json report.
+    log.out << "  unexplored territory: deposit " << sessionCfg.ants.depositUnexplored
+            << " per frontier arrival\n";
 
     // DeepSeek V4.1 Flash: the effective testing strategy and the evaporation
     // boundary (doku section 27), so a campaign's console says how it was
@@ -2955,7 +2983,8 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
 
     if (args.given("json")) {
         std::ofstream f(args.get("json"));
-        f << campaignJson(net, session, report, args.has("coverage-elements")).dump() << "\n";
+        f << campaignJson(net, session, report, args.has("coverage-elements"), reuseInfo).dump()
+          << "\n";
         if (!f)
             log.err << prefix << "cannot write " << args.get("json") << "\n";
     }

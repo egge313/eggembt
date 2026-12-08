@@ -196,6 +196,18 @@ struct SessionConfig {
     bool restoreAttract = true;
     bool restoreRepel = true;
 
+    // DeepSeek V4.1 Flash: the machine-readable outcome of --reuse-log, so a
+    // CI job does not have to parse the console or the campaign note. It is a
+    // type on SessionConfig but not a member: it is report provenance, not a
+    // steering switch, and the session's config never changes after
+    // construction.
+    struct ReuseInfo {
+        std::string log;
+        std::size_t replayed = 0;
+        std::size_t skipped = 0;
+        std::size_t total = 0;
+    };
+
     std::chrono::milliseconds poll{20};                  // how long to wait for events per loop
     std::chrono::milliseconds idleTimeout{10000};        // no event while waiting: abort (0: never)
     std::chrono::milliseconds stimulusAckTimeout{5000};  // an input never reported back: abort (0: never)

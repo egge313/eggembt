@@ -107,6 +107,13 @@
 // the cumulative equal-run coverage curve, and `compare`'s side-by-side
 // timing split with the agent's command line; the MariaDB password is
 // redacted from every recorded command line (journal §60).
+//
+// v0.2.3 (8 December 2026): the machine-readable reuse counts in the campaign
+// JSON, the `--poll` throughput trade-off in help and the manual, the
+// unchanged-version warning in the CLI tests, `--unexplored-attraction` for
+// the unresolved coverage frontier, and the experiments behind the
+// publication's 400-event contrast, deep-corridor and long-run evaporation
+// answers (journal §61).
 #pragma once
 
-#define EGGEMBT_VERSION "v0.2.2"
+#define EGGEMBT_VERSION "v0.2.3"

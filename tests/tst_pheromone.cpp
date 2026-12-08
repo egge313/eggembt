@@ -177,24 +177,26 @@ private:
 // Behind B lies the region (a ring with a skip edge), the part of the model
 // the campaign has to cover. Every run starts in the corridor, so every run
 // faces the same fork with the same memory.
-Net makeDiamondNet(int region, std::uint64_t graphSeed)
+Net makeDiamondNet(int region, std::uint64_t graphSeed, int corridorSteps = 5)
 {
     NetBuilder b("pheromone-benchmark");
     std::vector<PlaceIndex> corridor;
-    for (int i = 0; i < 5; ++i)
+    for (int i = 0; i < corridorSteps; ++i)
         corridor.push_back(b.place("p" + std::to_string(i)));
     const auto fork = b.place("F");
     const auto safeWay = b.place("C");
     const auto inner = b.place("B");
 
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < corridorSteps - 1; ++i) {
         const auto t = b.transition("corr" + std::to_string(i), TransitionKind::Controllable,
                                     "corr" + std::to_string(i));
         b.input(corridor[static_cast<std::size_t>(i)], t)
             .output(t, corridor[static_cast<std::size_t>(i) + 1]);
     }
-    const auto last = b.transition("corr4", TransitionKind::Controllable, "corr4");
-    b.input(corridor[4], last).output(last, fork);
+    const auto last = b.transition("corr" + std::to_string(corridorSteps - 1),
+                                   TransitionKind::Controllable,
+                                   "corr" + std::to_string(corridorSteps - 1));
+    b.input(corridor[static_cast<std::size_t>(corridorSteps - 1)], last).output(last, fork);
 
     const auto mine = b.transition("mine", TransitionKind::Controllable, "mine");
     b.input(fork, mine).output(mine, inner);
@@ -398,6 +400,106 @@ void testEvaporationBetweenRunsKeepsProgress()
     }
 }
 
+// DeepSeek V4.1 Flash: the publication says "the same contrast held at 400
+// events" without naming which parts of the contrast. Run the longer budget
+// and record the crash, long-run, and coverage counts, so the sentence can be
+// precise (v0.2.3). The structural relations are asserted, not just printed.
+void testEvaporationContrastAtFourHundredEvents()
+{
+    constexpr int kRegion = 1000;
+    constexpr int kMaxEvents = 400;
+    constexpr int kMaxRuns = 6;
+    constexpr std::uint64_t kGraphSeed = 7;
+    const Net net = makeDiamondNet(kRegion, kGraphSeed);
+
+    std::printf("evaporation at 400 events: %d runs, graph seed %llu\n", kMaxRuns,
+                (unsigned long long)kGraphSeed);
+    for (std::uint64_t seed : {1ull, 2ull}) {
+        const Guidance perSuggestion{true, 4, "per-suggestion", false};
+        const Guidance betweenRuns{true, 4, "between runs", true};
+        const Outcome per = runCampaign(net, perSuggestion, seed, kMaxEvents, kMaxRuns);
+        const Outcome between = runCampaign(net, betweenRuns, seed, kMaxEvents, kMaxRuns);
+        std::printf("  seed %llu per-suggestion: crashes %zu long %zu covered %zu stimuli %zu\n",
+                    (unsigned long long)seed, per.crashes, per.longRuns, per.covered, per.stimuli);
+        std::printf("  seed %llu between runs:   crashes %zu long %zu covered %zu stimuli %zu\n",
+                    (unsigned long long)seed, between.crashes, between.longRuns, between.covered,
+                    between.stimuli);
+
+        CHECK(between.crashes <= per.crashes);
+        CHECK(between.longRuns >= per.longRuns);
+        CHECK(between.covered > per.covered + 100);
+    }
+}
+
+// DeepSeek V4.1 Flash: what would make --evaporate-between-runs shine more
+// brightly than on the shallow fork? The lesson is laid at the end of a run
+// and must survive until the next run reaches the fork. On the five-step
+// corridor that interval is about five suggestions, so even a fast decay
+// keeps most of the lesson. A deep corridor lengthens the interval without
+// changing anything else about the choice; this test measures the two aging
+// schedules there (v0.2.3). The region is smaller so the experiment stays
+// cheap; the fork, not the ring size, is the subject.
+void testDeepCorridorMakesBoundaryEvaporationMatter()
+{
+    constexpr int kRegion = 200;
+    constexpr int kMaxEvents = 500;
+    constexpr int kMaxRuns = 6;
+    constexpr std::uint64_t kGraphSeed = 7;
+    constexpr std::uint64_t kSeed = 1;
+    constexpr int kDeepCorridor = 200;
+    const Guidance perSuggestion{true, 4, "per-suggestion", false};
+    const Guidance betweenRuns{true, 4, "between runs", true};
+
+    std::printf("corridor depth: %d runs of %d events, region %d\n", kMaxRuns, kMaxEvents,
+                kRegion);
+    Outcome perAt200;
+    Outcome betweenAt200;
+    for (int corridorSteps : {5, 25, 50, 100, kDeepCorridor}) {
+        const Net net = makeDiamondNet(kRegion, kGraphSeed, corridorSteps);
+        const Outcome per = runCampaign(net, perSuggestion, kSeed, kMaxEvents, kMaxRuns);
+        const Outcome between = runCampaign(net, betweenRuns, kSeed, kMaxEvents, kMaxRuns);
+        std::printf("  %3d steps: per crashes %zu long %zu covered %zu stimuli %zu; "
+                    "between crashes %zu long %zu covered %zu stimuli %zu\n",
+                    corridorSteps, per.crashes, per.longRuns, per.covered, per.stimuli,
+                    between.crashes, between.longRuns, between.covered, between.stimuli);
+        if (corridorSteps == kDeepCorridor) {
+            perAt200 = per;
+            betweenAt200 = between;
+        }
+    }
+
+    // DeepSeek V4.1 Flash: would a lower evaporation rate rescue the
+    // per-suggestion schedule on a long run? The rate is not a CLI knob, but
+    // the engine's configuration exposes it and the question is the scaling
+    // law, not the user interface. A slower decay should retain more of the
+    // lesson across the deep corridor.
+    Outcome perSlow;
+    std::printf("  rate sweep at %d steps, per suggestion:\n", kDeepCorridor);
+    for (double rate : {0.02, 0.005, 0.001, 0.0002}) {
+        Guidance g = perSuggestion;
+        g.evaporationRepel = rate;
+        const Net net = makeDiamondNet(kRegion, kGraphSeed, kDeepCorridor);
+        const Outcome o = runCampaign(net, g, kSeed, kMaxEvents, kMaxRuns);
+        std::printf("    repel %g: crashes %zu long %zu covered %zu stimuli %zu\n", rate,
+                    o.crashes, o.longRuns, o.covered, o.stimuli);
+        if (rate == 0.005)
+            perSlow = o;
+    }
+
+    // DeepSeek V4.1 Flash: the long interval is the difference. The boundary
+    // schedule keeps the lesson; per-suggestion aging has almost nothing left
+    // when the next run reaches the fork. The exact counts are recorded in the
+    // journal; these relations are the claim.
+    CHECK(betweenAt200.crashes < perAt200.crashes);
+    CHECK(betweenAt200.longRuns > perAt200.longRuns);
+    CHECK(betweenAt200.covered > perAt200.covered);
+    // Four times slower per-suggestion aging recovers the boundary result on
+    // this interval: the mechanism is retention, not the boundary itself.
+    CHECK(perSlow.crashes <= betweenAt200.crashes);
+    CHECK(perSlow.longRuns >= betweenAt200.longRuns);
+    CHECK(perSlow.covered + 5 >= betweenAt200.covered);
+}
+
 // DeepSeek V4.1 Flash: the evaporation sweep (doku section 31). The endpoints
 // were pinned above (2 % per suggestion, 2 % per run); this one moves the
 // parameters gradually and records what the benchmark actually does.
@@ -579,6 +681,10 @@ int main()
         {"thePheromonesKeepTheCampaignOffACrashingShortcut",
          testThePheromonesKeepTheCampaignOffACrashingShortcut},
         {"evaporationBetweenRunsKeepsProgress", testEvaporationBetweenRunsKeepsProgress},  // DeepSeek V4.1 Flash
+        {"evaporationContrastAtFourHundredEvents",
+         testEvaporationContrastAtFourHundredEvents},  // DeepSeek V4.1 Flash
+        {"deepCorridorMakesBoundaryEvaporationMatter",
+         testDeepCorridorMakesBoundaryEvaporationMatter},  // DeepSeek V4.1 Flash
         {"evaporationParametersSitOnAPlateau",
          testEvaporationParametersSitOnAPlateau},  // DeepSeek V4.1 Flash
     };

@@ -1106,3 +1106,50 @@ The limits that remain are deliberate:
   authors why they should too.
 
 The journal's §60 has the implementation and test details.
+
+## Follow-up: v0.2.3 closes three suggestions
+
+The `v0.2.3` round selected three items from the suggestion backlog and closed
+them:
+
+- **Machine-readable reuse counts.** `run --json` now emits
+  `"reuse": {"log", "replayed", "skipped", "total"}` when `--reuse-log`
+  ran. The object is intentionally conditional, like the reuse itself.
+- **`--poll` as a throughput parameter.** `help campaign`, the option table,
+  and the manual's budget section now state the trade-off and the v0.1.6
+  measurement; the default stays 20 ms.
+- **The unchanged-version warning test.** The `diff-and-reuse` CLI scenario
+  runs a specification against itself and asserts the warning. No code
+  changed; the warning already existed.
+
+The round also answered the two evaporation questions in `TODO.md`. A
+200-step corridor separates the schedules (per-suggestion 5 crashes/1 long
+run/500 edges; boundary 2/2/605), and a four-times slower per-suggestion
+repel rate reproduces the boundary result. The 400-event claim is now stated
+with all three counts. The long-running experiment with
+`--unexplored-attraction` 0, 1, 4, 16, 64, 256, and 1000 showed that zero is
+clearly worse, 1-16 are within the seed spread, and 64, 256, and 1000 are
+identical run for run because the back-propagation halo is capped.
+
+Two follow-ups come out of that work:
+
+1. **Expose the evaporation rates.** The engine's `AntConfig` has separate
+   attract and repel rates, and the long-run answer depends on the repel
+   rate, but the CLI exposes only the timing (`--evaporate-between-runs`),
+   not the rates. Add `--evaporation-attract R` and `--evaporation-repel R`
+   (or one `--evaporation R` for both), validate them, print them in the
+   `Guidance` block and the JSON, and document the plateau: lowering the
+   rate helps only when the decision is far from the deposit, and it keeps
+   stale lessons longer. The deep-corridor test already measures the effect;
+   the option is the missing user surface.
+2. **Record the frontier deposit in the model's strategy.** `"strategy"`
+   already carries `goals` and `errors`. A model that depends on a particular
+   frontier pressure could declare `"frontier_deposit": 4.0`, with the CLI
+   overriding it, so the setting travels with the specification instead of
+   the shell history. This is a small loader change; do it only if a second
+   model needs a non-default value, since the long-running result says 1.0
+   is already enough there.
+
+The rest of the backlog is unchanged. In particular, the prelude/interlude
+measurement on the fork benchmark, the campaign-log view for `report`, and
+the semantic-review caution in `diff` are still open.

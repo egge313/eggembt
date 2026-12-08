@@ -67,8 +67,8 @@
         \texttt{esa.kettunen@gmx.com}
        }
   
-\date{Draft of 7 December 2026 \\
-  {\texttt{eggembt} version \texttt{v0.2.2}}}
+\date{Draft of 8 December 2026 \\
+  {\texttt{eggembt} version \texttt{v0.2.3}}}
 
 \begin{document}
 
@@ -101,7 +101,7 @@ definitions are complemented by pseudo-code for graph generation, ant
 movement, pheromone updates, and event selection.  Every definition is
 taken from the implementation, not invented for the paper; the default
 parameters quoted here are the ones in the implementation at version
-\texttt{v0.2.2}.
+\texttt{v0.2.3}.
 
 The tool is intended merely as a proof of concept but it also has some
 characteristics that show how model-based testing can be integrated into
@@ -800,6 +800,12 @@ it arrives at a marking that teaches it something.  The arrival rule is:
         channel and stops: there is unexplored behaviour here.
   \item Otherwise the ant walks on.
 \end{enumerate}
+
+The unexplored amount is $1.0$ by default.  \texttt{--unexplored-attraction
+N} scales it from $0$ to $1000$ without touching the other deposits: raising
+it makes the unresolved frontier compete more strongly with still-sought
+targets and milestones, and the deposit is capped by $\Tau$ like every other
+one.
 
 A deposit is not laid only on the ant's arrival edge.  From the arrival
 marking $s$, the colony walks backwards through the predecessor index to a depth
@@ -1710,11 +1716,53 @@ keeps $0.98^{200}\approx1.8\%$ of the repel lesson its beginning laid; the
 repel half-life is about 34 suggestions.  Moving the aging to the run
 boundary---\texttt{--evaporate-between-runs}---keeps the lesson intact inside
 a run but lets a wrong lesson steer the whole run.  On the fork benchmark the
-boundary variant covered 777 edges instead of 586, with two crashes instead of
-three and four long runs instead of three.  The same contrast held at 400
-events.  The default remains per-suggestion aging, because a long run is
+default per-suggestion campaign (``vanilla'') covered 586 edges, crashed
+three times, and had three long runs; the boundary variant covered 777 edges,
+with two crashes and four long runs.  At 400 events the same contrast held in
+all three counts: per-suggestion aging gave three crashes, three long runs,
+and 1{,}185 edges, while boundary aging gave two crashes, four long runs, and
+1{,}568--1{,}573 edges.  ``The same contrast'' means the same direction in
+each count---fewer crashes, more long runs, and more coverage---not the same
+edge counts.  The default remains per-suggestion aging, because a long run is
 exactly where a stale lesson is most expensive, and because boundary aging
 makes a campaign sensitive to the run length.
+
+The size of the boundary schedule's advantage depends on the interval between
+the deposit and the decision, not on the label attached to the schedule.  On
+the five-step fork that interval is about five suggestions, so even a fast
+decay keeps enough of the lesson; a sweep of the per-suggestion repel rate
+from $0.005$ to $0.10$ changed nothing there.  A deep corridor lengthens the
+interval without changing the choice.  With a 200-step corridor, six runs of
+500 events, and the ring region reduced to 200 positions to keep the
+experiment cheap, per-suggestion aging produced five crashes, one long run,
+and 500 edges; boundary aging produced two crashes, two long runs, and 605
+edges.  Running the same corridor with a four-times slower per-suggestion
+repel rate ($0.005$
+instead of $0.02$) recovered the boundary result exactly---two crashes, two
+long runs, 605 edges---which shows that the mechanism is retention, not the
+boundary itself.  The boundary schedule therefore shines brightest when a
+lesson must survive a long stretch of suggestions before the next decision: a
+deep corridor, a long prelude, a crash discovered early and needed only after
+many steps.  It loses its advantage when the model's lessons go stale within a
+run, as the long-running pipeline's repair branches do
+(Section~\ref{sec:long-running-scale}).
+
+Does a very long run necessitate a lower evaporation rate?  For the default
+per-suggestion schedule, yes, in the long-interval regime: retention over $n$
+suggestions is $(1-\varepsilon_r)^n$, so a run of 1{,}500 suggestions keeps
+$0.98^{1500}\approx 7\times10^{-14}$ of a repel lesson, and the 200-step
+experiment already loses the lesson at the default rate.  The slower rate
+restores it.  For \texttt{--evaporate-between-runs}, no: the aging happens
+once per run, so retention is $1-\varepsilon_r=98\%$ regardless of how many
+suggestions the run contains.  The trade-off moves instead to the risk that a
+stale lesson steers a whole long run, which is why the default remains
+per-suggestion.  The long-running campaigns show that persistence is not a
+free good: at equal runs, boundary aging was about 10\% behind vanilla on a
+model made of repair branches, because a wrong repair lesson then costs the
+whole run.  Lowering the per-suggestion rate would have the same effect on a
+model whose lessons go stale.  The right question is not how long the run is
+but how far the decision is from the deposit and how likely the lesson is to
+be wrong.
 
 The second is the run-length experiment on the 10{,}000-state ring.  Four
 campaigns with a ten-minute budget and \texttt{--max-events} 50, 200, 800, and
@@ -1829,6 +1877,58 @@ colony abandon a repair route that is not paying.  The long-running model is
 mostly a sequence of repair branches, so the difference is systematic, not
 seed noise.
 
+\paragraph{The unresolved frontier.}
+The v0.2.3 round added \texttt{--unexplored-attraction N}, which scales the
+ants' deposit on an unexplored marking or an uncovered edge from 0 to 1000
+(default 1.0).  The long-running pipeline was run for 120 seconds with
+\texttt{--goal-priority coverage}, \texttt{--max-runs} 800, and seven values
+of $N$.  Wall-clock throughput differs from the 480-second campaigns above
+because the machine is faster, so the rows are compared at equal run counts.
+The default row reproduces the vanilla equal-run counts exactly---1{,}913
+markings and 2{,}059 edges at 50 runs, 3{,}250 and 3{,}546 at 100---which
+confirms that the trajectory is the same.
+
+\begin{table}[htbp]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{rrrr}
+\toprule
+ & \multicolumn{3}{c}{cumulative markings/edges at} \\
+\cmidrule(lr){2-4}
+$N$ & 50 runs & 100 runs & 200 runs \\
+\midrule
+0 & 1{,}285/1{,}431 & 2{,}268/2{,}564 & 3{,}935/4{,}531 \\
+1 (default) & 1{,}913/2{,}059 & 3{,}250/3{,}546 & 5{,}438/6{,}034 \\
+4 & 1{,}903/2{,}049 & 3{,}240/3{,}536 & 5{,}380/5{,}976 \\
+16 & 1{,}909/2{,}055 & 3{,}261/3{,}557 & 5{,}420/6{,}016 \\
+64 & 1{,}913/2{,}059 & 3{,}265/3{,}561 & 5{,}417/6{,}013 \\
+256 & 1{,}913/2{,}059 & 3{,}265/3{,}561 & 5{,}417/6{,}013 \\
+1000 & 1{,}913/2{,}059 & 3{,}265/3{,}561 & 5{,}417/6{,}013 \\
+\bottomrule
+\end{tabular}
+\caption{The unresolved-frontier deposit on the long-running pipeline:
+cumulative markings and edges at equal run counts under a 120-second budget.
+The 64, 256, and 1000 rows are identical run for run through 224 runs; the
+later runs differ only in where the wall-clock budget cut them.}
+\label{tab:long-frontier}
+\end{table}
+
+The result is a contrast between zero and any positive value, not a
+gradient.  With $N=0$ the ants have no frontier signal: the campaign
+completes more runs because each is shorter, but at 100 runs it has only
+2{,}268 markings and 2{,}564 edges against the default's 3{,}250 and
+3{,}546, and at 200 runs it has 28\% fewer markings and 25\% fewer edges.
+The frontier deposit is therefore not decorative.  Above 1, more is not
+better.  At 50, 100, and
+200 runs the values 4 and 16 sit within about 1\% of the default, close to
+the seed-to-seed spread of the ant configurations.  The 64, 256, and 1000
+campaigns are identical
+run for run through 224 runs, because the five-step back-propagation halo is
+already at the cap $\Tau=10$ at every depth when $N=64$.  An exceptionally
+high value does not add coverage; it only saturates a field that the default
+already makes competitive.
+
 The no-ant control is the most seed-sensitive result, and it corrects the
 previous version's reading.  With the default seed the first run takes 28
 events: it follows the clean pipeline, takes \texttt{reconcile.skip}, and
@@ -1876,7 +1976,9 @@ is compared at equal run counts and not by absolute rates.
 
 The tuning decision is unchanged: keep the coverage priority, the ants, and
 the default pheromone schedule, and leave the T-suffix and between-run
-evaporation off for this model.  The scaled campaign adds two qualifications.
+evaporation off for this model.  The unresolved-frontier deposit stays at its
+default 1.0 as well: zero is clearly worse, and exceptional values buy
+nothing.  The scaled campaign adds two qualifications.
 The no-ant control is not a stable baseline on this model; a single default
 seed can understate it badly, so a no-ant comparison needs several seeds.  And
 the 480-second budget still ends before saturation, so the numbers describe a
@@ -2827,7 +2929,7 @@ format, the post-mortem machinery, the crash-credibility experiment, the
 temporal-logic open item and the command hooks are described in the
 project's engineering record and plug-in protocol documentation.  The
 publication is intentionally implementation-faithful: the defaults and the
-edge cases quoted here are the ones in the implementation at \texttt{v0.2.2}.
+edge cases quoted here are the ones in the implementation at \texttt{v0.2.3}.
 If a definition here and the code ever disagree, the code is the ground truth
 and this document should be corrected.
 
@@ -3093,7 +3195,7 @@ $\varepsilon_a$ & attractive evaporation per iteration & 0.10 \\
 $\varepsilon_r$ & repellent evaporation per iteration & 0.02 \\
 $3.0$ & catastrophe deposit (ants) & 3.0 \\
 $2.0$ & target deposit & 2.0 \\
-$1.0$ & unexplored deposit & 1.0 \\
+$1.0$ & unexplored deposit (\texttt{--unexplored-attraction}) & 1.0 \\
 $1.5$ & milestone deposit per rank & 1.5 \\
 $\rho$ & off-target repel & 1.0 \\
 $\Tau$ & pheromone cap & 10.0 \\
