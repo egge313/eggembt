@@ -5197,3 +5197,118 @@ and all tests passed after the publication edit.
 
 Egge's review, commit, and push. The tracked changes are staged; the untracked
 backup files, the lock file, `publication/svg-inkscape/`, and `temp/` are not.
+
+## 62. Update: 8 December 2026 (DeepSeek V4.1 Flash)
+
+`TODO.md` set two tasks for `v0.2.4`: a new "Tweaking the parameters" section
+in the publication and the user manual, with the campaign boundary conditions
+and the software-process context, and three more suggestions from
+`TODO-suggestions-by-AI.md`. The three selected were the exposed evaporation
+rates, the prelude/interlude measurement on the fork benchmark, and
+`diff --require-identical`. All are implemented, tested, and documented.
+
+### The tuning chapter
+
+The manual has a new chapter 14, "Tweaking the parameters", and the figures
+chapter moves to 15. The publication has a new
+`\section{Tweaking the parameters}\label{sec:tuning}` between "Test strategy
+considerations" and "The semantics of testing". Both discuss the same
+material: the levers and their coupling, why retention is not learning, the
+campaign boundary conditions (wall time, CPU availability, `--poll`, and the
+oracle timeouts), the difference between a quick check, a standing
+integration suite, a nightly campaign, and release evidence, and the fact
+that a finite campaign covers only a small part of a large or infinite state
+space. The required sentence appears in both, in the manual as Egge's
+quoted text and in the publication as the frame for the sample argument.
+
+The chapter is explicit that "coverage complete" is completeness over the
+explored graph, not over the SUT: the model abstracts a finite graph, the
+SUT need not be finite, and a crash not found is not a proof of absence. It
+ends with a tuning procedure and a list of things not to tune, including the
+oracle timeouts, a finding, and a prelude marker used to hide inconvenient
+pheromone.
+
+### Evaporation rates
+
+`AntConfig` already had `evaporationAttract` and `evaporationRepel`, but the
+CLI exposed only the aging schedule. `run` and `campaign` now accept
+`--evaporation-attract R` and `--evaporation-repel R`, each validated from 0
+to 1, and assign them to the colony. The console prints the effective pair
+beside the schedule:
+
+```
+  evaporation: per suggestion
+  evaporation rates: attract 0.1, repel 0.02 per aging step
+```
+
+The campaign JSON always carries `evaporation_attract` and
+`evaporation_repel`. The unit test in `tst_ants` configures 0.25 and 0.4 and
+checks that one aging step leaves exactly 75 % and 60 %; the CLI scenario
+`evaporation-rates` checks the defaults, a 0.05/0.5 campaign, and the range
+errors for -0.1 and 1.1.
+
+The new fractional values exposed an old serializer wart: `%.17g` printed
+0.05 as `0.050000000000000003`. `JsonValue::dumpTo` now uses
+`std::to_chars` in general format, the shortest representation that parses
+back to the same double. `wall_ms` becomes `23.457119` instead of a long
+binary expansion. One CLI assertion had depended on the old expansion
+(`"crash_level":0.94` matched the prefix of 0.94999...); it now checks the
+exact `0.95`.
+
+### The prelude measurement
+
+The new `tst_pheromone` benchmark marks the five-step corridor of the fork
+model as a prelude and reruns the four-run, 200-event campaign on seeds 1--3:
+
+```
+prelude corridor: 4 runs of 200 events
+  seed 1: normal   crashes 2 long 2 covered 394 stimuli 412
+          prelude  crashes 3 long 1 covered 201 stimuli 218
+  seed 2: normal   crashes 2 long 2 covered 394 stimuli 412
+          prelude  crashes 3 long 1 covered 201 stimuli 218
+  seed 3: normal   crashes 2 long 2 covered 394 stimuli 412
+          prelude  crashes 3 long 1 covered 201 stimuli 218
+```
+
+The prelude campaign collapses to the edge-only result. The pair layer's key
+is the marking together with the recent trace, and the corridor steps are the
+prefix under which the fork's two routes differ; suppressing their teaching
+removes the history the pair layer needs. The test asserts the direction in
+all four counts. The manual's §13.7 and the publication's fork subsection
+state the numbers and the lesson: a step can be boilerplate to the SUT and
+still be part of the history on which the decision depends.
+
+### The CI diff gate
+
+`diff` now accepts `--require-identical`. The default still exits 0 because a
+difference is a result; with the switch, any difference exits 1, while a load
+or write error remains 2. The `diff-and-reuse` scenario checks identical
+files at 0, a difference at 1 with the switch, the default at 0, the JSON
+path at 1, and a missing file at 2. Help names the flag and the three
+outcomes.
+
+### Documentation, version, and build
+
+The manual updates §7.4 (rates and the retention trade-off), §8.3 (both
+options), §8.9 (`--require-identical`), §10.1 (the new console line), §10.2
+(the two JSON keys), §12.3 (the rate in the deep-corridor remedy), §13.7
+(the prelude measurement), and the campaign-log sample (`wall_ms`). The
+publication updates the evaporation subsection, the fork and run-length
+subsections, Appendix I's rate rows, and the new tuning section. The figures
+chapter is renumbered, and the sample log header names `v0.2.4`.
+
+`src/Version.h` and the living references name `v0.2.4`; `README.md`,
+`INSTALL.md`, `userdoc.md`, `cli_test.sh`, the publication source and README,
+and the campaign-log sample carry the number. The publication is 56 pages
+(was 53) and was rebuilt with TeX Live on 8 December 2026, with no overfull
+boxes. Appendix II is byte-for-byte identical to the committed version.
+
+The suite is 21 CTest entries and 63 CLI scenarios;
+`ctest --test-dir build --output-on-failure` passed 21/21. `tst_pheromone`
+gained `preludeCorridorOnTheForkBenchmark`; `tst_ants` gained the configured
+rate assertions.
+
+### What remains
+
+Egge's review, commit, and push. The tracked changes are staged; the untracked
+backup files, the lock file, `publication/svg-inkscape/`, and `temp/` are not.

@@ -668,6 +668,12 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             << "    --evaporate-between-runs  age the pheromone once per finished run instead\n"
             << "                          of at every suggestion, so a lesson survives a long run\n"
             << "                          and is still there when the next run needs it\n"
+            // DeepSeek V4.1 Flash: the evaporation rates themselves (v0.2.4).
+            << "    --evaporation-attract R  fraction of the attract channel lost per aging\n"
+            << "                          step, 0..1 (default 0.10)\n"
+            << "    --evaporation-repel R  the same for the repel channel (default 0.02);\n"
+            << "                          a lower value keeps a lesson longer, and also keeps\n"
+            << "                          a stale lesson longer\n"
             // GLM-5.3-Flash: the T-suffix layer (doku section 16).
             << "    --tsuffix N             make the (marking, T-suffix) pairs a finer pheromone basis\n"
             << "                          beside the markings: pheromones also remember the recent\n"
@@ -829,15 +835,19 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             << "a killed writer, and the next open drops it. The file itself is unchanged.\n";
     } else if (command == "diff") {
         // DeepSeek V4.1 Flash: specification comparison (doku section 43).
-        out << "eggembt diff OLD NEW [--json FILE] [--strict] [--no-color]\n\n"
+        out << "eggembt diff OLD NEW [--json FILE] [--strict] [--no-color]\n"
+            << "                    [--require-identical]\n\n"
             << "Compares two versions of a specification and reports every place, transition, arc,\n"
             << "marking, strategy and metadata difference. Declaration order is irrelevant. The\n"
             << "reachability graph is compared by fingerprint: when it is unchanged, pheromone from\n"
             << "a campaign against OLD is structurally compatible, though `run` still checks each\n"
             << "old run event by event. When it changed, `run NEW --previous OLD --reuse-log LOG`\n"
             << "replays each old run and reuses only the pheromone of those that still fit NEW.\n"
-            << "Differences are a result, not a failure: the exit code is 0.\n\n"
+            << "Differences are a result, not a failure: the exit code is 0. With\n"
+            << "--require-identical a difference exits 1, for a CI job that rejects an\n"
+            << "unreviewed specification edit.\n\n"
             << "  --json FILE   write the comparison as JSON\n"
+            << "  --require-identical  exit 1 when the specifications differ\n"
             << "  --strict      treat warnings as errors (exit 2)\n";
     } else if (command == "compare") {
         // GLM-5.3-Flash: the overlap of two campaigns' coverage.
@@ -1906,12 +1916,13 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
 
 // DeepSeek V4.1 Flash: compare two specification versions (doku section 43).
 // The comparison is successful whenever both models load; differences are a
-// result, not a failure, so the exit code stays 0.
+// result, not a failure, so the exit code stays 0. --require-identical turns
+// the difference into exit 1 for CI (v0.2.4).
 int cmdDiff(const std::vector<std::string> &argv, std::ostream &out, std::ostream &err)
 {
     ArgSpec spec;
     addCommonSpec(spec);
-    spec.flags.insert("strict");
+    spec.flags.insert({"strict", "require-identical"});
     spec.valued.insert("json");
     Args args;
     std::string error;
@@ -1945,6 +1956,11 @@ int cmdDiff(const std::vector<std::string> &argv, std::ostream &out, std::ostrea
         if (!con.quiet)
             out << "\nComparison written to " << args.get("json") << "\n";
     }
+    // DeepSeek V4.1 Flash: the CI gate (v0.2.4). Exit 1 means "the files are
+    // not identical", not "the comparison failed"; a load or write error has
+    // already returned 2 above.
+    if (args.has("require-identical") && !diff.identical())
+        return kExitFailures;
     return kExitOk;
 }
 
@@ -2386,6 +2402,7 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
     spec.valued.insert({"agent", "connect", "listen", "accept-timeout", "hello-timeout", "max-runs", "max-events",
                         "quiescence", "livelock-timeout", "livelock-min-events", "idle-timeout", "ack-timeout", "poll",
                         "threshold", "initial", "seed", "ant-seed", "unexplored-attraction", "max-states",
+                        "evaporation-attract", "evaporation-repel",  // DeepSeek V4.1 Flash: the rates (v0.2.4)
                         "deadlock-policy", "livelock-policy",
                         "satisfied-target-policy",  // DeepSeek V4.1 Flash: the phase veto (doku section 28)
                         "dump-on-deviation", "dump-on-quiescence", "dump-on-deadlock", "dump-on-livelock",
@@ -2436,6 +2453,9 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
               hookTimeout = 60;  // GLM-5.3-Flash: synchronous command hooks
     double crashLevel = 0.95;  // GLM-5.3-Flash
     double unexploredAttraction = 1.0;  // DeepSeek V4.1 Flash: the ants' frontier deposit
+    // DeepSeek V4.1 Flash: the evaporation rates themselves (v0.2.4), in the
+    // same fraction-per-aging-step form as AntConfig.
+    double evaporationAttract = 0.10, evaporationRepel = 0.02;
     bool ok = args.getInt("max-runs", maxRuns, 1, 100000000, &error) &&
               args.getInt("max-events", maxEvents, 1, 1000000000, &error) &&
               args.getInt("quiescence", quiescence, 1, 3600000, &error) &&
@@ -2454,6 +2474,8 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
               args.getInt("restored-pheromones", restoredPheromones, 0, 100, &error) &&  // GLM-5.3-Flash
               args.getDouble("crash-level", crashLevel, 0.5, 1.0, &error) &&  // GLM-5.3-Flash
               args.getDouble("unexplored-attraction", unexploredAttraction, 0.0, 1000.0, &error) &&
+              args.getDouble("evaporation-attract", evaporationAttract, 0.0, 1.0, &error) &&
+              args.getDouble("evaporation-repel", evaporationRepel, 0.0, 1.0, &error) &&
               args.getInt("crash-attempts", crashAttempts, 1, 1000000, &error) &&  // GLM-5.3-Flash
               args.getInt("hook-timeout", hookTimeout, 1, 3600, &error);  // GLM-5.3-Flash
     if (!ok)
@@ -2481,6 +2503,11 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
     // DeepSeek V4.1 Flash: how loudly an ant advertises an unresolved piece
     // of coverage -- an unexplored marking or an uncovered edge (v0.2.3).
     cfg.ants.depositUnexplored = unexploredAttraction;
+    // DeepSeek V4.1 Flash: the per-aging-step loss of each channel (v0.2.4).
+    // The defaults are the historical 10% and 2%; the same rates apply whether
+    // the aging happens per suggestion or at the run boundary.
+    cfg.ants.evaporationAttract = evaporationAttract;
+    cfg.ants.evaporationRepel = evaporationRepel;
     // GLM-5.3-Flash: how much of the inherited pheromone teaching a continued
     // campaign starts with (doku section 16). 100 keeps the old full
     // strength, 0 ignores it; the merge of the earlier runs is unchanged.
@@ -2917,6 +2944,10 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
     log.out << "  evaporation: "
             << (sessionCfg.evaporateBetweenRuns ? "between runs (--evaporate-between-runs)" : "per suggestion")
             << "\n";
+    // DeepSeek V4.1 Flash: the rates are switches too (v0.2.4), and a campaign
+    // is not comparable across them; print them beside the aging boundary.
+    log.out << "  evaporation rates: attract " << sessionCfg.ants.evaporationAttract
+            << ", repel " << sessionCfg.ants.evaporationRepel << " per aging step\n";
     // DeepSeek V4.1 Flash: how much of the earlier runs' teaching was merged,
     // and whether it aged between the restored runs (doku sections 16 and 34).
     log.out << "  restored pheromones: " << sessionCfg.restoredPheromonePercent << "%; merge evaporation: "

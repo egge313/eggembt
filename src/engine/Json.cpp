@@ -1,8 +1,10 @@
 #include "engine/Json.h"
 
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <system_error>
 
 namespace pn {
 
@@ -151,14 +153,20 @@ void JsonValue::dumpTo(std::string &out) const
         out += bool_ ? "true" : "false";
         break;
     case Type::Number: {
+        // DeepSeek V4.1 Flash: the shortest representation that parses back to
+        // the same double (v0.2.4). `%.17g` was exact but printed user-facing
+        // rates as 0.050000000000000003; the round-trip form is both shorter
+        // and stable, and JSON does not require a fixed width.
+        if (!std::isfinite(number_)) {
+            out += "null";  // JSON has no NaN or infinity
+            break;
+        }
         char buf[40];
-        if (std::isfinite(number_) && number_ == std::floor(number_) && std::fabs(number_) < 1e15)
-            std::snprintf(buf, sizeof buf, "%lld", static_cast<long long>(number_));
-        else if (std::isfinite(number_))
-            std::snprintf(buf, sizeof buf, "%.17g", number_);
+        const auto res = std::to_chars(buf, buf + sizeof buf, number_, std::chars_format::general);
+        if (res.ec == std::errc())
+            out.append(buf, res.ptr);
         else
-            std::snprintf(buf, sizeof buf, "null");  // JSON has no NaN or infinity
-        out += buf;
+            out += "null";
         break;
     }
     case Type::String:

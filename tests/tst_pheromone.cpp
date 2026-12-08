@@ -675,6 +675,51 @@ void testEvaporationParametersSitOnAPlateau()
 
 }  // namespace
 
+// DeepSeek V4.1 Flash: what does marking the five-step corridor as a prelude
+// change in the fork campaign (v0.2.4)? The marker is a modelling claim: the
+// setup is not part of the behaviour the colony should learn. The ants still
+// walk the corridor and it still counts as coverage; only its teaching is
+// suppressed. This measures the four-run benchmark with and without it.
+//
+// The marker is not free on this model. The T-suffix key is built from the
+// recent trace, and the corridor steps are the prefix under which the fork's
+// two routes are distinguished. Suppressing them makes the pair layer behave
+// like the plain edge channel: three crashes, one long run, and the first
+// run's 201 edges, against two crashes, two long runs, and 394 edges with the
+// corridor normal. Seeds 1--3 agree. A setup step can still be part of the
+// history the pair layer needs; mark a prelude only when the step is
+// boilerplate to the decision as well as to the SUT (doku section 45).
+void testPreludeCorridorOnTheForkBenchmark()
+{
+    constexpr int kRegion = 1000;
+    constexpr int kMaxEvents = 200;
+    constexpr int kMaxRuns = 4;
+    constexpr std::uint64_t kGraphSeed = 7;
+    const Guidance ants{true, 4, "ants, T-suffix 4", false};
+
+    std::printf("prelude corridor: %d runs of %d events\n", kMaxRuns, kMaxEvents);
+    for (std::uint64_t seed : {1ull, 2ull, 3ull}) {
+        const Net normal = makeDiamondNet(kRegion, kGraphSeed);
+        Net prelude = makeDiamondNet(kRegion, kGraphSeed);
+        for (Transition &t : prelude.transitions)
+            if (t.id.rfind("corr", 0) == 0)
+                t.pheromoneRole = PheromoneRole::Prelude;
+        const Outcome n = runCampaign(normal, ants, seed, kMaxEvents, kMaxRuns);
+        const Outcome p = runCampaign(prelude, ants, seed, kMaxEvents, kMaxRuns);
+        std::printf("  seed %llu: normal   crashes %zu long %zu covered %zu stimuli %zu\n"
+                    "          prelude  crashes %zu long %zu covered %zu stimuli %zu\n",
+                    static_cast<unsigned long long>(seed), n.crashes, n.longRuns, n.covered, n.stimuli,
+                    p.crashes, p.longRuns, p.covered, p.stimuli);
+
+        // The prelude removes the pair-layer advantage on this benchmark: the
+        // campaign falls back to the edge-only trajectory.
+        CHECK(p.crashes > n.crashes);
+        CHECK(p.longRuns < n.longRuns);
+        CHECK(p.covered < n.covered);
+        CHECK(p.stimuli < n.stimuli);
+    }
+}
+
 int main()
 {
     const std::pair<const char *, void (*)()> tests[] = {
@@ -687,6 +732,8 @@ int main()
          testDeepCorridorMakesBoundaryEvaporationMatter},  // DeepSeek V4.1 Flash
         {"evaporationParametersSitOnAPlateau",
          testEvaporationParametersSitOnAPlateau},  // DeepSeek V4.1 Flash
+        {"preludeCorridorOnTheForkBenchmark",
+         testPreludeCorridorOnTheForkBenchmark},  // DeepSeek V4.1 Flash
     };
     for (const auto &t : tests) {
         const int before = g_failures;

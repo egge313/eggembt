@@ -485,6 +485,19 @@ static void testAttractiveAndRepellentPheromoneEvaporateAtDifferentRates()
     CHECK(near(colony.attract(6), std::pow(0.90, 10), 1e-4));
     CHECK(near(colony.repel(6), std::pow(0.98, 10), 1e-4));
     CHECK(colony.repel(6) > colony.attract(6));  // the memory of a catastrophe lasts longer
+
+    // DeepSeek V4.1 Flash: both rates are configuration, not constants
+    // (v0.2.4); the aging step uses each channel's own value.
+    AntConfig custom;
+    custom.evaporationAttract = 0.25;
+    custom.evaporationRepel = 0.4;
+    custom.antsPerIteration = 0;
+    AntColony configured(rg, db, custom);
+    configured.depositAttract(7, 1.0);
+    configured.depositRepel(7, 1.0);
+    configured.age();
+    CHECK(near(configured.attract(6), 0.75, 1e-5));
+    CHECK(near(configured.repel(6), 0.60, 1e-5));
 }
 
 static void testInputWeightCombinesPheromoneAndNovelty()

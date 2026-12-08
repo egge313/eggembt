@@ -114,6 +114,12 @@
 // the unresolved coverage frontier, and the experiments behind the
 // publication's 400-event contrast, deep-corridor and long-run evaporation
 // answers (journal §61).
+//
+// v0.2.4 (8 December 2026): the evaporation rates exposed as
+// `--evaporation-attract` and `--evaporation-repel` in the console and JSON,
+// `diff --require-identical` for a CI gate, the prelude/interlude measurement
+// on the fork benchmark, shortest round-trip JSON numbers, and the new
+// "Tweaking the parameters" chapter in both documents (journal §62).
 #pragma once
 
-#define EGGEMBT_VERSION "v0.2.3"
+#define EGGEMBT_VERSION "v0.2.4"

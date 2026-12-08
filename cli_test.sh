@@ -56,7 +56,7 @@ hasnt() { ! grep -q -- "$1" "$TMP/out" || fail "output unexpectedly has \"$1\"";
 
 begin version
 # DeepSeek V4.1 Flash: the version follows the git branch (doku section 20).
-run 0 "$EGGEMBT" version && has "^eggembt v0[.]2[.]3$"
+run 0 "$EGGEMBT" version && has "^eggembt v0[.]2[.]4$"
 
 # GLM-5.3-Flash: the credits, byte for byte as Egge asked for them.
 begin credits
@@ -399,6 +399,35 @@ run 0 "$EGGEMBT" run "$DRINKS" --simulate --quiescence 40 --evaporate-between-ru
 grep -qF '"evaporate_between_runs":true' "$TMP/evaporation.json" \
     || fail "json does not report the run-boundary aging"
 
+begin evaporation-rates
+# DeepSeek V4.1 Flash: the per-aging-step loss of each channel is a switch, not
+# a constant (v0.2.4; doku section 27). The defaults stay at the historical
+# 10% and 2%; the console and the JSON name the effective values, and a value
+# outside 0..1 is a usage error.
+run 0 "$EGGEMBT" run "$DRINKS" --simulate --quiescence 40 --no-color \
+    && has "evaporation rates: attract 0.1, repel 0.02 per aging step"
+run 0 "$EGGEMBT" run "$DRINKS" --simulate --quiescence 40 --quiet \
+    --json "$TMP/evaporation-rates.json"
+grep -qF '"evaporation_attract":0.1,' "$TMP/evaporation-rates.json" \
+    || fail "json does not report the default attract rate"
+grep -qF '"evaporation_repel":0.02,' "$TMP/evaporation-rates.json" \
+    || fail "json does not report the default repel rate"
+run 0 "$EGGEMBT" run "$DRINKS" --simulate --quiescence 40 \
+    --evaporation-attract 0.05 --evaporation-repel 0.5 --no-color \
+    && has "evaporation rates: attract 0.05, repel 0.5 per aging step" \
+    && has "coverage complete"
+run 0 "$EGGEMBT" run "$DRINKS" --simulate --quiescence 40 --quiet \
+    --evaporation-attract 0.05 --evaporation-repel 0.5 \
+    --json "$TMP/evaporation-custom.json"
+grep -qF '"evaporation_attract":0.05,' "$TMP/evaporation-custom.json" \
+    || fail "json does not report the configured attract rate"
+grep -qF '"evaporation_repel":0.5,' "$TMP/evaporation-custom.json" \
+    || fail "json does not report the configured repel rate"
+run 2 "$EGGEMBT" run "$DRINKS" --simulate --evaporation-attract -0.1 \
+    && has "needs a number from 0 to 1"
+run 2 "$EGGEMBT" run "$DRINKS" --simulate --evaporation-repel 1.1 \
+    && has "needs a number from 0 to 1"
+
 begin evaporate-restored-pheromones
 # DeepSeek V4.1 Flash: the merge-time aging of restored teaching (doku
 # section 34). The switch is opt-in, the console names it, and the JSON
@@ -459,7 +488,7 @@ run 0 "$EGGEMBT" campaign "$TMP/crashy.json" --simulate --seed 7 --sim-seed 3 --
     && has "Crash predictions" && has "t:strike    always      deterministic  1         1        0 / 1" \
     && has "Crashes by kind" && has "unclassified  1     1          1"
 run 0 "$EGGEMBT" campaign "$TMP/crashy.json" --simulate --seed 7 --sim-seed 3 --max-runs 12 --quiet --json "$TMP/cr.json"
-grep -q '"crash_level":0.94' "$TMP/cr.json" && grep -q '"crash_attempts":6' "$TMP/cr.json" \
+grep -q '"crash_level":0.95' "$TMP/cr.json" && grep -q '"crash_attempts":6' "$TMP/cr.json" \
     && grep -q '"prediction":"always"' "$TMP/cr.json" && grep -q '"status":"deterministic"' "$TMP/cr.json" \
     && grep -q '"crash_kinds":\[{"kind":"unclassified","runs":1,"first_run":1,"last_run":1}\]' "$TMP/cr.json" \
     || fail "json does not report the crash experiment or the crash kinds"
@@ -632,11 +661,11 @@ run 0 "$EGGEMBT" compare "$ELEVATOR" "$TMP/cmp-a.jsonl" "$TMP/cmp-b.jsonl" --no-
     --json "$TMP/cmp.json" \
     && has "Overlap" && has "run against run" && has "transition overlap" \
     && has "Timing split" && has "in-out" && has "e2e" \
-    && has "tool v0.2.3" && has "command eggembt campaign"
+    && has "tool v0.2.4" && has "command eggembt campaign"
 grep -q '^group,i,j,transitions,states,edges' "$TMP/ov.csv" || fail "csv lacks its header"
 grep -q '^cross,0,0,' "$TMP/ov.csv" || fail "csv lacks cross rows"
 grep -q '^within-a,0,1,' "$TMP/ov.csv" || fail "csv lacks within rows"
-grep -q '"tool":"v0.2.3","command":"eggembt campaign' "$TMP/cmp.json" \
+grep -q '"tool":"v0.2.4","command":"eggembt campaign' "$TMP/cmp.json" \
     || fail "compare json lacks the session metadata"
 grep -q '"timing":{"upper":{"measured":[1-9]' "$TMP/cmp.json" \
     || fail "compare json lacks the timing split"
@@ -1200,6 +1229,19 @@ run 0 "$EGGEMBT" diff "$TMP/specs/old.json" "$TMP/specs/new.json" --no-color \
     && has "new: evolving (specification 2.0, SUT sut-2)" \
     && has "reachability graph: unchanged" && has "transition go: label" && has "go-renamed"
 run 0 "$EGGEMBT" diff "$TMP/specs/old.json" "$TMP/specs/new.json" --json "$TMP/specs/diff.json" --quiet
+# DeepSeek V4.1 Flash: a difference is a result, but a CI job can ask for a
+# non-zero exit instead (v0.2.4). Identical files stay at 0; a load error is
+# still 2, whichever switch is present.
+run 0 "$EGGEMBT" diff "$TMP/specs/old.json" "$TMP/specs/old.json" \
+    --require-identical --no-color && has "The specifications are identical."
+run 1 "$EGGEMBT" diff "$TMP/specs/old.json" "$TMP/specs/new.json" \
+    --require-identical --no-color && has "difference(s)"
+run 0 "$EGGEMBT" diff "$TMP/specs/old.json" "$TMP/specs/new.json" --no-color \
+    && has "difference(s)"
+run 1 "$EGGEMBT" diff "$TMP/specs/old.json" "$TMP/specs/new.json" \
+    --require-identical --json "$TMP/specs/diff-strict.json" --quiet
+run 2 "$EGGEMBT" diff "$TMP/specs/old.json" "$TMP/specs/missing.json" \
+    --require-identical --no-color
 grep -qF '"graph_compatible":true' "$TMP/specs/diff.json" || fail "diff json does not say graph compatible"
 grep -qF '"kind":"transition_changed"' "$TMP/specs/diff.json" || fail "diff json lacks the change"
 grep -qF '"spec_version":"1.0"' "$TMP/specs/diff.json" || fail "diff json lacks the old spec version"

@@ -1150,6 +1150,32 @@ Two follow-ups come out of that work:
    model needs a non-default value, since the long-running result says 1.0
    is already enough there.
 
-The rest of the backlog is unchanged. In particular, the prelude/interlude
-measurement on the fork benchmark, the campaign-log view for `report`, and
-the semantic-review caution in `diff` are still open.
+The rest of the backlog is unchanged. In particular, the campaign-log view
+for `report` and the semantic-review caution in `diff` are still open.
+
+## Follow-up: v0.2.4 closes three suggestions
+
+The `v0.2.4` round selected three items from the backlog and closed them:
+
+- **Expose the evaporation rates.** `--evaporation-attract R` and
+  `--evaporation-repel R` are validated (0..1), printed in the `Guidance`
+  block, and emitted as `evaporation_attract` and `evaporation_repel` in the
+  campaign JSON. The defaults stay at 0.10 and 0.02.
+- **Measure the prelude/interlude effect on the fork benchmark.** Marking the
+  five-step corridor as a prelude gives three crashes, one long run, and 201
+  covered edges on four runs of 200 events, against two crashes, two long
+  runs, and 394 edges with the corridor normal; seeds 1--3 agree. The pair
+  layer needs the corridor steps as its trace prefix, so the marker is not
+  free.
+- **Add `diff --require-identical`.** The default exit code stays 0 because a
+  difference is a result; the switch makes a difference exit 1 for CI, while
+  a load or write error stays 2.
+
+The round also changed JSON number formatting to the shortest round-trip
+form (`std::to_chars`), so a configured rate prints as `0.05` rather than
+`0.050000000000000003`, and added the "Tweaking the parameters" chapter to
+the manual and the publication.
+
+The remaining suggestions stand. The strongest next candidates are the
+campaign-log view for `report`, a stated policy for `--log-note` in the
+machine output, and the semantic-review caution in `diff`.

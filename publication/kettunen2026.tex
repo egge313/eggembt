@@ -68,7 +68,7 @@
        }
   
 \date{Draft of 8 December 2026 \\
-  {\texttt{eggembt} version \texttt{v0.2.3}}}
+  {\texttt{eggembt} version \texttt{v0.2.4}}}
 
 \begin{document}
 
@@ -101,7 +101,7 @@ definitions are complemented by pseudo-code for graph generation, ant
 movement, pheromone updates, and event selection.  Every definition is
 taken from the implementation, not invented for the paper; the default
 parameters quoted here are the ones in the implementation at version
-\texttt{v0.2.3}.
+\texttt{v0.2.4}.
 
 The tool is intended merely as a proof of concept but it also has some
 characteristics that show how model-based testing can be integrated into
@@ -847,10 +847,14 @@ After an iteration, when evaporation is on,
   r(e)\leftarrow(1-\varepsilon_r)\,r(e),
   \label{eq:evaporation}
 \]
-with $\varepsilon_a=0.10$ and $\varepsilon_r=0.02$.  Repellent memory
-therefore outlives attractive memory, which is deliberate: the lesson of a
-costly mistake should last longer than the attraction to a goal that has
-already been reached.  The static channel $g$ does not evaporate.
+with default values $\varepsilon_a=0.10$ and $\varepsilon_r=0.02$.  These
+are command-line parameters, \texttt{--evaporation-attract R} and
+\texttt{--evaporation-repel R}, each a fraction in $[0,1]$; the same pair
+applies whether the aging happens per iteration or at the run boundary
+(Section~\ref{sec:tuning}).  Repellent memory therefore outlives attractive
+memory, which is deliberate: the lesson of a costly mistake should last
+longer than the attraction to a goal that has already been reached.  The
+static channel $g$ does not evaporate.
 
 Saturation is a coverage rule, not evaporation: every saturated edge has its
 attraction set to zero even if the rest is evaporating.  This is how the
@@ -1686,6 +1690,18 @@ pair.  The pair keeps its catastrophe repel while the walks flood the
 neighbourhood.  The result is about 2.9 times the coverage for the same run
 budget, at about 2.6 times the wall-clock time.
 
+The same benchmark measures the cost of a marker that removes a step from
+the pheromone history.  Marking the five-step corridor as a prelude leaves
+the state space, the oracle, and the coverage untouched, but suppresses the
+corridor's deposits and pair entries.  With four runs of 200 events and
+seeds 1--3, the normal corridor gives two crashes, two long runs, and 394
+covered edges; the prelude corridor gives three crashes, one long run, and
+201 edges, which is the edge-only outcome.  The pair key is the marking
+together with the recent trace, and the corridor steps are the prefix under
+which the fork's two routes differ.  A step can be boilerplate to the SUT
+and still be part of the history on which the decision depends; the marker
+is a claim about both.
+
 The same fork is shipped as a runnable contribution,
 \texttt{contrib/t-suffix-fork.json} with its agent in
 \texttt{t-suffix-fork-agent.cpp}.  It is the paper benchmark reduced to a
@@ -1730,17 +1746,18 @@ makes a campaign sensitive to the run length.
 The size of the boundary schedule's advantage depends on the interval between
 the deposit and the decision, not on the label attached to the schedule.  On
 the five-step fork that interval is about five suggestions, so even a fast
-decay keeps enough of the lesson; a sweep of the per-suggestion repel rate
-from $0.005$ to $0.10$ changed nothing there.  A deep corridor lengthens the
+decay keeps enough of the lesson; a sweep of the per-suggestion repel rate,
+\texttt{--evaporation-repel}, from $0.005$ to $0.10$ changed nothing there.
+A deep corridor lengthens the
 interval without changing the choice.  With a 200-step corridor, six runs of
 500 events, and the ring region reduced to 200 positions to keep the
 experiment cheap, per-suggestion aging produced five crashes, one long run,
 and 500 edges; boundary aging produced two crashes, two long runs, and 605
 edges.  Running the same corridor with a four-times slower per-suggestion
-repel rate ($0.005$
-instead of $0.02$) recovered the boundary result exactly---two crashes, two
-long runs, 605 edges---which shows that the mechanism is retention, not the
-boundary itself.  The boundary schedule therefore shines brightest when a
+repel rate, \texttt{--evaporation-repel 0.005} instead of the default
+$0.02$, recovered the boundary result exactly---two crashes, two long runs,
+605 edges---which shows that the mechanism is retention, not the boundary
+itself.  The boundary schedule therefore shines brightest when a
 lesson must survive a long stretch of suggestions before the next decision: a
 deep corridor, a long prelude, a crash discovered early and needed only after
 many steps.  It loses its advantage when the model's lessons go stale within a
@@ -2574,6 +2591,228 @@ expensive instrument; the strategy decides when it is worth using.
         stop reason together.  A result without them is an anecdote.
 \end{enumerate}
 
+\section{Tweaking the parameters}\label{sec:tuning}
+
+The defaults of Section~\ref{sec:aco} and Appendix~\ref{sec:implementation}
+are measurements, not arbitrary constants.  Changing one is a hypothesis
+about a particular model and a particular campaign, not a setting to copy
+from another project.  This section states the consequences: what a change
+buys, what it costs, and which boundary conditions decide whether two
+campaigns can be compared at all.
+
+\subsection{The levers and their coupling}
+
+The parameters are not independent.  The evaporation rate and the aging
+schedule decide how long a lesson survives; the T-suffix and the
+prelude/interlude markers decide what counts as the context of a lesson; the
+goal and error priorities decide which lesson is worth laying; and the run
+budget decides how often any of it is used.  Table~\ref{tab:levers} lists
+the main levers and the risk each one carries.
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{@{}p{0.30\linewidth}p{0.33\linewidth}p{0.29\linewidth}@{}}
+\toprule
+lever & what it changes & the risk \\
+\midrule
+\texttt{--evaporation-attract}, \texttt{--evaporation-repel} &
+fraction of each channel lost per aging step &
+a low rate keeps a stale or wrong lesson as faithfully as a good one \\
+\texttt{--evaporate-between-runs} &
+when the aging happens, not whether the ants walk &
+a wrong lesson laid early steers a whole long run \\
+\texttt{--tsuffix} &
+the (marking, T-suffix) pair context &
+a longer suffix is more exact, so it repeats less; more memory \\
+\texttt{--unexplored-attraction} &
+the deposit on the unresolved frontier &
+too high a value starves targets and errors \\
+\texttt{--goal-priority}, \texttt{--error-priority} &
+which goal wins, and how much risk is accepted &
+coverage bought with crashes, or targets bought with coverage \\
+\texttt{--crash-level}, \texttt{--crash-attempts} &
+when a crash prediction is settled &
+certainty costs runs; an early verdict can be wrong \\
+\texttt{--max-runs}, \texttt{--max-events}, \texttt{--budget} &
+how much campaign there is &
+``complete'' means less when the budget is small \\
+\texttt{--poll} &
+how quickly the agent sees an event &
+lower values fit more runs into a budget, at a CPU cost \\
+\texttt{--seed}, \texttt{--ant-seed} &
+the tie-breaks and the ants' walks &
+a different seed is a different campaign, not a rerun \\
+\bottomrule
+\end{tabular}
+\caption{The main tuning levers and the failure mode each one can create.}
+\label{tab:levers}
+\end{table}
+
+Two consequences follow.  First, change one lever at a time: a rate change
+and a schedule change together cannot be attributed to either.  Second, a
+lever that helps one model can hurt another, because the model's shape is
+what the lever interacts with---the distance from a deposit to the next
+decision, the repetition of a trace prefix, the cost of a wrong lesson.
+The prelude marker is the sharpest example.  On the fork benchmark of
+Section~\ref{sec:application}, marking the five-step corridor as a prelude
+gives three crashes, one long run, and 201 covered edges, against two
+crashes, two long runs, and 394 edges with the corridor normal (four runs
+of 200 events, seeds 1--3): the campaign collapses to the edge-only
+outcome, because the corridor steps are the prefix under which the pair
+layer distinguishes the two routes.
+
+\subsection{Retention is not learning}
+
+Lowering an evaporation rate makes the colony forget more slowly; it does
+not make the colony know more.  The difference matters when the lesson is
+wrong: after a specification edit, a changed SUT, or a mislabelled
+transition, the same low rate that preserves a hard-won catastrophe also
+preserves a false one.  The arithmetic is simple.  Retention over $n$ aging
+steps is $(1-\varepsilon)^n$, so at the default $\varepsilon_r=0.02$ a
+lesson keeps half its strength for about 34 suggestions and $1.8\%$ after
+200.
+
+The measurements in Section~\ref{sec:application} show both sides.  On the
+shallow fork the per-suggestion rate has a plateau from $0.005$ to $0.10$:
+the decision comes about five suggestions after the deposit.  On the
+200-step corridor the default loses the lesson and five crashes follow;
+\texttt{--evaporation-repel 0.005}, four times slower, recovers the
+boundary result exactly.  Boundary aging needs no rate change for
+retention, because one run costs one aging step, but it keeps a wrong
+lesson for the whole run, and at equal runs it was about $10\%$ behind the
+per-suggestion default on the repair-heavy long-running model.
+
+The right comparison is therefore between the interval from the deposit to
+the decision and the expected lifetime of the lesson, not between two rate
+values in isolation.  If neither can be estimated, keep the default and use
+the T-suffix and the prelude markers to say what the lesson is about.  When
+pheromone is restored from an older campaign, bound its life explicitly:
+\texttt{--restored-pheromones}, \texttt{--evaporate-restored-pheromones},
+and \texttt{--merge-good-only} or \texttt{--merge-bad-only}.  The
+comparison command says whether the old graph is still compatible; it does
+not say whether the old lesson is still true.
+
+\subsection{Campaign boundary conditions}
+
+A campaign is an experiment with a boundary.  \texttt{--budget} stops it
+wherever the clock says, \texttt{--max-runs} and \texttt{--max-events} stop
+it at a count, and \texttt{--max-states} stops the graph from growing past a
+limit.  The stop reason is part of the result: ``run limit reached'' and
+``time budget reached'' are not the same campaign as ``coverage complete'',
+even when the printed coverage numbers look similar.
+
+Wall time is the least portable boundary.  The same budget buys fewer runs
+on a loaded machine, and the per-run rate depends on the SUT, the agent,
+the transport, and the scheduler.  The long-running experiment ran two
+campaigns at a time on a four-core desktop and bracketed the load effect
+with solo campaigns; a 480-second budget stopped between 133 and 185 runs
+over the configurations.  A coverage comparison across machines at equal
+wall time is therefore not a comparison of the tools; it is a comparison of
+the machines.  Compare at equal runs, or record the budget, the load, and
+the stop reason with every result.
+
+CPU availability also changes what \texttt{--poll} means.  Lowering it
+makes the agent react sooner, so a fixed budget fits more runs: at 480
+seconds, \texttt{--poll 1} gave 154 runs and 4{,}470 markings with 4{,}925
+edges, against 136 runs and 4{,}096 markings with 4{,}497 edges at the
+default, at a higher CPU cost.  That is a throughput trade, not a better
+test; the extra runs are the same kind of runs.  A test machine that is also
+doing something else may prefer the default and a larger budget.
+
+Two boundaries are not performance knobs at all.  \texttt{--quiescence},
+\texttt{--ack-timeout}, and \texttt{--idle-timeout} decide when the oracle
+calls the SUT silent or stuck, and \texttt{--livelock-timeout} defines the
+window in which a repeated output is a livelock.  Lowering them to make a
+run finish converts a slow answer into a false one.  They belong to the
+oracle and must be calibrated against the real SUT before a campaign that
+ends on them is trusted.
+
+\subsection{The software process decides the tuning}
+
+The right parameters depend on what the campaign is for.  A quick
+exploratory run and a standing regression suite are different experiments,
+even against the same model.
+
+\begin{itemize}[leftmargin=2.2em]
+  \item \emph{A quick check.}  The goal is discovery per minute: a short
+        campaign, a coverage or frontier priority, a short run length, one
+        seed, and no claim beyond ``this ran and found something now''.
+        Aggressive settings are legitimate here; archiving the result as a
+        baseline is not.
+  \item \emph{Regular integration tests.}  The goal is comparability: fixed
+        seeds, fixed rates, a budget generous enough to finish, a stable
+        model, and a campaign log that names the specification and SUT
+        versions.  Do not retune per build, or a coverage trend stops
+        meaning anything.  A \texttt{diff --require-identical} gate before
+        reusing pheromone keeps an unreviewed specification edit from
+        passing silently.
+  \item \emph{Nightly or weekly campaigns.}  The goal is depth: a larger
+        budget, longer runs, and---if the model has long intervals between
+        a lesson and its use---boundary aging or a lower per-suggestion
+        rate.  Compare at equal runs across nights, and watch for staleness
+        after a SUT change.
+  \item \emph{Release evidence.}  The goal is the record:
+        \texttt{spec\_version}, \texttt{sut\_version}, the command line, the
+        seeds, the stop reason, and the campaign log.  The parameters are
+        part of the result, because a different rate or schedule is a
+        different experiment.
+\end{itemize}
+
+The process also decides how much a difference is worth.  In a quick
+check, a single crash is a lead; in a release gate, a single crash is a
+failure that needs a stated cause.  Tuning can move the boundary between
+those readings only by changing what was tested, not by changing what a
+crash means.
+
+\subsection{What a finite campaign can claim}
+
+The frame for all of this is the size of the real system.  In a real-world
+case, the state space of the system is most often very large or infinite.
+Therefore we can only expect to cover a small part of the state space in
+testing.  The model's reachability graph is finite because the model
+abstracts: it has the places, bounds, and initial markings the
+specification writer declared, and the campaign explores it lazily up to
+\texttt{--max-states}.  The SUT's state space need not be finite, and the
+model is not the SUT.  A campaign is therefore always a sample.
+``Coverage complete'' means every explored edge is covered and no declared
+target is left to seek over that graph; it does not mean that the SUT has
+been exhaustively tested.  A parameter can change which small part is
+visited---the frontier, the risky branch, the rare transition, the long
+corridor---but no parameter can turn the sample into a proof.
+
+This is why the useful question is not ``how do I maximise coverage?'' but
+``which part of the state space does this decision need, and what would
+make me change my mind?''.  A crash found is a fact about this run.  A
+crash not found is not a proof of absence.  The campaign's job is to make
+the first kind of fact likely and the second kind honest.
+
+\subsection{A tuning procedure}
+
+\begin{enumerate}[leftmargin=2.2em]
+  \item State the test question and the decision it informs.  Write down
+        what a finding would change.
+  \item Fix the model, and run \texttt{check} and \texttt{explore} before
+        tuning anything.  A parameter cannot repair a wrong model.
+  \item Record the baseline: seeds, rates, schedule, budget, run length,
+        tool version, and stop reason.  Run it twice with the same seeds to
+        see the timing noise.
+  \item Change one lever.  Keep both seeds.  Compare at equal runs, or at
+        equal budget with the load and the stop reason written down.
+  \item Read the mechanism, not only the totals: crashes, long runs, which
+        edges, the pair layer, the prelude history.  A coverage gain bought
+        by crashing more is not the same result.
+  \item Keep the change only if it survives the seeds and serves the
+        decision; otherwise revert it.  A parameter set that is merely
+        different is not an improvement.
+  \item Before reusing pheromone, run the comparison and read the
+        fingerprint and the replay count.  In a pipeline, add
+        \texttt{--require-identical} when an unreviewed specification edit
+        must be rejected.
+  \item Put the final parameters in the campaign log with the versions.  A
+        result without them is an anecdote.
+\end{enumerate}
+
 \section{The semantics of testing: conformance, quiescence, and ioco}\label{sec:semantics}
 
 The previous chapter is about choosing tests.  This one is about what a test
@@ -2929,7 +3168,7 @@ format, the post-mortem machinery, the crash-credibility experiment, the
 temporal-logic open item and the command hooks are described in the
 project's engineering record and plug-in protocol documentation.  The
 publication is intentionally implementation-faithful: the defaults and the
-edge cases quoted here are the ones in the implementation at \texttt{v0.2.3}.
+edge cases quoted here are the ones in the implementation at \texttt{v0.2.4}.
 If a definition here and the code ever disagree, the code is the ground truth
 and this document should be corrected.
 
@@ -3191,8 +3430,10 @@ $B_{\mathrm{exp}}$ & markings expanded per iteration & 200 \\
 $D$ & back-propagation depth & 5 \\
 $\gamma$ & depth decay & 0.7 \\
 $\alpha,\beta,\lambda$ & attract, novelty, repel exponents & 1, 1, 1 \\
-$\varepsilon_a$ & attractive evaporation per iteration & 0.10 \\
-$\varepsilon_r$ & repellent evaporation per iteration & 0.02 \\
+$\varepsilon_a$ & attractive evaporation per aging step
+  (\texttt{--evaporation-attract}) & 0.10 \\
+$\varepsilon_r$ & repellent evaporation per aging step
+  (\texttt{--evaporation-repel}) & 0.02 \\
 $3.0$ & catastrophe deposit (ants) & 3.0 \\
 $2.0$ & target deposit & 2.0 \\
 $1.0$ & unexplored deposit (\texttt{--unexplored-attraction}) & 1.0 \\

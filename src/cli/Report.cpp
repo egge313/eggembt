@@ -956,8 +956,11 @@ JsonValue campaignJson(const Net &net, const Session &session, const CampaignRep
         strategy.set("errors", JsonValue::string(toString(*session.config().errorPriority)));
         o.set("strategy", strategy);
     }
-    // DeepSeek V4.1 Flash: where the pheromone ages, and the campaign budget.
+    // DeepSeek V4.1 Flash: where the pheromone ages, how much each step costs,
+    // and the campaign budget. The rates are always emitted (v0.2.4).
     o.set("evaporate_between_runs", JsonValue::boolean(session.config().evaporateBetweenRuns));
+    o.set("evaporation_attract", JsonValue::number(session.config().ants.evaporationAttract));
+    o.set("evaporation_repel", JsonValue::number(session.config().ants.evaporationRepel));
     o.set("time_budget_ms", JsonValue::number(static_cast<double>(session.config().timeBudget.count())));
     // DeepSeek V4.1 Flash: the rare hunt (doku section 30). Both keys are
     // always emitted so the schema does not depend on the model or the option.

@@ -1264,6 +1264,17 @@ colony once: the attract channel loses 10 %, the repel channel 2 %, and an
 edge that is already saturated loses its attract outright. That is the
 historical setting and it stays the default.
 
+The rates themselves are switches: `--evaporation-attract R` and
+`--evaporation-repel R`, each a fraction from 0 to 1, defaulting to 0.10 and
+0.02. They apply to whichever schedule is in force, per suggestion or at the
+run boundary. The console prints the effective pair beside the schedule
+(`evaporation rates: attract 0.1, repel 0.02 per aging step`), and the JSON
+carries them as `evaporation_attract` and `evaporation_repel`, so two
+campaigns are comparable only when the pair agrees. A rate of 0 stops that
+channel's aging; it does not switch the channel off, and saturation and the
+matured-target exception still apply. Change a rate only as a hypothesis:
+the shallow fork has a plateau, and the deep corridor shows where it ends.
+
 The repel channel's 2 % is the one that matters for a lesson learned the
 hard way: a catastrophe. Its half-life is about 34 suggestions. In a short
 run that is plenty — the next run starts with the lesson still loud. In a
@@ -1279,21 +1290,21 @@ three counts: per-suggestion aging gives three crashes, three long runs, and
 1,568–1,573 edges. It is a contrast in crashes, productive runs, and
 coverage, not the same edge counts.
 
-A sweep of the rate itself (`journal.md` §31) finds the same outcome from 0.005
-to 0.10 per suggestion on this benchmark: the fork is reached only about
-five suggestions after the lesson is laid, so the short interval survives
-even a fast decay, and the pair layer plus the safe route's attract protect
-the choice twice. The per-suggestion default is on a plateau for this shape,
-not on a cliff.
+A sweep of the rate itself (`journal.md` §31) finds the same outcome from
+`--evaporation-repel 0.005` to `0.10` per suggestion on this benchmark: the
+fork is reached only about five suggestions after the lesson is laid, so the
+short interval survives even a fast decay, and the pair layer plus the safe
+route's attract protect the choice twice. The per-suggestion default is on a
+plateau for this shape, not on a cliff.
 
 The plateau ends when the interval grows. A 200-step corridor to the same
 fork (six runs of 500 events, the ring reduced to 200 positions to keep the
 experiment cheap) gives per-suggestion aging **five** crashes, one long run,
 and 500 edges, while boundary aging gives **two** crashes, two long runs,
 and 605 edges. Running the same corridor with a four-times slower
-per-suggestion repel rate (0.005 instead of 0.02) recovers the boundary
-result exactly — two crashes, two long runs, 605 edges — so the mechanism is
-retention, not the boundary rule itself.
+per-suggestion repel rate (`--evaporation-repel 0.005` instead of 0.02)
+recovers the boundary result exactly — two crashes, two long runs, 605 edges
+— so the mechanism is retention, not the boundary rule itself.
 
 That answers the long-run question. For the default per-suggestion schedule,
 yes: a run that makes many suggestions needs a lower repel rate, because
@@ -1340,7 +1351,7 @@ install it — prerequisites, `cmake --install`, platform notes, troubleshooting
 ### 8.1 The commands
 
 ```
-eggembt v0.2.3 - model-based testing with Petri-net specifications
+eggembt v0.2.4 - model-based testing with Petri-net specifications
 
 Usage: eggembt <command> [options]
 
@@ -1555,6 +1566,8 @@ Guidance (the ant colony, §7):
 | `--evaporate-restored-pheromones` | off | age the rebuilt teaching once between restored runs; deposits into matured targets and errors are spared (§7.3) |
 | `--goal-priority P` | the model's `strategy.goals`, else balanced | `balanced` \| `targets` \| `coverage` — whether targets and milestones or fresh coverage should win (§8.5) |
 | `--error-priority P` | the model's `strategy.errors`, else balanced | `balanced` \| `seek` \| `avoid` — how much risk on the way into an error is accepted and how hard a satisfied error is avoided (§8.5) |
+| `--evaporation-attract R` | 0.10 | fraction of the attract channel lost per aging step, 0–1 (§7.4) |
+| `--evaporation-repel R` | 0.02 | the same for the repel channel; lower keeps a lesson longer, and keeps a stale lesson longer (§7.4) |
 | `--evaporate-between-runs` | off | the ants still walk at every suggestion, but the pheromone ages once per finished run instead of at every suggestion (§7.4) |
 | `--merge-good-only` | off | a merge rebuilds only the good channel (milestones and sought targets), not the catastrophe repel (§7.3, §8.9) |
 | `--merge-bad-only` | off | a merge rebuilds only the bad channel (the catastrophe repel), not the good channel (§7.3, §8.9) |
@@ -2015,9 +2028,9 @@ number that starts again. The run verdict is the manager's word:
 fault, and crash counts, the wall-clock time, and the coverage figures.
 
 ```
-{"type":"header","format":"eggembt-log","version":1,"campaign":1,"tool":"v0.2.3","time":"2026-12-07T06:15:00Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'","notes":["Test Manager: Phase 7 complete."]}
+{"type":"header","format":"eggembt-log","version":1,"campaign":1,"tool":"v0.2.4","time":"2026-12-07T06:15:00Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'","notes":["Test Manager: Phase 7 complete."]}
 {"type":"run","campaign":1,"time":"2026-12-07T06:15:00Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","run":1,"outcome":"completed","verdict":"pass","detail":"good target marking 'done': the campaign ends here","events":1,"inputs":1,"dumps":0,"new_states":2,"new_edges":1,"duration_ms":20.483062,"budget_reached":false,"coverage_done":false,"stuck":false,"errors_reached":[],"milestones_reached":[],"fixed_disproved":[],"good_target":"done","notes":[],"command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'"}
-{"type":"campaign","campaign":1,"time":"2026-12-07T06:15:00Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","complete":true,"verdict":"complete","stop_reason":"the good target marking 'done' was reached","runs":1,"faults":0,"crashes":0,"fixed_disproved_count":0,"wall_ms":20.624148000000002,"coverage":{"states_known":2,"states_covered":2,"edges_known":1,"edges_covered":1,"transitions_total":1,"transitions_covered":1,"places_total":2,"places_covered":2},"warnings":[],"notes":["Test Manager: Phase 7 complete."],"command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'"}
+{"type":"campaign","campaign":1,"time":"2026-12-07T06:15:00Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","complete":true,"verdict":"complete","stop_reason":"the good target marking 'done' was reached","runs":1,"faults":0,"crashes":0,"fixed_disproved_count":0,"wall_ms":20.624148,"coverage":{"states_known":2,"states_covered":2,"edges_known":1,"edges_covered":1,"transitions_total":1,"transitions_covered":1,"places_total":2,"places_covered":2},"warnings":[],"notes":["Test Manager: Phase 7 complete."],"command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'"}
 ```
 
 The location comes from `--log-file FILE`, which overrides the model's
@@ -2056,8 +2069,8 @@ and what each one yields.
 
 When the specification changes, the first question is what changed; the
 second is whether the old pheromone is still meaningful. `eggembt diff OLD NEW
-[--json FILE] [--strict] [--no-color]` answers the first without running
-anything.
+[--json FILE] [--strict] [--require-identical] [--no-color]` answers the first
+without running anything.
 
 The comparison walks both nets by identifier, so declaration order is
 irrelevant, and reports every added, removed, or changed place, transition,
@@ -2081,7 +2094,11 @@ Specification comparison
 Differences are a result, not a failure: the exit code is 0. `--json FILE`
 writes the two sides, the fingerprints, `graph_compatible`, `identical`, the
 list of changes and per-kind counts. `--strict` treats loader warnings as
-errors, as everywhere else.
+errors, as everywhere else. `--require-identical` turns a difference into
+exit code 1, which is what a CI job wants when an unreviewed specification
+edit must not pass: a difference is then a rejected input, but not a failed
+comparison. Identical files exit 0, and a load or write error stays 2 with or
+without the switch, so the three outcomes remain distinguishable.
 
 The change declarations of §2.3 are ordinary diff details, not structural
 changes:
@@ -2285,6 +2302,7 @@ Guidance  ant colony: 9 round(s), 180 ant walk(s)
   unexplored territory: deposit 1 per frontier arrival
   strategy: goals balanced, errors balanced
   evaporation: per suggestion
+  evaporation rates: attract 0.1, repel 0.02 per aging step
   restored pheromones: 50%; merge evaporation: off; channels: good and bad
 
 Time  campaign 25.5 ms, mean run 25.4 ms (longest 25.4 ms), 313.7 events/s
@@ -2352,14 +2370,15 @@ Time  campaign 25.5 ms, mean run 25.4 ms (longest 25.4 ms), 313.7 events/s
 `dump_on_livelock`, `tsuffix`, `unexplored_attraction`, `restored_pheromones`,
 `merge_channels`, `crash_level`, `crash_attempts`, `crash_predictions`,
 `crash_kinds`, `coverage_curve`, `hook_timeout`,
-`hook_runs`, `strategy`, `evaporate_between_runs`,
-`evaporate_restored_pheromones`, `time_budget_ms`, `hunt_rare`,
+`hook_runs`, `strategy`, `evaporate_between_runs`, `evaporation_attract`,
+`evaporation_repel`, `evaporate_restored_pheromones`, `time_budget_ms`, `hunt_rare`,
 `rare_transitions`, `overlap`, `time`, and, only after a successful
 `--reuse-log`, `reuse`.
 The metadata keys are always present, empty when the model does not declare
 them; `spec_name` repeats `model` so a reader needs no separate lookup. The
 `strategy` object names the effective priorities (`{"goals": "...",
-"errors": "..."}`); `evaporate_between_runs` says where the pheromone aged
+"errors": "..."}`); `evaporate_between_runs` says where the pheromone aged,
+and `evaporation_attract` and `evaporation_repel` say how much each step cost
 (§7.4); `evaporate_restored_pheromones` says whether restored teaching aged
 between the restored runs and spared matured targets (§7.3);
 `merge_channels` is `good-and-bad`, `good-only`, or `bad-only` (§7.3, §8.9);
@@ -2835,9 +2854,10 @@ expect, because the first element already erases everything before it.
 
 ### 12.3 Evaporation and long runs
 
-Per suggestion, the attract loses 10 % and the repel 2 %. The repel
-half-life is about 34 suggestions; after 200 suggestions, 1.8 % is left
-(§7.4). So:
+Per suggestion, the attract loses 10 % and the repel 2 % by default; both
+rates are switches (§7.4), so the schedule and the rate can be chosen
+separately. The repel half-life is about 34 suggestions; after 200
+suggestions, 1.8 % is left. So:
 
 - **Within one long run**, a lesson from its beginning is essentially gone
   by its end unless `--evaporate-between-runs` is used. This is the stage at
@@ -2865,8 +2885,9 @@ The plateau was measured on the shallow fork, so v0.2.3 measured the deep
 case directly. With a 200-step corridor, six runs of 500 events, and the
 ring reduced to 200 positions, per-suggestion aging gives 5 crashes, 1 long
 run, and 500 covered edges; boundary aging gives 2 crashes, 2 long runs, and
-605 edges. A four-times slower per-suggestion rate (0.005) gives 2 crashes,
-2 long runs, and 605 edges — the boundary result. So a very long run does
+605 edges. A four-times slower per-suggestion rate
+(`--evaporation-repel 0.005`) gives 2 crashes, 2 long runs, and 605 edges —
+the boundary result. So a very long run does
 argue for a lower per-suggestion rate: the default is tuned for intervals of
 tens of suggestions, not hundreds. Boundary aging needs no such adjustment,
 because its retention is one rate step per run whatever the run length; its
@@ -3209,6 +3230,18 @@ changes neither the state space nor the oracle, and it does not make a wrong
 model right. Use it when the setup or the passage is genuinely boilerplate,
 not when the pheromone is inconvenient.
 
+The marker has a measurable price. On the four-run fork benchmark (200 events
+per run, seeds 1–3), marking the five-step corridor as a prelude gives three
+crashes, one long run, and 201 covered edges, against two crashes, two long
+runs, and 394 edges with the corridor normal. The prelude campaign collapses
+to the edge-only result. The pair layer's key is the marking together with
+the recent trace, and the corridor steps are the prefix under which the fork's
+two routes are distinguished; suppressing their teaching removes the history
+the pair layer needs. A setup step can be boilerplate to the SUT and still be
+part of the history on which the decision depends. Mark a prelude only when
+the step is boilerplate to the decision as well (`tst_pheromone`,
+`preludeCorridorOnTheForkBenchmark`).
+
 ### 13.8 The record and the budget
 
 A result is only as useful as the record that ties it to a specification and
@@ -3247,7 +3280,203 @@ happens to be; the stop reason and the campaign log record that it did.
    semantic claim; the specification writer and the programmer, not the
    colony, are responsible for it.
 
-## 14. Model-based testing figures
+## 14. Tweaking the parameters
+
+Every number in §7 and §8.3 has a default, and every default came from a
+benchmark, a measurement, or a deliberate failure mode (§12). Changing one
+is a hypothesis about *this* model and *this* campaign, not a setting to
+copy from somewhere else. This chapter is about the consequences: what a
+change buys, what it costs, and which campaign boundary conditions decide
+whether the comparison means anything.
+
+### 14.1 The levers, and what they are coupled to
+
+The parameters are not independent. The evaporation rate and the aging
+schedule decide how long a lesson survives; the T-suffix and the
+prelude/interlude markers decide what counts as the context of a lesson;
+the goal and error priorities decide which lesson is worth laying; and the
+run budget decides how often any of it is used. The main levers:
+
+| lever | what it changes | the risk |
+|-------|-----------------|----------|
+| `--evaporation-attract R`, `--evaporation-repel R` | how much of each channel is lost per aging step (§7.4) | a low rate keeps a stale or wrong lesson as faithfully as a good one |
+| `--evaporate-between-runs` | when the aging happens, not whether the ants walk (§7.4) | a wrong lesson laid early steers a whole long run |
+| `--tsuffix N` | the (marking, T-suffix) pair context (§7.2) | a longer suffix is more exact, so it repeats less; more memory |
+| `--unexplored-attraction N` | the ants' deposit on the unresolved frontier (§7.1) | too high a value starves targets and errors |
+| `--goal-priority P`, `--error-priority P` | which goal wins, and how much risk is accepted (§8.5) | coverage bought with crashes, or targets bought with coverage |
+| `--crash-level L`, `--crash-attempts N` | when a crash prediction is settled (§6.11) | certainties cost runs; an early verdict can be wrong |
+| `--max-runs N`, `--max-events N`, `--budget D` | how much campaign there is | "complete" means less when the budget is small |
+| `--poll MS` | how quickly the agent sees an event (§8.5) | lower values fit more runs into a budget, at a CPU cost |
+| `--seed N`, `--ant-seed N` | the tie-breaks and the ants' walks | a different seed is a different campaign, not a rerun |
+
+Two consequences follow. First, change one lever at a time: a rate change
+and a schedule change together cannot be attributed to either. Second, a
+lever that helps one model can hurt another, because the model's shape is
+what the lever interacts with — the distance from a deposit to the next
+decision, the repetition of a trace prefix, the cost of a wrong lesson.
+
+### 14.2 Retention is not learning
+
+Lowering an evaporation rate makes the colony forget more slowly. It does
+not make the colony know more. The difference matters when the lesson is
+wrong: after a specification edit, a changed SUT, or a mislabelled
+transition, the same low rate that preserves a hard-won catastrophe also
+preserves a false one. The arithmetic is simple: the retention over `n`
+aging steps is `(1 - R)^n`, so at the default 2 % repel rate a lesson keeps
+half its strength for about 34 suggestions and 1.8 % after 200.
+
+The measurements behind §7.4 show both sides. On the shallow fork the
+per-suggestion rate has a plateau from 0.005 to 0.10: the decision comes
+about five suggestions after the deposit, so even a fast decay keeps
+enough. On the 200-step corridor the default loses the lesson and five
+crashes follow; `--evaporation-repel 0.005`, four times slower, recovers the
+boundary result exactly (two crashes, two long runs, 605 edges). Boundary
+aging needs no rate change for retention, because one run costs one step,
+but it keeps a wrong lesson for the whole run, and at equal runs it was
+about 10 % behind vanilla on the repair-heavy long-running model.
+
+So tune retention against the interval between the deposit and the
+decision, and tune staleness against the chance that the lesson is wrong.
+If you cannot estimate either, keep the default and use the T-suffix and
+the prelude markers to say what the lesson is about. When pheromone is
+restored from an older campaign, bound its life explicitly:
+`--restored-pheromones`, `--evaporate-restored-pheromones`, and
+`--merge-good-only` or `--merge-bad-only` (§7.3, §8.9). The `diff` command
+tells you whether the old graph is still compatible; it does not tell you
+whether the old lesson is still true.
+
+### 14.3 Campaign boundary conditions: wall time and CPU
+
+A campaign is an experiment with a boundary. `--budget` stops it wherever
+the clock says, `--max-runs` and `--max-events` stop it at a count, and
+`--max-states` stops the graph from growing past a limit. The stop reason
+is part of the result: "run limit reached" and "time budget reached" are
+not the same campaign as "coverage complete", even when the printed
+coverage numbers look similar.
+
+Wall time is the least portable boundary. The same budget buys fewer runs
+on a loaded machine, and the campaign's per-run rate depends on the SUT,
+the agent, the transport, and the scheduler. The long-running experiment
+(§12.3, `journal.md` §61) ran two campaigns at a time on a four-core
+desktop and bracketed the load effect with solo campaigns; the 480-second
+budget stopped between 133 and 185 runs. A coverage comparison across
+machines at equal wall time is therefore not a comparison of the tools; it
+is a comparison of the machines. Compare at equal runs, or record the
+budget, the load, and the stop reason with every result.
+
+CPU availability also changes what `--poll` means. Lowering it makes the
+agent react sooner, so a fixed budget fits more runs — in the 480-second
+experiment, `--poll 1` gave 154 runs and 4,470 markings / 4,925 edges,
+against 136 runs and 4,096 / 4,497 at the default — but it spends more CPU
+on polling. That is a throughput trade, not a better test: the extra runs
+are the same kind of runs. A test machine that is also doing something
+else may prefer the default and a larger budget.
+
+Two boundaries are not performance knobs at all. `--quiescence`,
+`--ack-timeout`, and `--idle-timeout` decide when the oracle calls the SUT
+silent or stuck. Lowering them to make a run finish converts a slow answer
+into a false one. The same holds for `--livelock-timeout`: it defines the
+window in which a repeated output is a livelock. Calibrate these against
+the real SUT (§8.5) before trusting any campaign that ends on them.
+
+### 14.4 The software process decides the tuning
+
+The right parameters depend on what the campaign is for. A quick
+exploratory run and a standing regression suite are different experiments,
+even against the same model.
+
+- **A quickie test.** The goal is discovery per minute: a short campaign,
+  a coverage or frontier priority, a short run length, one seed, and no
+  claim beyond "this ran and found (or did not find) something now". It is
+  legitimate to be aggressive here, and it is wrong to archive the result
+  as a baseline.
+- **Regular integration tests.** The goal is comparability: fixed seeds,
+  fixed rates, a budget generous enough to finish, a stable model, and a
+  campaign log that names the specification and SUT versions. Do not
+  retune per build, or a coverage trend stops meaning anything. A
+  `diff --require-identical` gate before reusing pheromone keeps an
+  unreviewed specification edit from passing silently.
+- **Nightly or weekly campaigns.** The goal is depth: a larger budget,
+  longer runs, and — if the model has long intervals between a lesson and
+  its use — boundary aging or a lower per-suggestion rate. Compare at
+  equal runs across nights, and watch for staleness after a SUT change.
+- **Release evidence.** The goal is the record: `spec_version`,
+  `sut_version`, the command line, the seeds, the stop reason, the
+  campaign log. The parameters are part of the result because a different
+  rate or schedule is a different experiment.
+
+The process also decides how much a difference is worth. In a quickie, a
+single crash is a lead; in a release gate, a single crash is a failure that
+needs a stated cause. Tuning can move the boundary between those readings
+only by changing what was tested, not by changing what a crash means.
+
+### 14.5 The state space is large or infinite
+
+The frame for all of this is the size of the real system:
+
+> We should keep in mind that in a real world case, the state space of the
+> system is most often very large or infinite. Therefore we can only expect
+> to cover a small part of the state space in testing.
+
+The model's reachability graph is finite because the model abstracts: it
+has the places, bounds, and initial markings the specification writer
+declared, and the campaign explores it lazily up to `--max-states`. The
+SUT's state space need not be finite, and the model is not the SUT. So a
+campaign is always a sample. "Coverage complete" means every explored
+edge is covered and no declared target is left to seek over that graph; it
+does not mean the SUT has been exhaustively tested. A parameter can change
+which small part is visited — the frontier, the risky branch, the rare
+transition, the long corridor — but no parameter can turn the sample into a
+proof.
+
+This is why the useful question is not "how do I maximise coverage?" but
+"which part of the state space does this decision need, and what would make
+me change my mind?". A crash found is a fact about this run. A crash not
+found is not a proof of absence. The campaign's job is to make the first
+kind of fact likely and the second kind honest.
+
+### 14.6 A tuning procedure
+
+1. State the test question and the decision it informs. Write down what a
+   finding would change.
+2. Fix the model, and run `check` and `explore` before tuning anything
+   (§8.4). A parameter cannot repair a wrong model.
+3. Record the baseline: seeds, rates, schedule, budget, run length, tool
+   version, and stop reason. Run it twice with the same seeds to see the
+   timing noise.
+4. Change one lever. Keep both seeds. Compare at equal runs, or at equal
+   budget with the load and the stop reason written down.
+5. Read the mechanism, not only the totals: crashes, long runs, which
+   edges, the pair layer, the prelude history. A coverage gain bought by
+   crashing more is not the same result.
+6. Keep the change only if it survives the seeds and serves the decision;
+   otherwise revert it. A parameter set that is merely different is not an
+   improvement.
+7. Before reusing pheromone, run `diff` and read the fingerprint and the
+   replay count (§8.9). In a pipeline, add `--require-identical` when an
+   unreviewed specification edit must be rejected.
+8. Put the final parameters in the campaign log with the versions. A
+   result without them is an anecdote.
+
+### 14.7 What not to tune
+
+- **Do not tune a finding away.** A deviation, a quiescence, or a crash is
+  the oracle speaking; changing a rate until it disappears changes what was
+  tested.
+- **Do not lower the oracle timeouts for speed.** A false quiescence is a
+  false pass (§6.5, §8.5).
+- **Do not mark a prelude to hide inconvenient pheromone.** The marker is a
+  claim about the behaviour, and it can remove the history the pair layer
+  needs (§13.7).
+- **Do not compare across rates, seeds, or budgets as if one thing
+  changed.** That is a different campaign, not a controlled comparison.
+- **Do not treat `--require-complete` as proof.** It is completeness over
+  the explored graph, under the declared coverage criterion.
+- **Do not use a single quickie run as a regression baseline.** The
+  seed-to-seed spread can exceed the effect you are trying to measure
+  (§12.10).
+
+## 15. Model-based testing figures
 
 https://remix-eggembt-model-based-testing-figures-9155.ai.studio
 
