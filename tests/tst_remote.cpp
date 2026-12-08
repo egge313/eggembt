@@ -274,8 +274,10 @@ static void testProtocolRoundTrips()
     {
         ProtocolMessage m;
         m.type = T::Fault;
+        m.run = 4;
         m.error = "the SUT refused the input";
-        CHECK(roundTrip(m).error == m.error);
+        const ProtocolMessage b = roundTrip(m);
+        CHECK(b.run == 4 && b.error == m.error);
     }
     {
         ProtocolMessage m;
@@ -311,8 +313,9 @@ static void testProtocolRoundTrips()
         m.label = "out";
         m.seq = 9;
         m.syncEvent = true;
+        m.batchMore = true;
         const ProtocolMessage b = roundTrip(m);
-        CHECK(b.run == 4 && b.seq == 9 && b.syncEvent && b.label == "out");
+        CHECK(b.run == 4 && b.seq == 9 && b.syncEvent && b.batchMore && b.label == "out");
     }
     {
         ProtocolMessage m;
@@ -732,7 +735,57 @@ static void testLateEventsOfAnEarlierRunAreDropped()
     SequencedEvent e;
     CHECK(q.tryPop(e) && e.event.label == "current");
     CHECK(q.tryPop(e) && e.event.label == "unnumbered");
+
+    // DeepSeek V4.1 Flash: a refused stimulus can be reported after its run
+    // ended, so the fault must carry the run and a stale one must be ignored
+    // (v0.2.2). A fault without a run number stays acceptable.
+    ProtocolMessage staleFault;
+    staleFault.type = ProtocolMessage::Type::Fault;
+    staleFault.run = first;
+    staleFault.error = "could not send input \"in1\" to the SUT";
+    agentEnd.sendLine(encodeMessage(staleFault));
+    CHECK(plugin.pollFault().empty());
+
+    ProtocolMessage currentFault;
+    currentFault.type = ProtocolMessage::Type::Fault;
+    currentFault.run = runNumber;
+    currentFault.error = "the current run failed";
+    agentEnd.sendLine(encodeMessage(currentFault));
+    CHECK(plugin.pollFault() == "the current run failed");
     (void)net;
+}
+
+static void testBatchedEventsArriveTogether()
+{
+    const Net net = makeThreeBranchNet();
+    Rig rig(net, FakeSutOptions{});
+    CHECK(rig.plugin->waitForHello(std::chrono::milliseconds(1000)));
+
+    EventQueue q;
+    std::string err;
+    CHECK(rig.plugin->startRun("start", PluginRunOptions{}, q, &err));
+
+    ProtocolMessage first;
+    first.type = ProtocolMessage::Type::Event;
+    first.kind = EventKind::Observed;
+    first.label = "first";
+    first.batchMore = true;
+    rig.agentEnd.sendLine(encodeMessage(first));
+    // DeepSeek V4.1 Flash: the plug-in holds the first event until the batch
+    // ends, so the tracker cannot act on half of it (v0.2.2).
+    CHECK(q.size() == 0);
+
+    ProtocolMessage last;
+    last.type = ProtocolMessage::Type::Event;
+    last.kind = EventKind::Died;
+    last.label = "the batch is complete";
+    rig.agentEnd.sendLine(encodeMessage(last));
+
+    CHECK(q.size() == 2);
+    SequencedEvent e;
+    CHECK(q.tryPop(e) && e.event.label == "first");
+    CHECK(q.tryPop(e) && e.event.label == "the batch is complete");
+    rig.plugin->stopRun(StopReason::Finished);
 }
 
 // ---------------------------------------------------------------------------
@@ -757,6 +810,7 @@ int main()
         {"faultsAndGarbageFromTheAgent", testFaultsAndGarbageFromTheAgent},
         {"theQueueMayBeDestroyedRightAfterStopRun", testTheQueueMayBeDestroyedRightAfterStopRun},
         {"lateEventsOfAnEarlierRunAreDropped", testLateEventsOfAnEarlierRunAreDropped},
+        {"batchedEventsArriveTogether", testBatchedEventsArriveTogether},  // DeepSeek V4.1 Flash
         {"synchronizedEventsTravelOverTheProtocol", testSynchronizedEventsTravelOverTheProtocol},  // DeepSeek V4.1 Flash
         {"anAgentWithoutTheAckCapabilityIsNoted", testAnAgentWithoutTheAckCapabilityIsNoted},  // DeepSeek V4.1 Flash
     };

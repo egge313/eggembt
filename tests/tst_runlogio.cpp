@@ -718,6 +718,49 @@ struct TstRunLogIO {
         T_VERIFY(runLogDisplayName("mariadb://u:secret@host").find("secret") == std::string::npos);
     }
 
+    // DeepSeek V4.1 Flash: a command line kept for the record must not keep a
+    // database password (v0.2.2). Only the password component changes, and a
+    // malformed or passwordless URL stays readable.
+    void redactsDatabasePasswords()
+    {
+        T_COMPARE(redactCommandLine("eggembt run spec.json --simulate"),
+                  std::string("eggembt run spec.json --simulate"));
+        T_COMPARE(redactCommandLine("eggembt run spec.json --log mariadb://alice:secret@db/specs"),
+                  std::string("eggembt run spec.json --log mariadb://alice:***@db/specs"));
+        T_COMPARE(redactCommandLine("eggembt report spec.json --log mariadb://alice@db/specs"),
+                  std::string("eggembt report spec.json --log mariadb://alice@db/specs"));
+        T_COMPARE(redactCommandLine(
+                      "eggembt report spec.json --log 'mariadb://alice:s3cr%40t@db:3307/specs?x=1'"),
+                  std::string("eggembt report spec.json --log 'mariadb://alice:***@db:3307/specs?x=1'"));
+        // Two logs in one command line are two places to redact.
+        T_COMPARE(redactCommandLine(
+                      "eggembt compare m mariadb://a:one@db/x mariadb://b:two@db/y"),
+                  std::string("eggembt compare m mariadb://a:***@db/x mariadb://b:***@db/y"));
+        // A colon after the @ belongs to the host and port, not to a password.
+        T_COMPARE(redactCommandLine("mariadb://host:3306/specs"), std::string("mariadb://host:3306/specs"));
+
+        // The writer and the reader both redact, so a hand-written session
+        // line cannot smuggle a password into the report either.
+        TempDir dir;
+        const std::string path = dir.filePath("redacted.jsonl");
+        std::string err;
+        RunLogWriter w;
+        RunLogSession s;
+        s.command = "eggembt campaign spec.json --log mariadb://alice:secret@db/specs";
+        T_VERIFY2(w.open(path, "aaaa", s, &err), minitest::cstr(err));
+        T_VERIFY2(w.append(sampleRun("run", RunOutcome::Completed), &err), minitest::cstr(err));
+        std::ifstream in(path);
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        T_VERIFY(text.find("secret") == std::string::npos);
+        T_VERIFY(minitest::contains(text, "mariadb://alice:***@db/specs"));
+        const RunLogReadResult r = readRunLog(path);
+        T_VERIFY2(r.ok, minitest::cstr(r.error));
+        T_COMPARE(r.contents.attempts.size(), std::size_t(1));
+        if (r.contents.attempts.size() == 1)
+            T_COMPARE(r.contents.attempts[0].command,
+                      std::string("eggembt campaign spec.json --log mariadb://alice:***@db/specs"));
+    }
+
     // DeepSeek V4.1 Flash: the campaign log's header, run and campaign
     // entries (doku section 42). Every entry repeats the specification and SUT
     // versions, so a line stays meaningful when the file spans versions.
@@ -1035,6 +1078,7 @@ int main()
     T_RUN(TstRunLogIO, damagedLineInTheMiddleIsAnError);
     T_RUN(TstRunLogIO, rejectsGarbageAndUnknownOutcome);
     T_RUN(TstRunLogIO, mariaDbUrlParsing);  // DeepSeek V4.1 Flash
+    T_RUN(TstRunLogIO, redactsDatabasePasswords);  // DeepSeek V4.1 Flash
     T_RUN(TstRunLogIO, campaignLogWritesHeaderRunAndCampaign);  // DeepSeek V4.1 Flash
     T_RUN(TstRunLogIO, campaignLogVerdictWords);  // DeepSeek V4.1 Flash
     T_RUN(TstRunLogIO, campaignLogAppendsAndRefusesForeignFiles);  // DeepSeek V4.1 Flash

@@ -126,6 +126,10 @@ std::string encodeMessage(const ProtocolMessage &m)
         o.set("seq", JsonValue::number(static_cast<double>(m.seq)));  // DeepSeek V4.1 Flash
         if (m.syncEvent)
             o.set("sync", JsonValue::boolean(true));  // DeepSeek V4.1 Flash: the SUT is held
+        // DeepSeek V4.1 Flash: more events of the same atomic batch follow
+        // (v0.2.2). An older tracker ignores the flag and sees single events.
+        if (m.batchMore)
+            o.set("more", JsonValue::boolean(true));
         break;
     case T::PostMortemResult: {
         o.set("id", JsonValue::number(static_cast<double>(m.id)));
@@ -141,6 +145,11 @@ std::string encodeMessage(const ProtocolMessage &m)
         break;
     }
     case T::Fault:
+        // DeepSeek V4.1 Flash: a fault belongs to the run that caused it
+        // (v0.2.2). The run is optional so that an older agent's fault is
+        // still understood.
+        if (m.run != 0)
+            o.set("run", JsonValue::number(static_cast<double>(m.run)));
         o.set("message", JsonValue::string(m.error));
         break;
     case T::StartRun:
@@ -236,6 +245,8 @@ bool decodeMessage(const std::string &line, ProtocolMessage &out, std::string *e
         m.seq = optInt(o, "seq", 0);  // DeepSeek V4.1 Flash: 0 for a tracker that does not send it
         if (const JsonValue *v = o.find("sync"))
             m.syncEvent = v->asBool();
+        if (const JsonValue *v = o.find("more"))  // DeepSeek V4.1 Flash: batch follows
+            m.batchMore = v->asBool();
         break;
     }
     case T::PostMortemResult:
@@ -252,6 +263,7 @@ bool decodeMessage(const std::string &line, ProtocolMessage &out, std::string *e
     case T::Fault:
         if (!needString(o, "message", m.error, error))
             return false;
+        m.run = optInt(o, "run", 0);  // DeepSeek V4.1 Flash: 0 for an older agent
         break;
     case T::StartRun:
         if (!needString(o, "initial", m.initial, error))

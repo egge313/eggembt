@@ -1305,7 +1305,7 @@ install it — prerequisites, `cmake --install`, platform notes, troubleshooting
 ### 8.1 The commands
 
 ```
-eggembt v0.2.0 - model-based testing with Petri-net specifications
+eggembt v0.2.2 - model-based testing with Petri-net specifications
 
 Usage: eggembt <command> [options]
 
@@ -1958,7 +1958,9 @@ engine's replayable record of every step; the campaign log is a compact
 management-facing diary. It is JSON Lines: a header, one entry per finished
 run, and one entry per campaign. Every entry repeats the specification and
 SUT versions, the command line, and the notes, so a line stays meaningful when
-the file spans several revisions. The header and every entry also carry a
+the file spans several revisions. A `mariadb://user:password@...` in the
+command line is recorded with the password replaced by `***`; the password
+never reaches the campaign log. The header and every entry also carry a
 **campaign id**: the first open writes 1 and each later open the next number,
 so a restarted campaign is visible as a new attempt and not only as a run
 number that starts again. The run verdict is the manager's word:
@@ -1968,7 +1970,7 @@ number that starts again. The run verdict is the manager's word:
 fault, and crash counts, the wall-clock time, and the coverage figures.
 
 ```
-{"type":"header","format":"eggembt-log","version":1,"campaign":1,"tool":"v0.2.0","time":"2026-12-07T06:15:00Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'","notes":["Test Manager: Phase 7 complete."]}
+{"type":"header","format":"eggembt-log","version":1,"campaign":1,"tool":"v0.2.2","time":"2026-12-07T06:15:00Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'","notes":["Test Manager: Phase 7 complete."]}
 {"type":"run","campaign":1,"time":"2026-12-07T06:15:00Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","run":1,"outcome":"completed","verdict":"pass","detail":"good target marking 'done': the campaign ends here","events":1,"inputs":1,"dumps":0,"new_states":2,"new_edges":1,"duration_ms":20.483062,"budget_reached":false,"coverage_done":false,"stuck":false,"errors_reached":[],"milestones_reached":[],"fixed_disproved":[],"good_target":"done","notes":[],"command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'"}
 {"type":"campaign","campaign":1,"time":"2026-12-07T06:15:00Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","complete":true,"verdict":"complete","stop_reason":"the good target marking 'done' was reached","runs":1,"faults":0,"crashes":0,"fixed_disproved_count":0,"wall_ms":20.624148000000002,"coverage":{"states_known":2,"states_covered":2,"edges_known":1,"edges_covered":1,"transitions_total":1,"transitions_covered":1,"places_total":2,"places_covered":2},"warnings":[],"notes":["Test Manager: Phase 7 complete."],"command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'"}
 ```
@@ -2251,7 +2253,14 @@ Time  campaign 25.5 ms, mean run 25.4 ms (longest 25.4 ms), 313.7 events/s
   external stop request.
 - **Coverage** counts transitions/places exactly, and states/edges as
   *known* (the graph may still be growing, §3.3). Uncovered transitions are
-  listed under "Transitions not definitely covered".
+  listed under "Transitions not definitely covered". With at least two runs,
+  a **Coverage at equal run counts** table follows: the cumulative first
+  visits at runs 1, 10, 25, 50, 100, 250, 500, and 1000, plus the final run.
+  It separates "more coverage per run" from "more runs per minute".
+- **Crashes by kind** groups the campaign's spontaneous SUT deaths by the
+  structured `crash_kind` an agent reports (§6.7): one row per kind with its
+  run count and first and last run. A death without a kind is
+  `unclassified`; the table is absent when no run crashed.
 - **Guidance** reports which steering ran and its switches — the colony's
   iterations and walks, the policies, the post-mortem modes, the catastrophe
   pricing, the milestones. The `restored pheromones` line ends with
@@ -2291,7 +2300,8 @@ Time  campaign 25.5 ms, mean run 25.4 ms (longest 25.4 ms), 313.7 events/s
 `catastrophe_time_pricing`, `coverage_threshold`, `deadlock_policy`,
 `livelock_policy`, `satisfied_target_policy`, `dump_on_deviation`, `dump_on_quiescence`,
 `dump_on_livelock`, `tsuffix`, `restored_pheromones`, `merge_channels`,
-`crash_level`, `crash_attempts`, `crash_predictions`, `hook_timeout`,
+`crash_level`, `crash_attempts`, `crash_predictions`, `crash_kinds`,
+`coverage_curve`, `hook_timeout`,
 `hook_runs`, `strategy`, `evaporate_between_runs`,
 `evaporate_restored_pheromones`, `time_budget_ms`, `hunt_rare`,
 `rare_transitions`, `overlap`, `time`.
@@ -2312,7 +2322,11 @@ attempts_used}`. `seen` is definite transition coverage, so an ambiguous
 "may have happened" does not count (§8.5). Every run also carries
 `fixed_disproved`, an array (possibly empty) of the claims that run's
 spontaneous crash refuted, each `{transition, label?, fixed, references}`
-(§6.7).
+(§6.7). `crash_kinds` is always present (possibly empty), one object per
+observed kind: `{kind, runs, first_run, last_run}`, with `unclassified` for
+a death the agent did not classify. `coverage_curve` is always present too:
+`{run, states, edges, transitions}` at the fixed checkpoints and at the
+final run, with cumulative first visits.
 The two guidance switches of the 17 November batch are always present,
 e.g. `"tsuffix": 0, "restored_pheromones": 50`, and so are the three crash keys
 (§6.11): the credibility level, the implicit give-up budget, and per entry
@@ -2392,9 +2406,11 @@ and the MariaDB backend both keep it with the event, and the full JSON of a
 run preserves it verbatim.
 
 `report --json FILE` writes `runs_replayed`, `attempt`, `attempts`,
-`quiescence_checks`, `coverage` and
+`quiescence_checks`, `coverage`, `crash_kinds`, `coverage_curve` and
 `fixed_disproved`: the fixed claims the recorded spontaneous crashes
-refuted, with each run, transition, claim, and attribution (§6.7).
+refuted, with each run, transition, claim, and attribution (§6.7). The
+console report rebuilt from a log prints the same crash-kind and equal-run
+tables as a live campaign.
 
 **Coverage per element.** `run --coverage-elements --json FILE` or
 `report --coverage-elements --json FILE` add two arrays to the report:
@@ -2528,6 +2544,17 @@ What the number is **not**:
 - printed rounded to whole percent; `--csv` and `--json` carry the exact
   values.
 
+**Timing and provenance.** `compare` also prints a `Timing split` table with
+one row per log: the mean of the event-to-event upper bound and the means of
+the in-to-out and end-to-end intervals over the replayed runs, each with its
+measured count (§8.3). The first column still includes the tester's
+transport; the split does not, which is what makes two agents or two SUT
+builds comparable. Each log's session lines are printed above it: the tool
+version and the command line, so the reader sees which build and which
+`--agent` produced the numbers. The `--json` side objects carry the same
+data as `attempts` and `timing`. A `mariadb://user:password@...` in a
+recorded command line appears with the password replaced by `***`.
+
 ### 10.7 The logs, and what can be extracted from them
 
 The tool keeps two logs. Both are JSON Lines, append-only, and flushed per
@@ -2545,7 +2572,9 @@ exist for different readers.
 **The run log** is the engine's record. A `session` line opens each attempt
 with its time, tool version, and command line, and every run names its
 attempt; a file written before the marker reads as attempt 1, and a
-concatenated file starts a new attempt at each header. A run is one entry with
+concatenated file starts a new attempt at each header. A database password
+inside a recorded command line is replaced by `***` on writing and on
+reading, so neither an old nor a new log can leak one. A run is one entry with
 its initial marking, outcome, detail, crash attribution and kind, timestamp,
 event and input counts, the ordered steps and events, and the per-visit
 timing. Because the steps are there, the log can be replayed and the colony
@@ -3137,3 +3166,38 @@ happens to be; the stop reason and the campaign log record that it did.
 7. Treat coverage as necessary, not sufficient. Every label change is a
    semantic claim; the specification writer and the programmer, not the
    colony, are responsible for it.
+
+## 14. Model-based testing figures
+
+https://remix-eggembt-model-based-testing-figures-9155.ai.studio
+
+The page draws the mechanisms of §7 as one worked snapshot, split into four
+stages. Section 7 of the publication uses the same four figures; these are
+the values they show and how each one follows from the equations.
+
+- **Stage 01 — Before Crash Resolution.** The crash on `mine` is still
+  unresolved, so the board classifies its enabling and crash markings as
+  `Seeking`, not `Forbidden` (§6.11). An ant that arrives deposits the
+  target attraction `c_tgt = 2.0` into `a(e)`; back-propagation carries it
+  inward with the depth decay `gamma = 0.7`. The snapshot shows
+  `class(s_crash) = Seeking` and `a(e3c) = 2.00`, one full deposit.
+- **Stage 02 — SUT Crash Detected.** The SUT dies on entering `s_crash`
+  after `k = 4` stimuli. The `once` policy has now seen the required visit,
+  so `s_crash` turns `Forbidden`. The real-run catastrophe is
+  `A_cat = 3.0(1 + 0.25*min(4,8)) = 6.0`, back-propagated to depth `D = 5`
+  with `gamma = 0.7`. RefreshRegion marks the off-target region
+  `R = {s3, s_crash}` and sets the static repel `g(e) = rho = 1.0` on its
+  entrances, so the way in now carries both learned and static repel.
+- **Stage 03 — ACO Colony Steering.** The next iteration sends 20 ants for
+  at most 40 steps from the belief `B = {s2}`. With the default exponents,
+  an edge's weight is `w(e) = (a + a+ + 0.1) * nu * exp(-(r + g + r+))`.
+  The repel and off-target channels make `mine` expensive, while novelty
+  and target attraction favour the safe branch, `s_tgt`, and the frontier.
+  An ant still entering `s_crash` deposits `c_cat = 3.0` into `r(e)` and
+  dies; an ant reaching `s_tgt` or a frontier marking deposits into `a(e)`.
+- **Stage 04 — Suggester Choice eff(t).** At `B = {s2}` the suggester
+  ranks the candidate inputs by
+  `eff(t) = best + rho_risk*(1-rob) + h_haz*haz + w_rep*((r+g+r+)/tau_max) - w_att*((a+a+)/tau_max)`.
+  The input `mine` carries the hazard and repel terms and can be vetoed
+  when every target is `Forbidden`; the safe input scores lowest and goes to
+  the SUT. The T-suffix layer changes `r+` and `a+`, not the rule.

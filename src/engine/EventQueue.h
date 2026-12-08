@@ -39,6 +39,7 @@
 #include <cstdint>
 #include <deque>
 #include <mutex>
+#include <vector>
 
 namespace pn {
 
@@ -64,6 +65,22 @@ public:
     // Producer side. Thread-safe. `seq`, if given, receives the assigned
     // number; `needsAck` marks a synchronized event the producer waits on.
     PushResult push(SutEvent event, std::uint64_t *seq = nullptr, bool needsAck = false);
+
+    // Producer side. Thread-safe. Pushes several events as one atomic batch:
+    // the queue is locked once, so the consumer cannot observe a prefix while
+    // the producer is still adding the rest. A stimulus whose acknowledgement
+    // and death belong together uses this, so a fast tracker cannot send the
+    // next input between them. Either every event is accepted or, when the
+    // remaining capacity is too small, none is and the queue is marked
+    // overflowed. `seqs`, if given, receives the assigned number of every
+    // event in order.
+    struct BatchEvent {
+        SutEvent event;
+        bool needsAck = false;  // DeepSeek V4.1 Flash: the producer holds the SUT here
+    };
+    PushResult pushBatch(const std::vector<BatchEvent> &events,
+                         std::vector<std::uint64_t> *seqs = nullptr);
+    PushResult pushBatch(const std::vector<SutEvent> &events);
 
     // Consumer side. Non-blocking.
     bool tryPop(SequencedEvent &out);

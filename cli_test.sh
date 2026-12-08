@@ -56,7 +56,7 @@ hasnt() { ! grep -q -- "$1" "$TMP/out" || fail "output unexpectedly has \"$1\"";
 
 begin version
 # DeepSeek V4.1 Flash: the version follows the git branch (doku section 20).
-run 0 "$EGGEMBT" version && has "^eggembt v0[.]2[.]0$"
+run 0 "$EGGEMBT" version && has "^eggembt v0[.]2[.]2$"
 
 # GLM-5.3-Flash: the credits, byte for byte as Egge asked for them.
 begin credits
@@ -439,11 +439,13 @@ cat >"$TMP/crashy.json" <<'EOF'
 EOF
 run 0 "$EGGEMBT" campaign "$TMP/crashy.json" --simulate --seed 7 --sim-seed 3 --max-runs 12 --no-color \
     && has "the crash was attributed to t:strike (deterministic: 1 attempt(s), 1 crash(es))" \
-    && has "Crash predictions" && has "t:strike    always      deterministic  1         1        0 / 1"
+    && has "Crash predictions" && has "t:strike    always      deterministic  1         1        0 / 1" \
+    && has "Crashes by kind" && has "unclassified  1     1          1"
 run 0 "$EGGEMBT" campaign "$TMP/crashy.json" --simulate --seed 7 --sim-seed 3 --max-runs 12 --quiet --json "$TMP/cr.json"
 grep -q '"crash_level":0.94' "$TMP/cr.json" && grep -q '"crash_attempts":6' "$TMP/cr.json" \
     && grep -q '"prediction":"always"' "$TMP/cr.json" && grep -q '"status":"deterministic"' "$TMP/cr.json" \
-    || fail "json does not report the crash experiment"
+    && grep -q '"crash_kinds":\[{"kind":"unclassified","runs":1,"first_run":1,"last_run":1}\]' "$TMP/cr.json" \
+    || fail "json does not report the crash experiment or the crash kinds"
 
 # GLM-5.3-Flash: a death nobody predicted gets an implicit entry at the last
 # credited step. --sim-crash-after N kills the simulated SUT mid-run wherever
@@ -592,11 +594,14 @@ begin time-and-overlap
 # GLM-5.3-Flash: testing time next to coverage, and how much the runs of a
 # campaign overlap.
 run 0 "$EGGEMBT" campaign "$ELEVATOR" --simulate --quiescence 40 --max-runs 3 --no-color \
-    && has "Time  campaign" && has "events/s" && has "mean pairwise Jaccard"
+    && has "Time  campaign" && has "events/s" && has "mean pairwise Jaccard" \
+    && has "Coverage at equal run counts" && has "cumulative first visits"
 run 0 "$EGGEMBT" campaign "$ELEVATOR" --simulate --quiescence 40 --max-runs 3 --quiet --json "$TMP/time.json"
 grep -q '"duration_ms":[0-9]' "$TMP/time.json" && grep -q '"wall_ms":[0-9]' "$TMP/time.json" \
     && grep -q '"events_per_s":[0-9]' "$TMP/time.json" && grep -q '"mean_pairwise"' "$TMP/time.json" \
-    || fail "json lacks the time and overlap criteria"
+    && grep -q '"coverage_curve":\[{"run":1,"states":[0-9]*,"edges":[0-9]*,"transitions":[0-9]*},' "$TMP/time.json" \
+    && grep -q '{"run":3,' "$TMP/time.json" \
+    || fail "json lacks the time, overlap, or equal-run curve"
 
 begin compare
 # GLM-5.3-Flash: the mutual overlap of two campaigns' coverage (Jaccard
@@ -607,10 +612,19 @@ run 0 "$EGGEMBT" compare "$ELEVATOR" "$TMP/cmp-a.jsonl" "$TMP/cmp-a.jsonl" --no-
     && has "campaigns as a whole: transitions 100%"
 run 0 "$EGGEMBT" campaign "$ELEVATOR" --simulate --quiescence 40 --max-runs 3 --seed 2 --quiet --log "$TMP/cmp-b.jsonl" >/dev/null
 run 0 "$EGGEMBT" compare "$ELEVATOR" "$TMP/cmp-a.jsonl" "$TMP/cmp-b.jsonl" --no-color --csv "$TMP/ov.csv" \
-    && has "Overlap" && has "run against run" && has "transition overlap"
+    --json "$TMP/cmp.json" \
+    && has "Overlap" && has "run against run" && has "transition overlap" \
+    && has "Timing split" && has "in-out" && has "e2e" \
+    && has "tool v0.2.2" && has "command eggembt campaign"
 grep -q '^group,i,j,transitions,states,edges' "$TMP/ov.csv" || fail "csv lacks its header"
 grep -q '^cross,0,0,' "$TMP/ov.csv" || fail "csv lacks cross rows"
 grep -q '^within-a,0,1,' "$TMP/ov.csv" || fail "csv lacks within rows"
+grep -q '"tool":"v0.2.2","command":"eggembt campaign' "$TMP/cmp.json" \
+    || fail "compare json lacks the session metadata"
+grep -q '"timing":{"upper":{"measured":[1-9]' "$TMP/cmp.json" \
+    || fail "compare json lacks the timing split"
+grep -q '"e2e":{"measured":[1-9]' "$TMP/cmp.json" \
+    || fail "compare json lacks the end-to-end count"
 
 begin require-complete
 run 4 "$EGGEMBT" run "$ELEVATOR" --simulate --quiescence 40 --max-runs 1 --require-complete --sim-weight jam=0 --sim-weight obstruct=0 --sim-weight clear=0 && has "transitions not definitely covered\|Transitions not definitely covered"
@@ -784,10 +798,13 @@ if [ -n "$GDB_AGENT" ] && [ -x "$GDB_AGENT" ] && [ -n "$GDB_DEMO_SUT" ] && [ -x 
     mkdir -p "$TMP/cores"
     GDB_AGENT_CMD="$GDB_AGENT --program $GDB_DEMO_SUT --dump-dir $TMP/cores --observe coffee.served=brew_coffee --input coin=coin --input brew=brew --input crash=crash"
     run 0 "$EGGEMBT" campaign "$GDB_MODEL" --agent "$GDB_AGENT_CMD" --quiescence 400 \
-        --seed 3 --max-runs 2 --log "$TMP/gdb.jsonl" --no-color \
+        --seed 3 --max-runs 2 --log "$TMP/gdb.jsonl" --json "$TMP/gdb.json" --no-color \
         && has "run 1    sut_crashed" && has "the SUT died: SIGSEGV" \
         && has "the crash was attributed to t:crash" \
-        && has "1 post-mortem(s)" && has "Post-mortems" && has "dump-1.core"
+        && has "1 post-mortem(s)" && has "Post-mortems" && has "dump-1.core" \
+        && has "Crashes by kind" && has "segfault"
+    grep -q '"crash_kinds":\[{"kind":"segfault","runs":[1-9]' "$TMP/gdb.json" \
+        || fail "the campaign json does not group the SIGSEGV as segfault"
     # The run log carries the breakpoint observation, the death, the
     # attribution and the post-mortem stack.
     grep -q '"label":"coffee.served"' "$TMP/gdb.jsonl" \

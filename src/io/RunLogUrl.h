@@ -46,4 +46,10 @@ RunLogUrl parseRunLogUrl(const std::string &url);
 // `mariadb://` location. A malformed URL is redacted defensively.
 std::string runLogDisplayName(const std::string &path);
 
+// Redacts every `mariadb://user:password@...` inside a full command line, so
+// the session line and the campaign log can keep the command without keeping
+// a database password. Only the password component is replaced, with `***`;
+// a URL without userinfo or without a colon before its `@` is unchanged.
+std::string redactCommandLine(const std::string &text);
+
 }  // namespace pn

@@ -63,6 +63,7 @@ void AgentServer::onLine(const std::string &line)
     if (!decodeMessage(line, m, &error)) {
         ProtocolMessage fault;
         fault.type = T::Fault;
+        fault.run = run_;  // DeepSeek V4.1 Flash: keep a late fault out of the next run
         fault.error = "bad message from the tracker: " + error;
         send(fault);
         return;
@@ -92,6 +93,7 @@ void AgentServer::onLine(const std::string &line)
         if (!sut_.stimulate(m.label, &err)) {
             ProtocolMessage fault;
             fault.type = T::Fault;
+            fault.run = run_;  // DeepSeek V4.1 Flash: a refused input belongs to this run
             fault.error = "could not send input \"" + m.label + "\" to the SUT: " + err;
             send(fault);
         }
@@ -152,29 +154,39 @@ void AgentServer::forward()
             reportedFault = fault;
             ProtocolMessage m;
             m.type = ProtocolMessage::Type::Fault;
+            m.run = run_;  // DeepSeek V4.1 Flash: the plugin's fault belongs to this run
             m.error = fault;
             send(m);
         }
         if (!local_.waitForEvents(std::chrono::milliseconds(5)))
             continue;
-        while (local_.tryPop(e)) {
+        // DeepSeek V4.1 Flash: send everything the SUT has reported as one
+        // atomic batch (v0.2.2). The last event says "more": false; the
+        // tracker's plug-in buffers the batch and pushes it as a unit, so a
+        // stimulus acknowledgement and the death that follows it cannot be
+        // acted on separately. A lone event is simply a batch of one.
+        std::vector<SequencedEvent> drained;
+        while (local_.tryPop(e))
+            drained.push_back(std::move(e));
+        for (std::size_t i = 0; i < drained.size(); ++i) {
             ProtocolMessage m;
             m.type = ProtocolMessage::Type::Event;
             m.run = run_;
-            m.kind = e.event.kind;
-            m.label = e.event.label;
-            m.timestampMs = e.event.timestampMs;
-            m.note = e.event.note;  // DeepSeek V4.1 Flash: agent annotation (v0.1.3 item 2)
-            m.crashKind = e.event.crashKind;  // DeepSeek V4.1 Flash: v0.1.5 item 3
+            m.kind = drained[i].event.kind;
+            m.label = drained[i].event.label;
+            m.timestampMs = drained[i].event.timestampMs;
+            m.note = drained[i].event.note;  // DeepSeek V4.1 Flash: agent annotation (v0.1.3 item 2)
+            m.crashKind = drained[i].event.crashKind;  // DeepSeek V4.1 Flash: v0.1.5 item 3
             {
                 // DeepSeek V4.1 Flash: number the events of the run and remember
                 // which local sequence a held event's ack must wake.
                 std::lock_guard<std::mutex> lock(state_);
                 m.seq = nextEventSeq_++;
-                m.syncEvent = e.needsAck;
-                if (e.needsAck)
-                    ackSeqs_[m.seq] = e.seq;
+                m.syncEvent = drained[i].needsAck;
+                if (drained[i].needsAck)
+                    ackSeqs_[m.seq] = drained[i].seq;
             }
+            m.batchMore = i + 1 < drained.size();
             send(m);
         }
     }

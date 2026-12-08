@@ -37,6 +37,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <vector>
 
 namespace pn {
 
@@ -95,6 +96,17 @@ private:
         EventQueue *events = nullptr;  // non-null while a run is active
         std::size_t pushing = 0;       // event pushes in progress (outside the lock)
 
+        // DeepSeek V4.1 Flash: events of an atomic wire batch that is still
+        // arriving (v0.2.2). The plug-in holds them until the event without
+        // "more", then pushes all of them to the EventQueue at once.
+        struct WireEvent {
+            SutEvent event;
+            std::int64_t run = 0;
+            std::int64_t wireSeq = 0;
+            bool sync = false;
+        };
+        std::vector<WireEvent> pendingBatch;
+
         // DeepSeek V4.1 Flash: synchronized events the agent is holding the SUT at,
         // keyed by the EventQueue sequence (what the Session acks), holding
         // the run number and wire sequence the ack must name.
@@ -108,6 +120,9 @@ private:
         std::map<std::int64_t, PostMortem> postMortems;
 
         std::string fault;
+        // DeepSeek V4.1 Flash: the run a fault belongs to, 0 when the agent
+        // did not say (an older agent or a connection-level fault).
+        std::int64_t faultRun = 0;
         bool shuttingDown = false;  // we told the agent to shut down: its closing is no fault
     };
 

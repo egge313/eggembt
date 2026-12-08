@@ -31,27 +31,42 @@ void RemotePlugin::onLine(const std::shared_ptr<Shared> &shared, const std::stri
     using T = ProtocolMessage::Type;
     switch (m.type) {
     case T::Event: {
-        // Push outside the lock: the queue has its own, and the order of pushes is the order of lines.
+        // DeepSeek V4.1 Flash: events arrive in atomic batches (v0.2.2). The
+        // producer marks every event but the last with "more": true, so the
+        // tracker's queue receives a stimulus acknowledgement and the death
+        // that follows it together, never one without the other.
         EventQueue *queue = nullptr;
+        std::vector<Shared::WireEvent> batch;
         {
             std::lock_guard<std::mutex> lock(shared->mutex);
-            if (shared->events && (m.run == 0 || m.run == shared->run)) {
-                queue = shared->events;
-                ++shared->pushing;  // stopRun() waits for this push to finish
-            }
+            if (!shared->events || (m.run != 0 && m.run != shared->run))
+                return;
+            shared->pendingBatch.push_back(Shared::WireEvent{
+                SutEvent{m.kind, m.label, m.timestampMs, m.note, m.crashKind}, m.run, m.seq,
+                m.syncEvent});
+            if (m.batchMore)
+                return;
+            queue = shared->events;
+            batch.swap(shared->pendingBatch);
+            ++shared->pushing;  // stopRun() waits for this push to finish
         }
-        if (queue) {
-            // DeepSeek V4.1 Flash: an event the agent is holding the SUT at keeps
-            // the ack requirement; the mapping queue seq -> wire seq lets
-            // acknowledgeEvent() answer with the number the agent knows.
-            std::uint64_t qseq = 0;
-            const bool pushed =
-                queue->push(SutEvent{m.kind, m.label, m.timestampMs, m.note, m.crashKind},
-                            &qseq, m.syncEvent)
-                == EventQueue::PushResult::Ok;
+        std::vector<EventQueue::BatchEvent> events;
+        events.reserve(batch.size());
+        for (const Shared::WireEvent &w : batch)
+            events.push_back(EventQueue::BatchEvent{w.event, w.sync});
+        std::vector<std::uint64_t> qseqs;
+        const bool pushed =
+            queue->pushBatch(events, &qseqs) == EventQueue::PushResult::Ok;
+        {
             std::lock_guard<std::mutex> lock(shared->mutex);
-            if (pushed && m.syncEvent && shared->events == queue)
-                shared->pendingAcks[qseq] = {m.run, m.seq};
+            // DeepSeek V4.1 Flash: an event the agent is holding the SUT at
+            // keeps the ack requirement; the mapping queue seq -> wire seq
+            // lets acknowledgeEvent() answer with the number the agent knows.
+            if (pushed && shared->events == queue) {
+                for (std::size_t i = 0; i < batch.size() && i < qseqs.size(); ++i)
+                    if (batch[i].sync)
+                        shared->pendingAcks[qseqs[i]] = {batch[i].run, batch[i].wireSeq};
+            }
             --shared->pushing;
             shared->changed.notify_all();
         }
@@ -87,8 +102,17 @@ void RemotePlugin::onLine(const std::shared_ptr<Shared> &shared, const std::stri
         break;
     }
     case T::Fault:
-        if (shared->fault.empty())
+        // DeepSeek V4.1 Flash: a fault belongs to the run that saw it
+        // (v0.2.2). A refused stimulus can be reported just after its run
+        // ended, because the death and the refusal race on the wire; without
+        // this check the late fault aborts the next, healthy run. A fault
+        // without a run number comes from an older agent and is accepted.
+        if (m.run != 0 && m.run != shared->run)
+            break;
+        if (shared->fault.empty()) {
             shared->fault = m.error;
+            shared->faultRun = m.run;
+        }
         break;
     default:
         // Messages meant for the agent (start_run, stimulate, ...) make no sense here.
@@ -141,6 +165,18 @@ bool RemotePlugin::startRun(const std::string &initialMarking, const PluginRunOp
         shared_->events = &events;  // events may follow the start at once
         m.run = ++shared_->run;
         shared_->pendingAcks.clear();  // DeepSeek V4.1 Flash: new run, new event numbers
+        shared_->pendingBatch.clear();  // DeepSeek V4.1 Flash: a truncated batch is not this run
+        // DeepSeek V4.1 Flash: a fault belongs to the run that saw it. An
+        // agent can reject a stimulus that raced its own death event just
+        // after the run ended; without this reset every later run would
+        // report the same stale fault and abort. A fault that persists (a
+        // closed connection, say) is reported again by this run's start. An
+        // unnumbered fault from an older agent is kept, because it may have
+        // happened before this start.
+        if (shared_->faultRun != 0 && shared_->faultRun != m.run) {
+            shared_->fault.clear();
+            shared_->faultRun = 0;
+        }
         shared_->startAnswered = false;
         shared_->startOk = false;
         shared_->startError.clear();
@@ -262,6 +298,7 @@ void RemotePlugin::detachEvents()
     std::unique_lock<std::mutex> lock(shared_->mutex);
     shared_->events = nullptr;  // no new push starts from here on
     shared_->pendingAcks.clear();  // DeepSeek V4.1 Flash: no ack after the run ended
+    shared_->pendingBatch.clear();  // DeepSeek V4.1 Flash: an incomplete wire batch dies with the run
     // DeepSeek V4.1 Flash: a plain lookup in acknowledgeEvent() waits for a mapping
     // that may never come once the run is over; tell it the run is gone.
     shared_->changed.notify_all();

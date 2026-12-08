@@ -27,7 +27,9 @@ void printNetDiff(const Console &con, const pn::NetDiff &diff);
 pn::JsonValue netDiffJson(const pn::NetDiff &diff);
 
 // Coverage figures, what is still uncovered, the error markings with their
-// hit/dump budgets, and the findings of all recorded runs.
+// hit/dump budgets, and the findings of all recorded runs. The coverage block
+// also shows the cumulative first-visit curve at a few equal run counts, so a
+// campaign cannot hide a throughput difference behind a larger run count.
 void printCoverage(const Console &con, const pn::Net &net, const pn::CoverageDb &db);
 void printRunsAndFindings(const Console &con, const pn::CoverageDb &db);
 
@@ -82,6 +84,12 @@ void printTraces(const Console &con, const pn::Net &net, const std::vector<pn::P
 // `elements` adds every known state and edge with its hit counts (the
 // --coverage-elements switch); the default keeps the report compact.
 pn::JsonValue coverageJson(const pn::Net &net, const pn::CoverageDb &db, bool elements = false);
+// DeepSeek V4.1 Flash: the two equal-run views. `crashKindsJson` groups the
+// spontaneous deaths by the agent's `crash_kind` (an empty kind is reported
+// as "unclassified"); `coverageCurveJson` gives cumulative first-visit
+// states, edges, and transitions at the same run counts for every report.
+pn::JsonValue crashKindsJson(const pn::CoverageDb &db);
+pn::JsonValue coverageCurveJson(const pn::CoverageDb &db);
 pn::JsonValue campaignJson(const pn::Net &net, const pn::Session &session, const pn::CampaignReport &report,
                            bool coverageElements = false);
 

@@ -4902,3 +4902,121 @@ byte-for-byte unchanged.
 
 Egge's review, commit, and push. The tracked changes are staged; the untracked
 backup files, the lock file, `publication/svg-inkscape/`, and `temp/` are not.
+
+## 60. Update: 8 December 2026 (DeepSeek V4.1 Flash)
+
+### The v0.2.2 work list
+
+The 7 December `TODO.md` added the figure page and another "select three"
+round. The page's clarifying text is now in Section 7 of the publication and
+in the manual's §14; the three suggestions are the crash-kind grouping, the
+equal-run coverage curve, and the comparable timing and provenance in
+`compare`. The branch and `src/Version.h` name `v0.2.2`; there never was a
+v0.2.1.
+
+### The figure page in Section 7
+
+The four `figure2-aco-crash-*` images already in Section 7 now carry the
+page's stage explanations and its worked values. Stage 01 explains why the
+unresolved crash is `Seeking`, with the target deposit
+$c_{\mathrm{tgt}}=2.0$ and the snapshot's $a(e_{3c})=2.00$. Stage 02 turns
+the death after $k=4$ stimuli into `Forbidden`, computes the real-run
+catastrophe $A_{\mathrm{cat}}=3.0(1+0.25\min(4,8))=6.0$, and names the
+off-target region $\Off=\{s_3,s_{\mathrm{crash}}\}$ with $g(e)=\rho=1.0$.
+Stage 03 sends the default 20 ants for at most 40 steps from
+$B=\{s_2\}$ and gives the edge weight
+$(a+a^++0.1)\nu\exp(-(r+g+r^+))$; Stage 04 ranks the inputs by the
+suggester's $\mathrm{eff}(t)$ and separates the terms. The manual's §14
+repeats the same values in prose. Page-specific web-UI wording (export
+buttons, T-suffix toggles) is not copied, and the page's parameter and source
+tables stay out because Appendix I already owns them.
+
+The PDF was rebuilt with TeX Live 2025: 52 pages, no overfull boxes, and no
+undefined references. Appendix II's text is byte-for-byte identical to the
+previous PDF.
+
+### Crash kinds and the equal-run curve
+
+`campaign` and `report` now group spontaneous SUT deaths by the agent's
+structured `crash_kind`. The console prints `Crashes by kind` with one row
+per kind, its run count, and its first and last run; a death without a kind
+is `unclassified`, and a campaign with no crash prints no table. The same
+data is always present in JSON as `crash_kinds`:
+`{kind, runs, first_run, last_run}`, heavier kinds first, then by name.
+
+The coverage block also prints `Coverage at equal run counts`, the cumulative
+first visits at runs 1, 10, 25, 50, 100, 250, 500, and 1000, plus the final
+run. It answers whether a campaign covered more per run or merely ran longer.
+The JSON key `coverage_curve` carries `{run, states, edges, transitions}` at
+the same points and is always present. Both views are rebuilt from a run log,
+so `report` prints the same tables and writes the same keys as the live
+campaign.
+
+### compare: timing and provenance
+
+`compare` now prints a `Timing split` table beside the overlap analysis: the
+mean event-to-event upper bound, the mean in-to-out interval, and the mean
+end-to-end interval for each log, each with its measured count. The upper
+bound still includes the tester's transport; the split does not, which is
+what makes two agents or two SUT builds comparable. Above it, each log's
+session metadata is printed: tool version, and the recorded command line with
+`--agent` and its arguments. The `--json` side objects carry the same data as
+`attempts` and `timing` (`upper`, `in_out`, `e2e`, each with `measured`,
+`total_ms`, and `mean_ms`).
+
+A `mariadb://user:password@...` in a recorded command line is now redacted as
+`mariadb://user:***@...`. `redactCommandLine()` handles several URLs in one
+line and leaves passwordless URLs alone. The run-log writer applies it before
+a session line is written, the reader applies it again, and
+`commandLineText()` uses it for the campaign log as well. `compare` also
+redacts as it prints, so an old log cannot leak a password through the new
+timing table.
+
+### The t-suffix fork race
+
+The `cli_test.sh` T-suffix scenario was intermittently failing on the Release
+build: a run that should be `sut_crashed` became `aborted` with
+`plug-in fault: could not send input "in1" ... input is not valid`. The base
+commit reproduced it 5 times in 10 runs, so it was not caused by this round.
+
+The cause was a wire race. The fork agent acknowledges `mine` and then dies;
+the tracker could process the acknowledgement before the death and suggest
+`in1`, which the dying SUT refused. Its `fault` could then arrive during the
+same run or after the run ended; in the latter case it poisoned the next
+healthy run. Three changes close it:
+
+- `EventQueue::pushBatch()` adds several events under one lock, so a consumer
+  cannot observe a prefix. The fork agent pushes the `stimulated` and `died`
+  events as one batch.
+- The protocol's optional `"more": true` lets an agent mark the events of one
+  atomic wire batch. `AgentServer` drains its local queue and marks every
+  event but the last; `RemotePlugin` buffers them and pushes the whole batch
+  at once. A lone event is a batch of one, and older agents are unchanged.
+- A `fault` now carries the run number. `RemotePlugin` drops a fault of
+  another run, and `startRun()` clears only a fault from an earlier run. An
+  unnumbered fault from an older agent is still accepted.
+
+A hundred runs of the `--tsuffix 0` scenario all produced exactly one
+completed and five crashed runs; thirty runs of `--tsuffix 4` all produced
+three completed and three crashed runs with 410 of 410 edges. No aborted run
+remained.
+
+### Tests, version, and build
+
+The unit suite gained `redactsDatabasePasswords` and
+`batchedEventsArriveTogether` (343 tests now). `cli_test.sh` checks the
+`v0.2.2` version, the crash-kind table and JSON, the equal-run curve and JSON,
+and `compare`'s timing split, session metadata, and JSON; the gdb scenario
+also checks that the SIGSEGV is grouped as `segfault`. The suite is 21 CTest
+entries: 343 unit tests, 61 CLI scenarios, and 16 MariaDB checks; `ctest
+--test-dir build` passed 21/21.
+
+`src/Version.h`, `README.md`, `INSTALL.md`, `userdoc.md`, `cli_test.sh`, and
+the publication README name `v0.2.2`; the manual's command transcript and
+campaign-log example show it. `docs/PLUGIN_PROTOCOL.md` documents the event
+batch and the fault's run number.
+
+### What remains
+
+Egge's review, commit, and push. The tracked changes are staged; the untracked
+backup files, the lock file, `publication/svg-inkscape/`, and `temp/` are not.

@@ -68,7 +68,7 @@
        }
   
 \date{Draft of 7 December 2026 \\
-  {\texttt{eggembt} version \texttt{v0.2.0}}}
+  {\texttt{eggembt} version \texttt{v0.2.2}}}
 
 \begin{document}
 
@@ -101,7 +101,7 @@ definitions are complemented by pseudo-code for graph generation, ant
 movement, pheromone updates, and event selection.  Every definition is
 taken from the implementation, not invented for the paper; the default
 parameters quoted here are the ones in the implementation at version
-\texttt{v0.2.0}.
+\texttt{v0.2.2}.
 
 The tool is intended merely as a proof of concept but it also has some
 characteristics that show how model-based testing can be integrated into
@@ -1433,7 +1433,24 @@ chosen, not what counts as a legal or a useful one.
 
 \section{Example: ACO pheromones in a reachability graph}\label{sec:example-ants-working}
 
-A live snapshot of an exemplary test run is given below, (Stage 01) Before Crash Resolution:
+The four figures below are one worked snapshot of the same campaign.  The
+reachability graph contains a safe branch, a frontier, a target marking
+$s_{\mathrm{tgt}}$, and a crash state $s_{\mathrm{crash}}$ that the input
+\texttt{mine} reaches.  Each snapshot shows what one event changes for the
+tracker, the colony, and the suggester; the numbers use the defaults in
+Appendix~\ref{sec:implementation} and are quoted so that the equations of
+Sections~\ref{sec:targets}--\ref{sec:suggester} can be checked by hand.
+
+\paragraph{Stage 01: before crash resolution.}
+While the crash prediction on \texttt{mine} is unresolved, the board
+classifies the markings where the transition is enabled---and the crash
+marking itself---as $\mathsf{Seeking}$, not $\mathsf{Forbidden}$
+(Definition~\ref{def:class}).  The ants therefore treat the suspected fault
+as a target: an arrival deposits $c_{\mathrm{tgt}}=2.0$ into the attract
+channel $a(e)$, and Equation~\ref{eq:backprop} carries the deposit up the
+incoming edges with the depth decay $\gamma=0.7$.  In the snapshot the
+entrance edge $e_{3c}$ into the fault has $a(e_{3c})=2.00$, one full deposit;
+the campaign is still exploring toward the fault, not avoiding it.
 
 \begin{figure}[H]
         \centering
@@ -1442,7 +1459,18 @@ A live snapshot of an exemplary test run is given below, (Stage 01) Before Crash
 
 \newpage
 
-Now a SUT crash occurs and the tracker is in (Stage 02) SUT Crash Detected:
+\paragraph{Stage 02: the SUT crash.}
+The SUT dies when it steps into $s_{\mathrm{crash}}$ after $k=4$ stimuli.
+Under the \textsf{once} policy the required visit count is reached, so the
+board flips the crash marking from $\mathsf{Seeking}$ to
+$\mathsf{Forbidden}$.  The run also deposits a real-run catastrophe,
+$A_{\mathrm{catastrophe}}=3.0(1+0.25\min(k,8))=6.0$ for $k=4$, and that
+deposit back-propagates with the same $\gamma=0.7$ to depth $D=5$.
+\textproc{RefreshRegion} then recomputes the off-target region and marks the
+displayed entrances: $\Off=\{s_3,s_{\mathrm{crash}}\}$ with
+$g(e)=\rho=1.0$.  Every edge into the crash region now carries both the
+learned repel and the static off-target repel, so the next colony iteration
+treats the way in as expensive rather than attractive.
 
 \begin{figure}[H]
         \centering
@@ -1451,7 +1479,21 @@ Now a SUT crash occurs and the tracker is in (Stage 02) SUT Crash Detected:
 
 \newpage
 
-Then it will be the ant colony's turn to do its quest and pheromone tainting in (Stage 03) ACO Colony Steering:
+\paragraph{Stage 03: colony steering.}
+The next colony iteration sends 20 ants, each at most 40 steps, from the
+belief $B=\{s_2\}$.  The choice rule of Section~\ref{sec:choice}, with the
+defaults $\alpha=\beta=\lambda=1$, is
+\[
+  \wgt(e)=(a(e)+a^+(e)+0.1)\,\nu(e)\,
+  \exp\!\bigl(-(r(e)+g(e)+r^+(e))\bigr).
+\]
+The repel and off-target channels make \texttt{mine} unattractive even before
+the T-suffix layer contributes $r^+$; novelty $\nu(e)$ and target attraction
+$a(e)$ pull the walk toward the safe branch, $s_{\mathrm{tgt}}$, and the
+frontier.  An ant that nevertheless enters $s_{\mathrm{crash}}$ deposits
+$c_{\mathrm{cat}}=3.0$ into $r(e)$ and dies, while an ant that reaches
+$s_{\mathrm{tgt}}$ or a frontier marking deposits into $a(e)$.  This is how
+one real crash becomes a preference that later runs inherit.
 
 \begin{figure}[H]
         \centering
@@ -1460,9 +1502,22 @@ Then it will be the ant colony's turn to do its quest and pheromone tainting in 
 
 \newpage
 
-Finally, using the updated information, the suggester will be able to
-select a candidate for the next event in (Stage 04) Suggester Choice
-eff(t):
+\paragraph{Stage 04: the suggester's choice.}
+At the same belief $B=\{s_2\}$, Algorithm~\ref{alg:event} ranks the
+candidate inputs.  With the colony attached, their effective cost is
+\[
+  \mathrm{eff}(t)=\mathit{best}(t)
+  +\rho_{\mathrm{risk}}\bigl(1-\mathrm{rob}(t)\bigr)
+  +h_{\mathrm{haz}}\,\mathrm{haz}(t)
+  +w_{\mathrm{rep}}\frac{R(t)+G(t)+R^+(t)}{|E_{\mathrm{C}}(t)|\,\Tau}
+  -w_{\mathrm{att}}\frac{A(t)+A^+(t)}{|E_{\mathrm{C}}(t)|\,\Tau}.
+\]
+The input \texttt{mine} carries the hazard term and the repel weight, and the
+policy can veto it outright when every target is $\mathsf{Forbidden}$.  The
+safe input has the lowest score and is sent to the live SUT.  The T-suffix
+layer ($N>0$) changes $R^+(t)$ and $A^+(t)$ and therefore how a saturated
+fork is resolved (Section~\ref{sec:tsuffix}), but it does not change the
+selection rule.
 
 \begin{figure}[H]
         \centering
@@ -2772,7 +2827,7 @@ format, the post-mortem machinery, the crash-credibility experiment, the
 temporal-logic open item and the command hooks are described in the
 project's engineering record and plug-in protocol documentation.  The
 publication is intentionally implementation-faithful: the defaults and the
-edge cases quoted here are the ones in the implementation at \texttt{v0.2.0}.
+edge cases quoted here are the ones in the implementation at \texttt{v0.2.2}.
 If a definition here and the code ever disagree, the code is the ground truth
 and this document should be corrected.
 

@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <map>
+#include <set>
 #include <utility>
 
 namespace cli {
@@ -180,6 +182,139 @@ static std::string kindName(TransitionKind k)
     return "?";
 }
 
+namespace {
+
+// DeepSeek V4.1 Flash: cumulative first-visit coverage at a few run counts.
+// Fixed checkpoints keep the curve comparable between campaigns that stopped
+// at different wall-clock times; the final run is always present. The counts
+// are first visits, so a state reached by two runs is counted once, exactly
+// as the coverage summary counts it.
+struct CoverageCurvePoint {
+    std::size_t run = 0;
+    std::size_t states = 0;
+    std::size_t edges = 0;
+    std::size_t transitions = 0;
+};
+
+std::vector<CoverageCurvePoint> coverageCurve(const CoverageDb &db)
+{
+    const std::size_t checkpoints[] = {1, 10, 25, 50, 100, 250, 500, 1000};
+    std::vector<CoverageCurvePoint> points;
+    std::size_t states = 0;
+    std::size_t edges = 0;
+    std::set<TransitionIndex> transitions;
+    for (RunId i = 0; i < db.numRuns(); ++i) {
+        const RunRecord &run = db.run(i);
+        states += run.newStates;
+        edges += run.newEdges;
+        transitions.insert(run.transitions.begin(), run.transitions.end());
+        const std::size_t count = static_cast<std::size_t>(i) + 1;
+        bool checkpoint = false;
+        for (std::size_t mark : checkpoints)
+            checkpoint = checkpoint || count == mark;
+        if (checkpoint || count == db.numRuns())
+            points.push_back({count, states, edges, transitions.size()});
+    }
+    return points;
+}
+
+void printCoverageCurve(const Console &con, const CoverageDb &db)
+{
+    if (db.numRuns() < 2)
+        return;
+    const std::vector<CoverageCurvePoint> points = coverageCurve(db);
+    if (points.empty())
+        return;
+    con.out << "\n" << con.bold("Coverage at equal run counts") << "  (cumulative first visits)\n";
+    std::vector<std::vector<std::string>> rows = {{"run", "states", "edges", "transitions"}};
+    for (const CoverageCurvePoint &p : points)
+        rows.push_back({std::to_string(p.run), std::to_string(p.states), std::to_string(p.edges),
+                        std::to_string(p.transitions)});
+    printTable(con, rows);
+}
+
+// DeepSeek V4.1 Flash: the campaign report groups spontaneous SUT deaths by
+// the agent's structured crash kind. "unclassified" is the bucket for an
+// agent that did not classify a death; it is not a kind the protocol emits.
+struct CrashKindRow {
+    std::string kind;
+    std::size_t runs = 0;
+    RunId first = kNoRun;
+    RunId last = kNoRun;
+};
+
+std::vector<CrashKindRow> crashKindRows(const CoverageDb &db)
+{
+    std::map<std::string, CrashKindRow> byKind;
+    for (RunId i = 0; i < db.numRuns(); ++i) {
+        const RunRecord &run = db.run(i);
+        if (run.outcome != RunOutcome::SutCrashed)
+            continue;
+        const std::string kind = run.crashKind.empty() ? "unclassified" : run.crashKind;
+        CrashKindRow &row = byKind[kind];
+        row.kind = kind;
+        ++row.runs;
+        if (row.first == kNoRun)
+            row.first = i;
+        row.last = i;
+    }
+    std::vector<CrashKindRow> rows;
+    rows.reserve(byKind.size());
+    for (const auto &entry : byKind)
+        rows.push_back(entry.second);
+    std::sort(rows.begin(), rows.end(), [](const CrashKindRow &a, const CrashKindRow &b) {
+        if (a.runs != b.runs)
+            return a.runs > b.runs;
+        return a.kind < b.kind;
+    });
+    return rows;
+}
+
+void printCrashKinds(const Console &con, const CoverageDb &db)
+{
+    const std::vector<CrashKindRow> rows = crashKindRows(db);
+    if (rows.empty())
+        return;
+    con.out << "\n" << con.bold("Crashes by kind")
+            << "  spontaneous SUT deaths; \"unclassified\" = the agent gave no kind\n";
+    std::vector<std::vector<std::string>> table = {{"crash kind", "runs", "first run", "last run"}};
+    for (const CrashKindRow &row : rows)
+        table.push_back({row.kind, std::to_string(row.runs),
+                         std::to_string(static_cast<std::size_t>(row.first) + 1),
+                         std::to_string(static_cast<std::size_t>(row.last) + 1)});
+    printTable(con, table);
+}
+
+}  // namespace
+
+JsonValue coverageCurveJson(const CoverageDb &db)
+{
+    JsonValue curve = JsonValue::array();
+    for (const CoverageCurvePoint &p : coverageCurve(db)) {
+        JsonValue point = JsonValue::object();
+        point.set("run", JsonValue::number(static_cast<double>(p.run)));
+        point.set("states", JsonValue::number(static_cast<double>(p.states)));
+        point.set("edges", JsonValue::number(static_cast<double>(p.edges)));
+        point.set("transitions", JsonValue::number(static_cast<double>(p.transitions)));
+        curve.push(std::move(point));
+    }
+    return curve;
+}
+
+JsonValue crashKindsJson(const CoverageDb &db)
+{
+    JsonValue kinds = JsonValue::array();
+    for (const CrashKindRow &row : crashKindRows(db)) {
+        JsonValue kind = JsonValue::object();
+        kind.set("kind", JsonValue::string(row.kind));
+        kind.set("runs", JsonValue::number(static_cast<double>(row.runs)));
+        kind.set("first_run", JsonValue::number(static_cast<double>(row.first) + 1));
+        kind.set("last_run", JsonValue::number(static_cast<double>(row.last) + 1));
+        kinds.push(std::move(kind));
+    }
+    return kinds;
+}
+
 void printCoverage(const Console &con, const Net &net, const CoverageDb &db)
 {
     const CoverageSummary s = db.summary();
@@ -225,6 +360,7 @@ void printCoverage(const Console &con, const Net &net, const CoverageDb &db)
         }
         printTable(con, rows);
     }
+    printCoverageCurve(con, db);
 }
 
 void printRunsAndFindings(const Console &con, const CoverageDb &db)
@@ -242,6 +378,8 @@ void printRunsAndFindings(const Console &con, const CoverageDb &db)
     if (!parts.empty())
         con.out << "  (" << parts << ")";
     con.out << "\n";
+
+    printCrashKinds(con, db);
 
     bool anyFinding = false;
     for (RunId i = 0; i < db.numRuns(); ++i) {
@@ -901,6 +1039,13 @@ JsonValue campaignJson(const Net &net, const Session &session, const CampaignRep
         runs.push(j);
     }
     o.set("runs", runs);
+    // DeepSeek V4.1 Flash: the two equal-run views. `crash_kinds` groups the
+    // spontaneous deaths without a script over `runs`; `coverage_curve` lets
+    // a fixed wall-clock budget be separated from coverage per run. Both are
+    // always emitted (possibly empty or a single point), so the schema does
+    // not depend on the campaign.
+    o.set("crash_kinds", crashKindsJson(session.coverage()));
+    o.set("coverage_curve", coverageCurveJson(session.coverage()));
     o.set("coverage", coverageJson(net, session.coverage(), coverageElements));
 
     // GLM-5.3-Flash: the time criterion. Total wall time, mean run duration,

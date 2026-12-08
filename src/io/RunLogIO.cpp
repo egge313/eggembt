@@ -47,7 +47,7 @@ std::string sessionLine(unsigned long long attempt, const RunLogSession &session
     if (session.quiescenceMs > 0)
         o.set("quiescence_ms", JsonValue::number(static_cast<double>(session.quiescenceMs)));
     if (!session.command.empty())
-        o.set("command", JsonValue::string(session.command));
+        o.set("command", JsonValue::string(redactCommandLine(session.command)));
     return o.dump() + "\n";
 }
 
@@ -614,7 +614,7 @@ RunLogReadResult readDatabase(const std::string &path)
         const unsigned long long quiescence =
             haveQuiescence && row.size() > 4 ? std::strtoull(row[4].c_str(), nullptr, 10) : 0;
         if (id != 0)
-            ensureAttempt(result.contents, id, row[1], row[2], row[3], quiescence);
+            ensureAttempt(result.contents, id, row[1], row[2], redactCommandLine(row[3]), quiescence);
     }
 
     // The attempt column arrived with the session table. An old database
@@ -774,8 +774,9 @@ RunLogReadResult readRunLog(const std::string &path)
             continue;
         }
         if (type == "session") {
-            startAttempt(stringOf(o, "time"), stringOf(o, "tool"), stringOf(o, "command"),
-                         recordedAttempt(o), recordedQuiescence(o));
+            startAttempt(stringOf(o, "time"), stringOf(o, "tool"),
+                         redactCommandLine(stringOf(o, "command")), recordedAttempt(o),
+                         recordedQuiescence(o));
             continue;
         }
         if (type != "run") {

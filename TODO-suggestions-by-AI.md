@@ -1064,3 +1064,45 @@ The limits that remain are deliberate:
   whose tables span logs.
 - A dry run cannot prove that the delete will succeed; it stops before the
   foreign-key cascade and the actual statement.
+
+## Follow-up: v0.2.2 closes the comparison three
+
+The three suggestions selected from this file's earlier rounds are
+implemented: the crash-kind grouping, the equal-run coverage curve, and
+`compare`'s timing split with provenance.
+
+`campaign` and `report` now print a `Crashes by kind` table and write
+`crash_kinds`; `unclassified` is the bucket for an agent that did not report
+a `crash_kind`. The same report prints `Coverage at equal run counts` and
+writes `coverage_curve`: cumulative first visits at 1, 10, 25, 50, 100, 250,
+500, and 1000 runs, plus the final run. `compare` prints the tool and command
+line of each log, a `Timing split` table for the upper, in-out, and
+end-to-end intervals, and writes `attempts` and `timing` to JSON. A database
+password in a recorded command line is redacted as `***` on write, read, and
+display.
+
+The T-suffix scenario exposed a pre-existing protocol race rather than a new
+bug: a stimulus acknowledgement and the death that followed it could reach
+the tracker separately, so the tracker sent one more input into a dying SUT.
+Events can now travel as an atomic batch (`"more": true`), the local queue
+has `pushBatch()`, and a fault names its run so a late refusal cannot abort
+the next run. The scenario is deterministic in a hundred Release runs.
+
+The limits that remain are deliberate:
+
+- `crash_kinds` aggregates one campaign. Cross-campaign crash-kind overlap
+  would need a product of two run logs, which `compare` does not build.
+- The coverage curve uses fixed checkpoints. A campaign longer than 1000 runs
+  gets the final point but no new checkpoints between 1000 and the end; a
+  logarithmic or user-supplied list would extend it.
+- `compare`'s timing split is an aggregate over transitions. A per-transition
+  table would show which step changed, at the cost of a much larger report.
+- Redaction recognises the `mariadb://` scheme and a colon before the `@`.
+  It does not percent-decode userinfo or redact other schemes; adding them
+  means sharing the URL parser's grammar rather than growing the scanner.
+- The event batch is optional. An agent that sends a stimulus and a death as
+  separate ordinary messages can still race the tracker; `AgentServer` and
+  the fork agent use the batch, and the protocol document tells wrapper
+  authors why they should too.
+
+The journal's §60 has the implementation and test details.

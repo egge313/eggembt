@@ -28,6 +28,43 @@ EventQueue::PushResult EventQueue::push(SutEvent event, std::uint64_t *seq, bool
     return PushResult::Ok;
 }
 
+EventQueue::PushResult EventQueue::pushBatch(const std::vector<BatchEvent> &events,
+                                             std::vector<std::uint64_t> *seqs)
+{
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (closed_)
+            return PushResult::Closed;
+        if (events.size() > capacity_ - std::min(capacity_, queue_.size())) {
+            overflowed_ = true;
+            return PushResult::Full;
+        }
+        if (seqs)
+            seqs->clear();
+        for (const BatchEvent &in : events) {
+            SequencedEvent se;
+            se.seq = nextSeq_++;
+            se.event = in.event;
+            se.needsAck = in.needsAck;
+            if (seqs)
+                seqs->push_back(se.seq);
+            queue_.push_back(std::move(se));
+        }
+    }
+    if (!events.empty())
+        available_.notify_all();
+    return PushResult::Ok;
+}
+
+EventQueue::PushResult EventQueue::pushBatch(const std::vector<SutEvent> &events)
+{
+    std::vector<BatchEvent> batch;
+    batch.reserve(events.size());
+    for (const SutEvent &event : events)
+        batch.push_back(BatchEvent{event, false});
+    return pushBatch(batch);
+}
+
 bool EventQueue::tryPop(SequencedEvent &out)
 {
     std::lock_guard<std::mutex> lock(mutex_);

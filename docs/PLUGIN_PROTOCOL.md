@@ -192,6 +192,7 @@ the campaign (three aborted runs in a row by default).
 | `t`     | no       | capture timestamp in milliseconds, from your own clock; the tracker only compares timestamps within one run |
 | `seq`   | no       | event number within the run, starting at 0, increasing by one for every event; an `ack` names it |
 | `sync`  | no       | `true`: the agent is holding the SUT at this event until the `ack` for this `seq` arrives |
+| `more`  | no       | `true`: another event of the same atomic batch follows; the tracker holds the batch until the last event (see below) |
 | `note`  | no       | free text recorded with the event: the agent's evidence, never interpreted by the tracker |
 | `crash_kind` | no  | on a `died` event, a machine-readable category: `segfault`, `abort`, `bus-error`, `illegal-instruction`, `floating-point-exception`, `bad-system-call`, `signal`, `normal-exit`, or `other` |
 
@@ -213,6 +214,15 @@ evidence. A normal exit and an exit by signal are different deaths, and an
 unrecognised stop reason should still become `died` rather than silence,
 because a death that is never reported looks like a hung SUT until a timeout
 fires.
+
+Events that belong together can travel as one atomic batch. Mark every event
+but the last with `"more": true`; the tracker buffers the batch and pushes it
+to its event queue as a unit, so it cannot act on a stimulus acknowledgement
+alone while the death that belongs with it is still on the wire. A lone event
+is a batch of one. Do not interleave another message with an unfinished
+batch; the next `start_run` drops it. Batches are optional: an agent that
+sends each event on its own still works, but it must accept that the tracker
+may suggest one more input before it sees a death that followed a stimulus.
 
 Rules that matter more than the fields:
 
@@ -250,7 +260,7 @@ can only take a snapshot may fall back to one and report its files.
 ### fault
 
 ```json
-{"type":"fault","message":"could not send input \"coin.insert\" to the SUT: connection lost"}
+{"type":"fault","run":2,"message":"could not send input \"coin.insert\" to the SUT: connection lost"}
 ```
 
 An unrecoverable problem of the agent's own: the SUT refused an input, the
@@ -258,6 +268,12 @@ connection to the SUT is gone, the tracker sent something unparseable
 (`"bad message from the tracker: …"`). The tracker aborts the run. Dying
 without a word is also noticed — the closing connection is treated as a fault
 without a message — but a fault lets you say why.
+
+Send `run` whenever you know it, especially for a refused input. A fault can
+race the end of its run: the tracker may have stopped listening before the
+fault arrives. The run number keeps that late fault out of the next run
+instead of aborting a healthy one. A fault without `run` comes from an older
+agent and is accepted for the current run.
 
 ### Missing or extra messages
 

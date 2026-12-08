@@ -102,6 +102,11 @@
 // refusal of a newer layout, the quiescence timer recorded per attempt and
 // the report's calibration warning when a measured interval exceeds it, and
 // the `logs --delete --dry-run` preview (journal §59).
+//
+// v0.2.2 (7 December 2026): the crash kinds grouped in the campaign report,
+// the cumulative equal-run coverage curve, and `compare`'s side-by-side
+// timing split with the agent's command line; the MariaDB password is
+// redacted from every recorded command line (journal §60).
 #pragma once
 
-#define EGGEMBT_VERSION "v0.2.0"
+#define EGGEMBT_VERSION "v0.2.2"

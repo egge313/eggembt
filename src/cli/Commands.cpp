@@ -106,7 +106,10 @@ std::string commandLineText(const char *command, const std::vector<std::string> 
     std::string line = std::string("eggembt ") + command;
     for (const std::string &arg : argv)
         line += " " + shellQuote(arg);
-    return line;
+    // DeepSeek V4.1 Flash: the command line is kept in the session line, the
+    // campaign log, and the report, so a `mariadb://user:password@...` run
+    // log must not leak its password into any of them.
+    return redactCommandLine(line);
 }
 
 // DeepSeek V4.1 Flash: a relative path declared by the model is relative to
@@ -761,7 +764,8 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             << "              [--coverage-elements] [--transitions] [--dump-pheromone FILE]\n"
             << "              [--tsuffix N]\n\n"
             << "Replays the run log into the model and shows the coverage reached, what is still uncovered,\n"
-            << "the error markings with their budgets, and the findings of the recorded runs.\n"
+            << "the error markings with their budgets, the crash kinds, and the findings of the recorded\n"
+            << "runs. A multi-run log also gets the cumulative equal-run coverage curve.\n"
             // DeepSeek V4.1 Flash: the database backend (v0.1.2 item 3).
             << "The log may also be a mariadb:// URL (see `eggembt help run`).\n\n"
             // DeepSeek V4.1 Flash: attempts in one file (v0.1.8 item 1).
@@ -836,7 +840,10 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             << "per element kind as the Jaccard index (1 = the same coverage, 0 = nothing in common):\n"
             << "the campaigns as a whole, the runs within each campaign, and every run of A against\n"
             << "every run of B. Use it to see whether e.g. different --seed values really test\n"
-            << "differently, and how much. Either log may be a mariadb:// URL (see `eggembt help run`).\n\n"
+            << "differently, and how much. Either log may be a mariadb:// URL (see `eggembt help run`).\n"
+            << "The session lines print the tool version and command line of each log, and a timing\n"
+            << "split shows the upper, in-out, and end-to-end means side by side; a password in a\n"
+            << "recorded mariadb:// command line is printed as ***.\n\n"
             << "  --csv FILE   every pairwise index as CSV rows (group,i,j,transitions,states,edges)\n"
             << "               for plots; the matrices in full are also in --json FILE\n";
     } else if (command == "agent-sim") {
@@ -1865,6 +1872,12 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
         if (attempt > 0)
             j.set("attempt", JsonValue::number(static_cast<double>(attempt)));
         j.set("coverage", coverageJson(*net, session.coverage(), args.has("coverage-elements")));
+        // DeepSeek V4.1 Flash: the same equal-run views as the live campaign
+        // report: deaths grouped by structured kind, and the cumulative
+        // first-visit curve. A report rebuilt from a log therefore answers
+        // the questions a live campaign does.
+        j.set("crash_kinds", crashKindsJson(session.coverage()));
+        j.set("coverage_curve", coverageCurveJson(session.coverage()));
         // DeepSeek V4.1 Flash: the fixed claims the recorded crashes disproved
         // (doku section 46), re-derived from the run log's attributions.
         j.set("fixed_disproved", fixedDisproofsJson(*net, session.coverage()));
@@ -1952,9 +1965,20 @@ int cmdCompare(const std::vector<std::string> &argv, std::ostream &out, std::ost
         return kExitUsage;
     const std::string fingerprint = graphFingerprint(*net);
 
+    // DeepSeek V4.1 Flash: the timing split is the right view for comparing
+    // two agents or two SUT builds, because it excludes tester transport.
+    // Keep the replayed runs beside the session so the split can be rebuilt
+    // from exactly the runs that fitted this model.
+    struct CompareSide {
+        std::size_t total = 0;
+        std::size_t replayed = 0;
+        std::vector<RunLogAttempt> attempts;
+        std::vector<PersistedRun> runs;
+    };
+
     // Replays one log into its own session; the per-run coverage attribution
     // of a replayed run is exactly the one the live run recorded.
-    const auto replayLog = [&](const std::string &path, Session &session) -> bool {
+    const auto replayLog = [&](const std::string &path, Session &session, CompareSide &side) -> bool {
         const std::string shown = runLogDisplayName(path);
         const RunLogReadResult log = readRunLog(path);
         if (!log.ok) {
@@ -1967,24 +1991,44 @@ int cmdCompare(const std::vector<std::string> &argv, std::ostream &out, std::ost
         }
         for (const std::string &w : log.contents.warnings)
             err << con.yellow("warning") << " " << shown << ": " << w << "\n";
-        std::size_t replayed = 0;
+        side.total = log.contents.runs.size();
+        side.attempts = log.contents.attempts;
         for (std::size_t i = 0; i < log.contents.runs.size(); ++i) {
             const ReplayResult r = session.restore(log.contents.runs[i]);
-            if (r.ok)
-                ++replayed;
-            else
+            if (r.ok) {
+                ++side.replayed;
+                side.runs.push_back(log.contents.runs[i]);
+            } else {
                 err << con.yellow("warning") << " run " << (i + 1) << " of " << shown
                     << " no longer fits the model and was skipped: " << r.error << "\n";
+            }
         }
-        out << con.bold("Run log") << "  " << shown << ": " << replayed << " of " << log.contents.runs.size()
+        out << con.bold("Run log") << "  " << shown << ": " << side.replayed << " of " << side.total
             << " runs replayed\n";
+        // The session line keeps the tool and the command line, so the
+        // comparison names the build and the agent without a separate field.
+        // Older logs have no session line; then there is nothing to print.
+        const bool manyAttempts = side.attempts.size() > 1;
+        for (const RunLogAttempt &attempt : side.attempts) {
+            if (attempt.tool.empty() && attempt.command.empty())
+                continue;
+            if (manyAttempts)
+                out << "  attempt " << attempt.id << ":\n";
+            const std::string indent = manyAttempts ? "    " : "  ";
+            if (!attempt.tool.empty())
+                out << indent << "tool " << attempt.tool << "\n";
+            if (!attempt.command.empty())
+                out << indent << "command " << redactCommandLine(attempt.command) << "\n";
+        }
         return true;
     };
 
     SessionConfig cfg;
     Session a(*net, cfg);
     Session b(*net, cfg);
-    if (!replayLog(args.positional[1], a) || !replayLog(args.positional[2], b))
+    CompareSide sideA;
+    CompareSide sideB;
+    if (!replayLog(args.positional[1], a, sideA) || !replayLog(args.positional[2], b, sideB))
         return kExitUsage;
 
     const CampaignCoverage ca = campaignCoverage(a.coverage());
@@ -1995,6 +2039,33 @@ int cmdCompare(const std::vector<std::string> &argv, std::ostream &out, std::ost
 
     const OverlapMatrix ma = runOverlapMatrix(a.coverage());
     const OverlapMatrix mb = runOverlapMatrix(b.coverage());
+
+    // DeepSeek V4.1 Flash: aggregate the three intervals over every measured
+    // visit of the replayed runs. The upper bound stays visible next to the
+    // split, so a reader can see how much of it was tester transport.
+    struct TimingSplit {
+        unsigned long long upperMeasured = 0;
+        unsigned long long upperTotalMs = 0;
+        unsigned long long inputMeasured = 0;
+        unsigned long long inputTotalMs = 0;
+        unsigned long long endMeasured = 0;
+        unsigned long long endTotalMs = 0;
+    };
+    const auto summarizeTiming = [](const std::vector<PersistedRun> &runs) {
+        const TransitionStatsResult stats = transitionStatsFromRuns(runs);
+        TimingSplit split;
+        for (const TransitionStat &s : stats.stats) {
+            split.upperMeasured += s.measured;
+            split.upperTotalMs += s.totalMs;
+            split.inputMeasured += s.inputMeasured;
+            split.inputTotalMs += s.inputTotalMs;
+            split.endMeasured += s.endMeasured;
+            split.endTotalMs += s.endTotalMs;
+        }
+        return split;
+    };
+    const TimingSplit timingA = summarizeTiming(sideA.runs);
+    const TimingSplit timingB = summarizeTiming(sideB.runs);
 
     const std::size_t na = a.coverage().numRuns();
     const std::size_t nb = b.coverage().numRuns();
@@ -2051,6 +2122,27 @@ int cmdCompare(const std::vector<std::string> &argv, std::ostream &out, std::ost
         }
     }
 
+    // DeepSeek V4.1 Flash: the split means side by side -- the number to use
+    // when two agents or two SUT builds are compared. The upper bound (the
+    // v0.1.4 interval) stays the first column for continuity.
+    const auto splitText = [](unsigned long long total, unsigned long long measured) {
+        if (measured == 0)
+            return std::string("-");
+        return formatMillis(static_cast<double>(total) / static_cast<double>(measured)) + " ("
+               + std::to_string(measured) + ")";
+    };
+    out << "\n" << con.bold("Timing split") << "  mean over measured intervals; upper includes transport\n";
+    {
+        std::vector<std::vector<std::string>> rows = {{"log", "upper", "in-out", "e2e"}};
+        rows.push_back({args.positional[1], splitText(timingA.upperTotalMs, timingA.upperMeasured),
+                        splitText(timingA.inputTotalMs, timingA.inputMeasured),
+                        splitText(timingA.endTotalMs, timingA.endMeasured)});
+        rows.push_back({args.positional[2], splitText(timingB.upperTotalMs, timingB.upperMeasured),
+                        splitText(timingB.inputTotalMs, timingB.inputMeasured),
+                        splitText(timingB.endTotalMs, timingB.endMeasured)});
+        printTable(con, rows);
+    }
+
     if (args.given("csv")) {
         std::ofstream f(args.get("csv"));
         f << "group,i,j,transitions,states,edges\n";
@@ -2081,7 +2173,8 @@ int cmdCompare(const std::vector<std::string> &argv, std::ostream &out, std::ost
     if (args.given("json")) {
         JsonValue j = JsonValue::object();
         j.set("model", JsonValue::string(net->name));
-        const auto side = [&](const Session &s, const CampaignCoverage &c, const OverlapMatrix &m) {
+        const auto side = [&](const Session &s, const CampaignCoverage &c, const OverlapMatrix &m,
+                              const CompareSide &meta, const TimingSplit &timing) {
             JsonValue v = JsonValue::object();
             v.set("runs", JsonValue::number(static_cast<double>(s.coverage().numRuns())));
             JsonValue cov = JsonValue::object();
@@ -2090,10 +2183,36 @@ int cmdCompare(const std::vector<std::string> &argv, std::ostream &out, std::ost
             cov.set("edges", JsonValue::number(static_cast<double>(c.edges.size())));
             v.set("covered", cov);
             v.set("overlap", overlapJson(m));
+            // The session metadata and the timing split, so a script can see
+            // which build and agent produced the numbers (v0.2.2).
+            JsonValue attempts = JsonValue::array();
+            for (const RunLogAttempt &attempt : meta.attempts) {
+                JsonValue ao = JsonValue::object();
+                ao.set("attempt", JsonValue::number(static_cast<double>(attempt.id)));
+                ao.set("runs", JsonValue::number(static_cast<double>(attempt.runs)));
+                ao.set("tool", JsonValue::string(attempt.tool));
+                ao.set("command", JsonValue::string(redactCommandLine(attempt.command)));
+                attempts.push(std::move(ao));
+            }
+            v.set("attempts", attempts);
+            const auto interval = [](unsigned long long total, unsigned long long measured) {
+                JsonValue o = JsonValue::object();
+                o.set("measured", JsonValue::number(static_cast<double>(measured)));
+                o.set("total_ms", JsonValue::number(static_cast<double>(total)));
+                o.set("mean_ms", JsonValue::number(measured == 0
+                                                       ? 0.0
+                                                       : static_cast<double>(total) / static_cast<double>(measured)));
+                return o;
+            };
+            JsonValue t = JsonValue::object();
+            t.set("upper", interval(timing.upperTotalMs, timing.upperMeasured));
+            t.set("in_out", interval(timing.inputTotalMs, timing.inputMeasured));
+            t.set("e2e", interval(timing.endTotalMs, timing.endMeasured));
+            v.set("timing", t);
             return v;
         };
-        j.set("a", side(a, ca, ma));
-        j.set("b", side(b, cb, mb));
+        j.set("a", side(a, ca, ma, sideA, timingA));
+        j.set("b", side(b, cb, mb, sideB, timingB));
         JsonValue campaign = JsonValue::object();
         campaign.set("transitions", JsonValue::number(campaignTr));
         campaign.set("states", JsonValue::number(campaignSt));

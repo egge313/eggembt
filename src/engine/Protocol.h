@@ -84,6 +84,11 @@ struct ProtocolMessage {
     // agent is holding the SUT at this event until an ack for this number.
     std::int64_t seq = 0;
     bool syncEvent = false;
+    // DeepSeek V4.1 Flash: true when another event of the same atomic batch
+    // follows on the wire (v0.2.2). The plug-in holds the events until the
+    // last one, then pushes them as one EventQueue batch, so the tracker
+    // cannot act between a stimulus and the death that belongs with it.
+    bool batchMore = false;
 
     // post_mortem / post_mortem_result
     std::int64_t id = 0;

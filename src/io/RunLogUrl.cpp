@@ -278,4 +278,42 @@ std::string runLogDisplayName(const std::string &path)
     return redactMalformed(path);
 }
 
+std::string redactCommandLine(const std::string &text)
+{
+    std::string out;
+    std::size_t pos = 0;
+    const std::size_t schemeLength = std::char_traits<char>::length(kScheme);
+    while (pos < text.size()) {
+        const std::size_t scheme = text.find(kScheme, pos);
+        if (scheme == std::string::npos) {
+            out.append(text, pos, std::string::npos);
+            break;
+        }
+        out.append(text, pos, scheme - pos);
+        const std::size_t begin = scheme + schemeLength;
+        std::size_t end = begin;
+        while (end < text.size()) {
+            const unsigned char c = static_cast<unsigned char>(text[end]);
+            // A command-line URL ends at whitespace, at shell quoting, or at
+            // the first character that cannot belong to its authority.
+            if (std::isspace(c) || c == '\'' || c == '"' || c == '/' || c == '?' || c == ')' ||
+                c == '(' || c == ';' || c == '&' || c == '|' || c == '<' || c == '>')
+                break;
+            ++end;
+        }
+        const std::string authority = text.substr(begin, end - begin);
+        const std::size_t at = authority.rfind('@');
+        const std::size_t colon = authority.find(':');
+        if (at != std::string::npos && colon != std::string::npos && colon < at) {
+            out.append(text, scheme, begin + colon + 1 - scheme);
+            out += "***";
+            out.append(text, begin + at, end - (begin + at));
+        } else {
+            out.append(text, scheme, end - scheme);
+        }
+        pos = end;
+    }
+    return out;
+}
+
 }  // namespace pn

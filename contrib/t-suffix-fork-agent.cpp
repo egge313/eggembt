@@ -89,12 +89,19 @@ public:
         }
         // All transitions in this model are controllable; there are no
         // autonomous outputs, so acknowledge the accepted input only.
-        push(EventKind::Stimulated, label);
         if (label == "mine") {
             // The crash happens after the acknowledgement, like a real SUT
-            // that dies while handling the stimulus.
+            // that dies while handling the stimulus. The acknowledgement and
+            // the death travel as one batch: if the tracker saw the
+            // acknowledgement alone, it could send the next input into a SUT
+            // that is already dying -- the model still expects one.
             state_ = State::Fault;
-            push(EventKind::Died, "crashed while handling stimulus 'mine'");
+            std::vector<SutEvent> batch;
+            batch.push_back(makeEvent(EventKind::Stimulated, label));
+            batch.push_back(makeEvent(EventKind::Died, "crashed while handling stimulus 'mine'"));
+            events_->pushBatch(batch);
+        } else {
+            push(EventKind::Stimulated, label);
         }
         return true;
     }
@@ -182,14 +189,19 @@ private:
         return false;
     }
 
+    static SutEvent makeEvent(EventKind kind, const std::string &label)
+    {
+        const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                             std::chrono::steady_clock::now().time_since_epoch())
+                             .count();
+        return SutEvent{kind, label, now};
+    }
+
     void push(EventKind kind, const std::string &label)
     {
         if (!events_)
             return;
-        const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
-                             std::chrono::steady_clock::now().time_since_epoch())
-                             .count();
-        events_->push(SutEvent{kind, label, now});
+        events_->push(makeEvent(kind, label));
     }
 
     State state_ = State::Corridor;
