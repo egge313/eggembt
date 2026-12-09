@@ -1012,6 +1012,47 @@ static void testPairsSeparateRoutesAndAreCapped()
     }
 }
 
+static void testErasingATransitionDropsItsEdgeAndPairTeaching()
+{
+    const Net net = makeTwoRouteNet();
+    ReachabilityGraph rg(net);
+    const StateId start = rg.addInitial(0);
+    rg.exploreAll();
+    const TransitionIndex tx = *net.findTransition("x");
+    const TransitionIndex ty = *net.findTransition("y");
+    const EdgeId ex = *rg.findEdge(start, tx);
+    const EdgeId ey = *rg.findEdge(start, ty);
+    const StateId s1 = rg.edge(ex).target;
+
+    AntConfig cfg;
+    cfg.tsuffixLength = 4;
+    CoverageDb db(rg);
+    AntColony colony(rg, db, cfg);
+    colony.depositAttract(s1, 3.0);
+    colony.depositRepel(s1, 2.0);
+    CHECK(near(colony.attract(ex), 3.0));
+    CHECK(near(colony.attract(ey), 3.0));
+
+    TraceCascade viaX, viaY;
+    viaX.setLength(4);
+    viaY.setLength(4);
+    viaX.push(stepHashOf(net.transitions[tx]));
+    viaY.push(stepHashOf(net.transitions[ty]));
+    colony.depositPairAttract(s1, viaX, 1.0);
+    colony.depositPairAttract(s1, viaY, 1.0);
+    CHECK(colony.pairCount() == 2);
+
+    const AntColony::EraseResult erased = colony.eraseTransition(tx);
+    CHECK(erased.edges == 1);  // only x's edge carried pheromone
+    CHECK(erased.pairs == 1);  // only the arrival context ending in x
+    CHECK(near(colony.attract(ex), 0.0));
+    CHECK(near(colony.repel(ex), 0.0));
+    CHECK(near(colony.attract(ey), 3.0));  // the other route is untouched
+    CHECK(near(colony.pairAttract(s1, viaX), 0.0));
+    CHECK(near(colony.pairAttract(s1, viaY), 1.0));
+    CHECK(colony.pairCount() == 1);
+}
+
 static void testPairsEvaporateAndArePruned()
 {
     const Net net = makeTwoRouteNet();
@@ -1245,6 +1286,8 @@ int main()
         {"theRegionSteersTheSuggester", testTheRegionSteersTheSuggester},  // GLM-5.3-Flash
         {"traceCascadeFollowsTheRecurrence", testTraceCascadeFollowsTheRecurrence},  // GLM-5.3-Flash
         {"pairsSeparateRoutesAndAreCapped", testPairsSeparateRoutesAndAreCapped},  // GLM-5.3-Flash
+        {"erasingATransitionDropsItsEdgeAndPairTeaching",
+         testErasingATransitionDropsItsEdgeAndPairTeaching},  // DeepSeek V4.1 Flash
         {"pairsEvaporateAndArePruned", testPairsEvaporateAndArePruned},  // GLM-5.3-Flash
         {"agingCanWaitForTheRunBoundary", testAgingCanWaitForTheRunBoundary},  // DeepSeek V4.1 Flash
         {"maturedTargetsAreSparedByMergeEvaporation", testMaturedTargetsAreSparedByMergeEvaporation},  // DeepSeek V4.1 Flash

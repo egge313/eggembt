@@ -1179,3 +1179,52 @@ the manual and the publication.
 The remaining suggestions stand. The strongest next candidates are the
 campaign-log view for `report`, a stated policy for `--log-note` in the
 machine output, and the semantic-review caution in `diff`.
+
+## Follow-up: v0.2.5 closes three suggestions and two TODO items
+
+The `v0.2.5` round selected three suggestions from the backlog, all feeding
+the "Tweaking the parameters" chapter, and closed `TODO.md` items 4 and 8.
+
+- **The model's frontier deposit.** `"strategy.frontier_deposit": N`
+  (0..1000) is the default for `--unexplored-attraction`; the command line
+  still wins when both are present. The campaign JSON names the model's
+  declaration in `strategy.frontier_deposit` and the effective value in
+  `unexplored_attraction`. The long-running result still says 1.0 is enough
+  there, so no shipped model changed its value.
+- **Percentile transition reports.** `report --transitions` and the JSON
+  now carry nearest-rank `p50_ms`, `p90_ms`, and `p99_ms` beside the mean,
+  and the console prints a "Distribution" table. The percentile needs the
+  raw per-visit timings, so the MariaDB path now reads `run_json` and calls
+  `transitionStatsFromRuns`; the aggregate `eggembt_transitions` rows keep
+  only one value per run and cannot answer the question. The `--since` /
+  `--until` half of the original suggestion remains open.
+- **The semantic-review caution in `diff`.** When the graph is unchanged
+  but a label, kind, or annotation moved, the comparison prints the caution
+  and the JSON sets `"semantic_review_required": true`. The crash/fixed
+  swap keeps its stronger warning and refusal.
+
+`TODO.md` item 8 asked for per-transition long quiescence waits at the JSON
+level and on the command line. A transition may now declare
+`"quiescence_ms": MS` (1..3600000), and the repeatable
+`--transition-quiescence TRANSITION=MS` overrides it. The Session holds a
+`Quiescent` report while a transition with a longer local wait is enabled in
+some believed marking; the report is fed when the wait has elapsed and is
+cancelled by any real event. The wait is local to the tester: the agent
+protocol and `start_run` are unchanged, so a third-party agent needs no new
+field. The campaign report lists the waits and the JSON carries
+`transition_quiescence`.
+
+`TODO.md` item 4 asked for a CLI parameter to erase pheromone on chosen
+transitions after an older log's pheromones are merged. The repeatable
+`--erase-pheromone TRANSITION` runs after every `--log` restore and every
+`--reuse-log` replay: it zeroes the transition's attract and repel edge
+channels and drops the `(marking, T-suffix)` pairs whose most recent step is
+that transition. Coverage and the rest of the teaching stay; the console
+reports the counts and the campaign log records the note. Without a merge
+source the option warns that there is nothing to erase. The intended use is
+the fixed bug and the trace that led to it, not a whole channel; the merge
+flags remain the coarse tool.
+
+The remaining suggestions stand. The campaign-log view for `report` and a
+stated policy for `--log-note` in the machine output are still the strongest
+next candidates.

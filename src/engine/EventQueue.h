@@ -139,6 +139,13 @@ struct PumpResult {
     std::uint64_t lastAckSeq = 0;
 };
 
+// Feeds one already-popped event to the tracker and fills the same per-event
+// fields a one-event pumpEvents would return. The caller owns the queue
+// order; the Session uses it to hold back a Quiescent report and feed it
+// later (v0.2.5). Does not pop anything.
+PumpResult pumpOne(BeliefTracker &tracker, const SequencedEvent &event,
+                   std::int64_t receivedAtMs = -1);
+
 // Feeds queued events to the tracker, in order, until the queue is empty,
 // `max` events were processed, or an event ends the run. Call it on the
 // tracker's thread. A Preempted stimulus does not end a run.

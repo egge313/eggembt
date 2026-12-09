@@ -170,6 +170,14 @@ what is worth noting:
   untraced internal step cannot be rare because the tester would never see
   it. The marker does nothing unless the campaign is run with `--hunt-rare`
   (§8.5).
+- **Local quiescence waits** — `"quiescence_ms": MS` on a transition says
+  that this step may legitimately stay silent longer than the campaign's
+  global `--quiescence` timer. While such a transition is enabled in a
+  possible state, the Session holds the SUT's quiescence report until MS has
+  passed since the last event; a real event cancels the held report. The
+  key is tuning, not structure: it changes no token game and no graph
+  fingerprint, and the campaign JSON carries the effective waits (§6.5,
+  §8.3).
 - **Crash predictions** — a transition or a target/error marking can predict
   a *nondeterministic* SUT crash: `"crash": "sometimes"` (a class word:
   `random`, `rare`, `sometimes`, `often`, `always`), a bare number
@@ -191,8 +199,9 @@ what is worth noting:
 - **The testing strategy** — a root-level `"strategy"` object says what the
   campaign should weigh more, without changing the SUT: `{"goals":
   "balanced" | "targets" | "coverage", "errors": "balanced" | "seek" |
-  "avoid"}`. It is advice, not part of the system; the command line can
-  override each half (§8.5).
+  "avoid"}` and, optionally, `"frontier_deposit": N` (0–1000) as the default
+  for `--unexplored-attraction`. It is advice, not part of the system; the
+  command line can override each part (§8.5).
 - **Change declarations** — a place, a transition, or a named marking can
   carry `"added": true` or `"modified": true` in a new specification version.
   The two keys are mutually exclusive. They are metadata: they change no
@@ -606,6 +615,19 @@ timer that fired too early. `--dump-on-quiescence` collects a post-mortem;
 the model expects output is *not* this outcome — §6.12 sorts the terms out.
 The timer travels in the run log, and `report` warns when a measured interval
 exceeds it (§8.3): that is the signature of a silence read too early.
+
+A model with one known-slow step can give that step more time without
+slowing every other run. `"quiescence_ms": MS` on a transition, or the
+repeatable `--transition-quiescence TRANSITION=MS`, sets a local wait: when
+the global timer fires while that transition is enabled in some state the
+belief still considers possible, the Session holds the report until MS has
+passed since the last event. A real event cancels the held report, so the
+wait delays the oracle only where the model says silence is plausible. This
+is calibration, not a way to finish a hung run: a step that never answers
+still ends as quiescence, just later. The campaign's `Guidance` block lists
+the effective waits, and the JSON carries `transition_quiescence` (§8.3,
+§10.2). The wait is outside the agent protocol, so a third-party agent needs
+no change.
 
 ### 6.6 Run-time livelocks — `livelock`
 
@@ -1257,6 +1279,21 @@ back to its site; with `--merge-bad-only` that attract is left out, so the
 same run falls through to the catastrophe repel and the bad channel still
 learns to avoid the site.
 
+**Erasing a fixed lesson.** The merge flags choose a channel; they cannot
+remove one transition's lesson from a channel that is otherwise good. After a
+bug fix, the old campaign's pheromone still pulls the ants toward the
+repaired site, and the trace that led to the bug is exactly the context the
+fix invalidates. `--erase-pheromone TRANSITION` (repeatable) is the surgical
+form. It runs after every restored run has rebuilt the teaching, zeros the
+attract and repel channels of every edge that transition fires, and drops
+the `(marking, T-suffix)` pair entries whose most recent step is that
+transition. The graph, the coverage, and the rest of the pheromone stay: the
+way to the fixed site is re-learned, but the old coverage is not thrown
+away. The console reports the counts, and the campaign log records the same
+note. Use it on the fixed transition and on the trace leading to it; use
+`--merge-bad-only` or `--merge-good-only` when a whole channel is suspect.
+An erase is not validation: it removes a lesson, not a test result.
+
 ### 7.4 Evaporation — per suggestion or at the run boundary
 
 The pheromone is not permanent. Every suggestion the tool makes ages the
@@ -1351,7 +1388,7 @@ install it — prerequisites, `cmake --install`, platform notes, troubleshooting
 ### 8.1 The commands
 
 ```
-eggembt v0.2.4 - model-based testing with Petri-net specifications
+eggembt v0.2.5 - model-based testing with Petri-net specifications
 
 Usage: eggembt <command> [options]
 
@@ -1533,6 +1570,7 @@ Timing:
 | option | default | meaning |
 |--------|---------|---------|
 | `--quiescence MS` | 500 | silence before the agent reports quiescence (§6.5) |
+| `--transition-quiescence TRANSITION=MS` | off | a longer local wait for one slow transition: hold the SUT's quiescence report until MS has passed since the last event; repeatable, 1–3600000 (§6.5) |
 | `--poll MS` | 20 | how long to wait for events per loop; lower values react sooner and fit more runs into a fixed budget, at a higher CPU cost (§8.5) |
 | `--idle-timeout MS` | 10000 | abort if the SUT is silent while it owes output |
 | `--ack-timeout MS` | 5000 | abort if an input is never acknowledged |
@@ -1559,7 +1597,7 @@ Guidance (the ant colony, §7):
 |--------|---------|---------|
 | `--no-ants` | off | switch the colony off |
 | `--ant-seed N` | 1 | seed of the colony's walks |
-| `--unexplored-attraction N` | 1 | the ants' deposit on an unexplored marking or an uncovered edge; 0–1000, higher values push the campaign toward the unresolved frontier (§7.1) |
+| `--unexplored-attraction N` | 1, or the model's `strategy.frontier_deposit` | the ants' deposit on an unexplored marking or an uncovered edge; 0–1000, higher values push the campaign toward the unresolved frontier (§7.1) |
 | `--flat-catastrophe` | off | catastrophe deposits stay flat instead of growing with the way in |
 | `--tsuffix N` | 0 (off) | the (marking, T-suffix) pair layer; list length 0..8 (§7.2) |
 | `--restored-pheromones N` | 50 | percent of the earlier rounds' pheromone strength a continued campaign starts with (§7.3) |
@@ -1571,6 +1609,7 @@ Guidance (the ant colony, §7):
 | `--evaporate-between-runs` | off | the ants still walk at every suggestion, but the pheromone ages once per finished run instead of at every suggestion (§7.4) |
 | `--merge-good-only` | off | a merge rebuilds only the good channel (milestones and sought targets), not the catastrophe repel (§7.3, §8.9) |
 | `--merge-bad-only` | off | a merge rebuilds only the bad channel (the catastrophe repel), not the good channel (§7.3, §8.9) |
+| `--erase-pheromone TRANSITION` | off | after `--log` or `--reuse-log` rebuilds the teaching, erase the transition's edge channels and pair entries; repeatable (§7.3, §8.9) |
 
 Specification evolution (§8.9):
 
@@ -1679,8 +1718,16 @@ sums without SQL (a log in the URL limits them to that log, a URL without
 one sums every log in the database), and `eggembt report MODEL --log FILE
 --transitions` does the same from a file log's `timings`, so no database is
 needed. The console table keeps the upper bound as its first table and adds
-the two split means in a second, "Timing split" table. `--json FILE` writes
-the numbers for scripts.
+the two split means in a second, "Timing split" table. A third table gives
+the distribution of the same event-to-event intervals: the nearest-rank
+`p50`, `p90`, and `p99`, with the number of timed visits. A mean can hide a
+bimodal SUT — a fast path and a timeout path can average to the same number
+as an evenly slow one — while the percentiles show the tail. Read p99 with
+its sample count, because over five visits it is the maximum, not a tail
+estimate. The file log computes the percentiles from its raw `timings`; the
+MariaDB backend reads the stored run JSON for the same reason, since the
+`eggembt_transitions` row keeps only one aggregate per run. `--json FILE`
+writes the numbers for scripts.
 
 **Maintenance without SQL.** `eggembt logs URL [--delete [--dry-run] |
 --transitions] [--json FILE]` lists the named logs and keeps the client out of
@@ -1768,10 +1815,11 @@ command line can overrule it.
 `"markings"`:
 
 ```json
-"strategy": {"goals": "targets", "errors": "seek"}
+"strategy": {"goals": "targets", "errors": "seek", "frontier_deposit": 2.5}
 ```
 
-Both keys are optional; a missing key means `balanced`. `check` prints the
+All keys are optional; a missing key means `balanced`, or the built-in
+frontier deposit. `check` prints the
 model's values (`strategy: goals targets, errors seek`), the campaign's
 `Guidance` block names the effective ones, and the JSON carries them (§10.2).
 
@@ -1803,6 +1851,11 @@ can be given:
 ```
 eggembt campaign model.json --simulate --goal-priority targets --error-priority seek
 ```
+
+`frontier_deposit` is the third key: a number 0–1000 that becomes the default
+for `--unexplored-attraction`, the ants' deposit on an unresolved frontier
+(§7.1). It belongs to the model because the useful frontier pressure depends
+on the model's shape; the command line still wins when both are given.
 
 The strategy is advice about *how* to test, not a property of the SUT. It is
 not part of the PNML standard; the export writes it into the annotation
@@ -2028,7 +2081,7 @@ number that starts again. The run verdict is the manager's word:
 fault, and crash counts, the wall-clock time, and the coverage figures.
 
 ```
-{"type":"header","format":"eggembt-log","version":1,"campaign":1,"tool":"v0.2.4","time":"2026-12-07T06:15:00Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'","notes":["Test Manager: Phase 7 complete."]}
+{"type":"header","format":"eggembt-log","version":1,"campaign":1,"tool":"v0.2.5","time":"2026-12-07T06:15:00Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'","notes":["Test Manager: Phase 7 complete."]}
 {"type":"run","campaign":1,"time":"2026-12-07T06:15:00Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","run":1,"outcome":"completed","verdict":"pass","detail":"good target marking 'done': the campaign ends here","events":1,"inputs":1,"dumps":0,"new_states":2,"new_edges":1,"duration_ms":20.483062,"budget_reached":false,"coverage_done":false,"stuck":false,"errors_reached":[],"milestones_reached":[],"fixed_disproved":[],"good_target":"done","notes":[],"command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'"}
 {"type":"campaign","campaign":1,"time":"2026-12-07T06:15:00Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","complete":true,"verdict":"complete","stop_reason":"the good target marking 'done' was reached","runs":1,"faults":0,"crashes":0,"fixed_disproved_count":0,"wall_ms":20.624148,"coverage":{"states_known":2,"states_covered":2,"edges_known":1,"edges_covered":1,"transitions_total":1,"transitions_covered":1,"places_total":2,"places_covered":2},"warnings":[],"notes":["Test Manager: Phase 7 complete."],"command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'"}
 ```
@@ -2092,8 +2145,9 @@ Specification comparison
 ```
 
 Differences are a result, not a failure: the exit code is 0. `--json FILE`
-writes the two sides, the fingerprints, `graph_compatible`, `identical`, the
-list of changes and per-kind counts. `--strict` treats loader warnings as
+writes the two sides, the fingerprints, `graph_compatible`, `identical`,
+`semantic_review_required`, the list of changes and per-kind counts.
+`--strict` treats loader warnings as
 errors, as everywhere else. `--require-identical` turns a difference into
 exit code 1, which is what a CI job wants when an unreviewed specification
 edit must not pass: a difference is then a rejected input, but not a failed
@@ -2114,6 +2168,21 @@ elements. The third line reports the incomplete match mode; the graph hash
 does not move for any of them, because none changes the token game. A
 declaration on a newly added element is shown on its `+` line (`declared
 added`), and a declaration that disappears is reported the same way.
+
+A label, kind, or annotation change can be structurally compatible and still
+change what the SUT means. The fingerprint hashes structure, not meaning, so
+`diff` prints a caution when the graph is unchanged but an element's
+annotation moved:
+
+```
+note labels, kinds or annotations changed; structural compatibility is not
+  semantic compatibility. The replay checks what an old run observed, not what
+  the labels mean in the SUT.
+```
+
+The JSON diff carries `"semantic_review_required": true`. It is a prompt to
+read the change against the SUT, not a verdict; the replay guard notices only
+the moved labels that an old run actually observed (§13.6).
 
 One annotation change is not an ordinary edit. If a transition carries
 `"crash"` in OLD and `"fixed"` in NEW, or the reverse, the comparison calls
@@ -2372,12 +2441,12 @@ Time  campaign 25.5 ms, mean run 25.4 ms (longest 25.4 ms), 313.7 events/s
 `crash_kinds`, `coverage_curve`, `hook_timeout`,
 `hook_runs`, `strategy`, `evaporate_between_runs`, `evaporation_attract`,
 `evaporation_repel`, `evaporate_restored_pheromones`, `time_budget_ms`, `hunt_rare`,
-`rare_transitions`, `overlap`, `time`, and, only after a successful
+`rare_transitions`, `transition_quiescence`, `overlap`, `time`, and, only after a successful
 `--reuse-log`, `reuse`.
 The metadata keys are always present, empty when the model does not declare
 them; `spec_name` repeats `model` so a reader needs no separate lookup. The
 `strategy` object names the effective priorities (`{"goals": "...",
-"errors": "..."}`); `evaporate_between_runs` says where the pheromone aged,
+"errors": "..."}`) and, when the model declares one, its `frontier_deposit`. `evaporate_between_runs` says where the pheromone aged,
 and `evaporation_attract` and `evaporation_repel` say how much each step cost
 (§7.4); `evaporate_restored_pheromones` says whether restored teaching aged
 between the restored runs and spared matured targets (§7.3);
@@ -2389,7 +2458,9 @@ short (§8.5). `hunt_rare` is the boolean campaign switch and
 `rare_transitions` is always present (possibly empty), one object per marked
 transition: `{transition, label?, p, attempts, wait_for_ms, seen,
 attempts_used}`. `seen` is definite transition coverage, so an ambiguous
-"may have happened" does not count (§8.5). Every run also carries
+"may have happened" does not count (§8.5). `transition_quiescence` is always
+present too (possibly empty), one object per transition with a local wait:
+`{transition, ms}` (§6.5). Every run also carries
 `fixed_disproved`, an array (possibly empty) of the claims that run's
 spontaneous crash refuted, each `{transition, label?, fixed, references}`
 (§6.7). `crash_kinds` is always present (possibly empty), one object per
@@ -3209,6 +3280,13 @@ same run falls through to the catastrophe repel and the bad channel still
 learns to avoid the site. Neither channel is validated by the merge: the
 flags decide what is remembered, not what is true.
 
+When the merge itself is still wanted, the erasure switch is the surgical
+answer to a fixed bug: `--erase-pheromone TRANSITION` keeps the coverage and
+the rest of the teaching but drops the named transitions' edge channels and
+pair contexts after the merge (§7.3, §8.3). Erase the repaired transition
+and the trace that led to it; a whole-channel flag is for a suspect channel,
+not for one repaired site.
+
 There is one edit the merge flags do not rescue: a crash/fixed swap. If OLD
 predicts a crash at a transition and NEW claims the same bug fixed (or the
 reverse), the old pheromone teaches the opposite of the new claim. The
@@ -3302,11 +3380,12 @@ run budget decides how often any of it is used. The main levers:
 | `--evaporation-attract R`, `--evaporation-repel R` | how much of each channel is lost per aging step (§7.4) | a low rate keeps a stale or wrong lesson as faithfully as a good one |
 | `--evaporate-between-runs` | when the aging happens, not whether the ants walk (§7.4) | a wrong lesson laid early steers a whole long run |
 | `--tsuffix N` | the (marking, T-suffix) pair context (§7.2) | a longer suffix is more exact, so it repeats less; more memory |
-| `--unexplored-attraction N` | the ants' deposit on the unresolved frontier (§7.1) | too high a value starves targets and errors |
+| `--unexplored-attraction N` | the ants' deposit on the unresolved frontier; the model's `strategy.frontier_deposit` is the default (§7.1, §8.5) | too high a value starves targets and errors |
 | `--goal-priority P`, `--error-priority P` | which goal wins, and how much risk is accepted (§8.5) | coverage bought with crashes, or targets bought with coverage |
 | `--crash-level L`, `--crash-attempts N` | when a crash prediction is settled (§6.11) | certainties cost runs; an early verdict can be wrong |
 | `--max-runs N`, `--max-events N`, `--budget D` | how much campaign there is | "complete" means less when the budget is small |
 | `--poll MS` | how quickly the agent sees an event (§8.5) | lower values fit more runs into a budget, at a CPU cost |
+| `--transition-quiescence T=MS` | how long one slow step may stay silent (§6.5) | too long hides a real hang behind a declared wait |
 | `--seed N`, `--ant-seed N` | the tie-breaks and the ants' walks | a different seed is a different campaign, not a rerun |
 
 Two consequences follow. First, change one lever at a time: a rate change
@@ -3345,6 +3424,21 @@ restored from an older campaign, bound its life explicitly:
 tells you whether the old graph is still compatible; it does not tell you
 whether the old lesson is still true.
 
+A merge also keeps the way to a repaired site, which is often the one lesson
+the fix invalidates. `--erase-pheromone TRANSITION` (repeatable) is the
+surgical form: after the restore has rebuilt the teaching, it zeroes that
+transition's edge channels and drops its pair contexts, leaving the graph and
+the coverage intact (§7.3). Erase the fixed transition and the trace that led
+to it. It removes a lesson, not a test result, so it is no substitute for a
+smoke run against the new SUT.
+
+Structural compatibility is not semantic compatibility. When the graph is
+unchanged but a label, kind, or annotation moved, `diff` prints a
+semantic-review caution and the JSON carries `semantic_review_required`
+(§8.9). Read the flag before a merge: the replay guard sees only the moved
+labels an old run actually observed, and the fingerprint cannot judge what a
+label means.
+
 ### 14.3 Campaign boundary conditions: wall time and CPU
 
 A campaign is an experiment with a boundary. `--budget` stops it wherever
@@ -3379,7 +3473,31 @@ into a false one. The same holds for `--livelock-timeout`: it defines the
 window in which a repeated output is a livelock. Calibrate these against
 the real SUT (§8.5) before trusting any campaign that ends on them.
 
-### 14.4 The software process decides the tuning
+The global timer is not the only wait. A model can declare
+`"quiescence_ms"` on a transition, or the command line can set
+`--transition-quiescence TRANSITION=MS`, repeatable. While that transition is
+enabled in some believed state, the Session holds the SUT's quiescence report
+until the local wait has passed since the last event; a real event cancels
+the held report. This is calibration for a known-slow step, not a way to
+finish a run: it delays the oracle only where the model says silence is
+plausible. The `Guidance` block lists the waits and the JSON carries
+`transition_quiescence` (§6.5, §10.2).
+
+### 14.4 Reading the timings
+
+A mean interval is a summary; a distribution is a shape. `report
+--transitions` gives the median (`p50`), the 90th and the 99th percentile of
+each transition's certainly credited event-to-event intervals, by nearest
+rank, with the number of timed visits. A fast path and a timeout path can
+average to the same number as an evenly slow one; p50/p90/p99 separate them.
+Read a percentile with its sample count: a p99 over five visits is the
+maximum, not a tail estimate. The file log computes the percentiles from the
+raw per-visit records; the MariaDB backend reads the stored run JSON, because
+the aggregate row keeps only one value per run. A long tail can be a
+scheduler artifact, and a stable p50 can still hide a rare hang, so treat the
+numbers as calibration evidence, not as a verdict.
+
+### 14.5 The software process decides the tuning
 
 The right parameters depend on what the campaign is for. A quick
 exploratory run and a standing regression suite are different experiments,
@@ -3410,7 +3528,7 @@ single crash is a lead; in a release gate, a single crash is a failure that
 needs a stated cause. Tuning can move the boundary between those readings
 only by changing what was tested, not by changing what a crash means.
 
-### 14.5 The state space is large or infinite
+### 14.6 The state space is large or infinite
 
 The frame for all of this is the size of the real system:
 
@@ -3435,7 +3553,7 @@ me change my mind?". A crash found is a fact about this run. A crash not
 found is not a proof of absence. The campaign's job is to make the first
 kind of fact likely and the second kind honest.
 
-### 14.6 A tuning procedure
+### 14.7 A tuning procedure
 
 1. State the test question and the decision it informs. Write down what a
    finding would change.
@@ -3452,19 +3570,23 @@ kind of fact likely and the second kind honest.
 6. Keep the change only if it survives the seeds and serves the decision;
    otherwise revert it. A parameter set that is merely different is not an
    improvement.
-7. Before reusing pheromone, run `diff` and read the fingerprint and the
-   replay count (§8.9). In a pipeline, add `--require-identical` when an
-   unreviewed specification edit must be rejected.
+7. Before reusing pheromone, run `diff` and read the fingerprint, the
+   semantic-review flag, and the replay count (§8.9). In a pipeline, add
+   `--require-identical` when an unreviewed specification edit must be
+   rejected.
 8. Put the final parameters in the campaign log with the versions. A
    result without them is an anecdote.
 
-### 14.7 What not to tune
+### 14.8 What not to tune
 
 - **Do not tune a finding away.** A deviation, a quiescence, or a crash is
   the oracle speaking; changing a rate until it disappears changes what was
   tested.
 - **Do not lower the oracle timeouts for speed.** A false quiescence is a
   false pass (§6.5, §8.5).
+- **Do not declare a long local wait to hide a hang.**
+  `--transition-quiescence` is for a step the SUT is known to take longer at;
+  it postpones the oracle, it does not make a stuck SUT answer (§6.5).
 - **Do not mark a prelude to hide inconvenient pheromone.** The marker is a
   claim about the behaviour, and it can remove the history the pair layer
   needs (§13.7).

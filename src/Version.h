@@ -120,6 +120,11 @@
 // `diff --require-identical` for a CI gate, the prelude/interlude measurement
 // on the fork benchmark, shortest round-trip JSON numbers, and the new
 // "Tweaking the parameters" chapter in both documents (journal §62).
+// v0.2.5 (9 December 2026): the per-transition local quiescence wait
+// (`quiescence_ms`, `--transition-quiescence`), the post-fix pheromone
+// erasure (`--erase-pheromone`), the model's `strategy.frontier_deposit` as
+// the default frontier deposit, nearest-rank p50/p90/p99 transition timings,
+// and the semantic-review caution in `diff` (journal §63).
 #pragma once
 
-#define EGGEMBT_VERSION "v0.2.4"
+#define EGGEMBT_VERSION "v0.2.5"

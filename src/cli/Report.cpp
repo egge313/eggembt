@@ -128,6 +128,12 @@ void printNetDiff(const Console &con, const NetDiff &diff)
                 << "\n  The two labels say opposite things about the same bug. Pheromone from the"
                 << "\n  older campaign must not be merged across this change; --reuse-log refuses."
                 << "\n";
+    } else if (diff.hasSemanticAnnotationChange()) {
+        // DeepSeek V4.1 Flash: the fingerprint is structural only (v0.2.5).
+        con.out << "\n" << con.yellow("note")
+                << " labels, kinds or annotations changed; structural compatibility is not"
+                << "\n  semantic compatibility. The replay checks what an old run observed, not what"
+                << "\n  the labels mean in the SUT.\n";
     }
     con.out << "\n" << diff.changes.size() << " difference(s):\n";
     for (const NetChange &change : diff.changes) {
@@ -148,6 +154,9 @@ JsonValue netDiffJson(const NetDiff &diff)
     // DeepSeek V4.1 Flash: a machine-readable flag for the one annotation
     // change that forbids a pheromone merge (doku section 46).
     o.set("crash_fixed_swap", JsonValue::boolean(diff.hasCrashFixedSwap()));
+    // DeepSeek V4.1 Flash: a label/annotation change the graph fingerprint
+    // cannot judge (v0.2.5).
+    o.set("semantic_review_required", JsonValue::boolean(diff.hasSemanticAnnotationChange()));
 
     JsonValue changes = JsonValue::array();
     for (const NetChange &change : diff.changes) {
@@ -734,6 +743,33 @@ void printTransitionStats(const Console &con, const TransitionStatsResult &stats
                 << padLeft(formatMillis(static_cast<double>(s.minMs)), 10) << " "
                 << padLeft(formatMillis(static_cast<double>(s.maxMs)), 10) << "\n";
     }
+    // DeepSeek V4.1 Flash: the distribution beside the mean (v0.2.5). A mean
+    // cannot show a bimodal latency; the percentiles say whether a long wait
+    // is typical or a tail. The table stays narrow enough for the terminal
+    // width guard.
+    bool anyDistribution = false;
+    for (const TransitionStat &s : stats.stats)
+        if (s.measured > 0)
+            anyDistribution = true;
+    if (anyDistribution) {
+        con.out << "\n  " << con.bold("Distribution")
+                << "  (event-to-event upper bound, nearest rank)\n";
+        con.out << "  " << padRight("transition", 20) << " " << padLeft("timed", 6) << " "
+                << padLeft("p50", 10) << " " << padLeft("p90", 10) << " "
+                << padLeft("p99", 10) << "\n";
+        for (const TransitionStat &s : stats.stats) {
+            if (s.measured == 0)
+                continue;
+            const std::string id =
+                s.transition.size() > 20 ? s.transition.substr(0, 19) + "~" : s.transition;
+            con.out << "  " << padRight(id, 20) << " "
+                    << padLeft(std::to_string(s.measured), 6) << " "
+                    << padLeft(formatMillis(static_cast<double>(s.p50Ms)), 10) << " "
+                    << padLeft(formatMillis(static_cast<double>(s.p90Ms)), 10) << " "
+                    << padLeft(formatMillis(static_cast<double>(s.p99Ms)), 10) << "\n";
+        }
+    }
+
     bool anySplit = false;
     for (const TransitionStat &s : stats.stats)
         if (s.inputMeasured > 0 || s.endMeasured > 0)
@@ -775,6 +811,10 @@ JsonValue transitionStatsJson(const TransitionStatsResult &stats)
         o.set("mean_ms", JsonValue::number(mean(s.totalMs, s.measured)));
         o.set("min_ms", JsonValue::number(static_cast<double>(s.minMs)));
         o.set("max_ms", JsonValue::number(static_cast<double>(s.maxMs)));
+        // DeepSeek V4.1 Flash: the distribution (v0.2.5).
+        o.set("p50_ms", JsonValue::number(static_cast<double>(s.p50Ms)));
+        o.set("p90_ms", JsonValue::number(static_cast<double>(s.p90Ms)));
+        o.set("p99_ms", JsonValue::number(static_cast<double>(s.p99Ms)));
         // DeepSeek V4.1 Flash: the split aggregates (v0.1.5 item 1).
         o.set("in_out_measured", JsonValue::number(static_cast<double>(s.inputMeasured)));
         o.set("in_out_total_ms", JsonValue::number(static_cast<double>(s.inputTotalMs)));
@@ -954,6 +994,10 @@ JsonValue campaignJson(const Net &net, const Session &session, const CampaignRep
         JsonValue strategy = JsonValue::object();
         strategy.set("goals", JsonValue::string(toString(*goals)));
         strategy.set("errors", JsonValue::string(toString(*session.config().errorPriority)));
+        // DeepSeek V4.1 Flash: what the model itself declared (v0.2.5); the
+        // effective value is unexplored_attraction below.
+        if (net.strategy.frontierDeposit)
+            strategy.set("frontier_deposit", JsonValue::number(*net.strategy.frontierDeposit));
         o.set("strategy", strategy);
     }
     // DeepSeek V4.1 Flash: where the pheromone ages, how much each step costs,
@@ -985,6 +1029,21 @@ JsonValue campaignJson(const Net &net, const Session &session, const CampaignRep
             rare.push(j);
         }
         o.set("rare_transitions", rare);
+    }
+    // DeepSeek V4.1 Flash: the per-transition local quiescence waits (v0.2.5),
+    // always emitted (possibly empty) so the schema does not depend on the
+    // model.
+    {
+        JsonValue waits = JsonValue::array();
+        for (const Transition &t : net.transitions) {
+            if (t.quiescenceMs == 0)
+                continue;
+            JsonValue j = JsonValue::object();
+            j.set("transition", JsonValue::string(t.id));
+            j.set("ms", JsonValue::number(static_cast<double>(t.quiescenceMs)));
+            waits.push(std::move(j));
+        }
+        o.set("transition_quiescence", waits);
     }
 
     JsonValue warnings = JsonValue::array();

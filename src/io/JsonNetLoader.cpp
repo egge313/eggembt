@@ -513,6 +513,7 @@ void parseTransitions(const JsonValue &root, Net &net, Diag &d)
                             "command",  // GLM-5.3-Flash: shell command hook
                             "sync",     // DeepSeek V4.1 Flash: synchronized event
                             "rare",     // DeepSeek V4.1 Flash: the rare hunt
+                            "quiescence_ms",  // DeepSeek V4.1 Flash: a local quiescence wait (v0.2.5)
                             "prelude", "interlude",  // DeepSeek V4.1 Flash: doku section 45
                             "fixed",    // DeepSeek V4.1 Flash: the fixed claim (doku section 46)
                             "added", "modified",  // DeepSeek V4.1 Flash: doku section 49
@@ -764,6 +765,19 @@ void parseTransitions(const JsonValue &root, Net &net, Diag &d)
                             "and \"traced\": true (or make it observable)");
                 else
                     t.synchronized = true;
+            }
+        }
+
+        // DeepSeek V4.1 Flash: a local quiescence wait (v0.2.5). The global
+        // --quiescence timer stays the campaign's timer; this transition may
+        // legitimately stay enabled longer than that before the SUT answers.
+        if (const JsonValue *qv = o.find("quiescence_ms")) {
+            std::uint32_t ms = 0;
+            if (getUInt(*qv, sub(p, "quiescence_ms"), d, 1, ms)) {
+                if (ms > 3600000)
+                    d.error(sub(p, "quiescence_ms"), "must be at most 3600000 ms");
+                else
+                    t.quiescenceMs = ms;
             }
         }
 
@@ -1104,7 +1118,15 @@ void parseStrategy(const JsonValue &root, Net &net, Diag &d)
         d.error(base, "must be an object");
         return;
     }
-    warnUnknownKeys(*v, {"goals", "errors"}, base, d);
+    warnUnknownKeys(*v, {"goals", "errors", "frontier_deposit"}, base, d);
+    // DeepSeek V4.1 Flash: the model may carry its own frontier deposit
+    // (v0.2.5); the command line overrides it.
+    if (const JsonValue *f = v->find("frontier_deposit")) {
+        if (!f->isNumber() || !(f->asNumber() >= 0.0 && f->asNumber() <= 1000.0))
+            d.error(sub(base, "frontier_deposit"), "must be a number between 0 and 1000");
+        else
+            net.strategy.frontierDeposit = f->asNumber();
+    }
     if (const JsonValue *g = v->find("goals")) {
         if (!g->isString())
             d.error(sub(base, "goals"), "must be a string (balanced, targets or coverage)");

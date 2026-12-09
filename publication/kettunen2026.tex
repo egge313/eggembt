@@ -67,8 +67,7 @@
         \texttt{esa.kettunen@gmx.com}
        }
   
-\date{Draft of 8 December 2026 \\
-  {\texttt{eggembt} version \texttt{v0.2.4}}}
+\date{Draft of 9 December 2026}
 
 \begin{document}
 
@@ -100,8 +99,7 @@ The final section relates the suggester's score to the colony.  The
 definitions are complemented by pseudo-code for graph generation, ant
 movement, pheromone updates, and event selection.  Every definition is
 taken from the implementation, not invented for the paper; the default
-parameters quoted here are the ones in the implementation at version
-\texttt{v0.2.4}.
+parameters quoted here are the ones in the current implementation.
 
 The tool is intended merely as a proof of concept but it also has some
 characteristics that show how model-based testing can be integrated into
@@ -394,6 +392,11 @@ A controllable transition whose label is one of the reserved words
 \textsf{resume}.  The tester still sends the label; with no output arcs the
 engine, not the token game, supplies the landing marking.  Such a transition
 counts as enabled but creates no ordinary RG edge. \\
+$\mathsf{quiescence}(t)=\delta$ &
+A local silence budget: while $t$ is enabled in a believed marking, a
+quiescence report is held until $\delta$ milliseconds have passed since the
+last event.  A real event cancels the held report.  The annotation is tuning
+only; it changes no token game, no coverage, and no graph fingerprint. \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -535,7 +538,7 @@ is zero.  The Petri-net view instead colours the net's own elements: a place
 $p$ is green when at least one visited marking puts a token on it, a
 transition $t$ is green when $d(t)>0$, and both are grey otherwise; arcs
 follow the colour of their transition.  In the implementation the first is
-\texttt{report --dot} and the second \texttt{report --net-dot}, while
+\texttt{report -{}-dot} and the second \texttt{report -{}-net-dot}, while
 \texttt{explore} writes the same two drawings uncoloured because it runs
 before any campaign.
 
@@ -770,9 +773,9 @@ from $\Pr(\cdot\mid s)$.  The field $F_n$ after the $n$-th walk is obtained
 from $F_{n-1}$ by the arrival rule, the deposits of that walk, and
 evaporation.  Thus the joint process $(F_n,X_0,\dots,X_L)$ is a Markov chain:
 the law of the next walk depends on the past only through $F_n$ and the
-graph.  The field alone is Markov as well, because its update is a
+graph.  The field alone is Markovian as well, because its update is a
 deterministic function of the previous field and the walk.  The sequence of
-visited markings alone is generally \emph{not} Markov, since its transition
+visited markings alone is generally \emph{not} Markovian, since its transition
 kernel is modulated by the accumulated field.  When the graph grows, the
 state space changes; the Markov statement holds between growth events, and a
 growth step is deterministic given the current walk and the expansion budget.
@@ -801,7 +804,7 @@ it arrives at a marking that teaches it something.  The arrival rule is:
   \item Otherwise the ant walks on.
 \end{enumerate}
 
-The unexplored amount is $1.0$ by default.  \texttt{--unexplored-attraction
+The unexplored amount is $1.0$ by default.  \texttt{-{}-unexplored-attraction
 N} scales it from $0$ to $1000$ without touching the other deposits: raising
 it makes the unresolved frontier compete more strongly with still-sought
 targets and milestones, and the deposit is capped by $\Tau$ like every other
@@ -848,8 +851,8 @@ After an iteration, when evaporation is on,
   \label{eq:evaporation}
 \]
 with default values $\varepsilon_a=0.10$ and $\varepsilon_r=0.02$.  These
-are command-line parameters, \texttt{--evaporation-attract R} and
-\texttt{--evaporation-repel R}, each a fraction in $[0,1]$; the same pair
+are command-line parameters, \texttt{-{}-evaporation-attract R} and
+\texttt{-{}-evaporation-repel R}, each a fraction in $[0,1]$; the same pair
 applies whether the aging happens per iteration or at the run boundary
 (Section~\ref{sec:tuning}).  Repellent memory therefore outlives attractive
 memory, which is deliberate: the lesson of a costly mistake should last
@@ -1428,7 +1431,7 @@ When the campaign runs with the colony (the default), the session performs
 \texttt{antIterationsPerSuggestion} iterations (default one) on the current
 belief before Algorithm~\ref{alg:event}, and the attached colony contributes
 $A(t),R(t),G(t)$ and, with the T-suffix layer on, $A^+(t),R^+(t)$.  With
-\texttt{--no-ants}, no ants walk and no colony is attached: the conditional
+\texttt{-{}-no-ants}, no ants walk and no colony is attached: the conditional
 line in Algorithm~\ref{alg:event} is omitted and the ranking is the baseline
 \[
   \mathrm{eff}_{\mathrm{base}}(t)=\mathit{best}(t)
@@ -1502,8 +1505,8 @@ the T-suffix layer contributes $r^+$; novelty $\nu(e)$ and target attraction
 $a(e)$ pull the walk toward the safe branch, $s_{\mathrm{tgt}}$, and the
 frontier.  An ant that nevertheless enters $s_{\mathrm{crash}}$ deposits
 $c_{\mathrm{cat}}=3.0$ into $r(e)$ and dies, while an ant that reaches
-$s_{\mathrm{tgt}}$ or a frontier marking deposits into $a(e)$.  This is how
-one real crash becomes a preference that later runs inherit.
+$s_{\mathrm{tgt}}$ or a frontier marking deposits into $a(e)$.  All in all, this is how
+the real crash of Stage 02 becomes a pheromone weight that later runs can inherit.
 
 \begin{figure}[H]
         \centering
@@ -1546,29 +1549,30 @@ deterministic only for a given seed, and the wall-clock numbers belong to the
 development machine.  The purpose is to show which parts of the machinery were
 actually exercised and what the numbers do and do not say.
 
-\subsection{A ladder of models}
+\subsection{A ladder of models}\label{sec:ladder}
 
 The models shipped with the tool form a deliberate ladder.
 
 \begin{itemize}[leftmargin=2.2em]
-  \item the drink-machine model is the smallest complete model:
+  \item {\bf The drink-machine model} is the smallest complete model:
         a coin, a drink, a return, and one target marking.  It is the model
         used in the first end-to-end campaign and in the reference agent.
-        The same net is also available in PNML, so the
+        The same net is also available in PNML, the standard Petri net notation
+        \cite{Weber2003PNML}, so the
         PNML reader can be checked against a JSON model whose behaviour is
         known.
-  \item the elevator-door model adds place bounds, inhibitor
+  \item {\bf The elevator-door model} adds place bounds, inhibitor
         arcs and a \texttt{covers}-matched error marking (\texttt{jammed})
         whose post-mortem is a snapshot.  It is the smallest model on which
         the belief tracker must distinguish a forbidden marking from an
         ordinary dead end.
-  \item the ATM model is the worked example that exercises the
+  \item {\bf The ATM model} is the example that exercises the
         whole toolbox: 22 places, 22 transitions, three initial markings,
         two target markings, an error marking, four error transitions, a
         traced internal announcement, an unpredictable human step, and a
         \texttt{covers} target that requires a real withdrawal.  It is
         discussed below.
-  \item the POTS model is the asynchronous example: the Plain
+  \item {\bf The POTS model} is the asynchronous example: the Plain
         Old Telephone Service split into four processes (subscriber
         signalling incoming and outgoing, call control incoming and
         outgoing), 34 places and 22 transitions, with messages as places
@@ -1576,11 +1580,11 @@ The models shipped with the tool form a deliberate ladder.
         \texttt{busy}) and two timeout errors.  Its simulated campaign covers
         all 22 transitions in three runs; one transition carries a
         $\mathsf{fixed}$ claim, which is metadata and changes no edge.
-  \item the contributed lock-contention model has 13 places,
+  \item {\bf The contributed lock-contention model} has 13 places,
         12 transitions, an intentional
         \texttt{fs-hung} deadlock and the good target \texttt{all-done}.  It
         is part of the standard test suite, not of the ladder's argument.
-  \item the long-running pipeline model has
+  \item {\bf The long-running pipeline model} has
         13 stages, each with a clean and a repair variant, an audit
         trail acknowledged at finalisation, and two optional deep-verification
         sweeps behind crash gates.  It has 137 places, 138 transitions,
@@ -1590,7 +1594,7 @@ The models shipped with the tool form a deliberate ladder.
         model is part of the shipped contribution.
         Section~\ref{sec:long-running-scale} scales its coverage campaign and
         compares four configurations.
-  \item the four-machine ring used by the scale test is the scale
+  \item {\bf The four-machine ring} used by the scale test is the scale
         model: four machines sharing four binary channels, exactly
         $5^4\cdot2^4=10{,}000$ markings and $64{,}000$ edges, with one goal
         and one error marking per machine.  It is used for the run-length
@@ -1604,17 +1608,19 @@ quotes the small ones for structure and the long-running pipeline for scale.
 
 \subsection{The ATM campaign}\label{sec:atm}
 
-The ATM model is the closest the project comes to an application.  A visit
-inserts a card, reads it, asks for a PIN, optionally opens a bank session and
-a database connection, checks the card against a stolen report, answers a
-withdrawal request, and ends with cash, a rejection, a confiscated card or a
-component failure.  The model has three initial markings,
-\texttt{atm-lobby}, \texttt{atm-drivein}, and \texttt{atm-branch}.  They differ
-in the number of tokens in the cash cassette (2, 1, and 0), because identical
-markings would be interned into one graph node and the round-robin over the
-three ATMs would be invisible in the run log.  With the cassette levels the
-rotation is observable, and the branch machine, which is out of cash, cannot
-reach the good target at all.
+The ATM model is the closest the project comes to an application.  A
+customer, whose session is called a visit, inserts a card, reads it,
+asks for a PIN, optionally opens a bank session and a database
+connection, checks the card against a stolen report, answers a
+withdrawal request, and ends with cash, a rejection, a confiscated
+card, or a component failure.  The model has three initial markings,
+\texttt{atm-lobby}, \texttt{atm-drivein}, and \texttt{atm-branch}.
+They differ in the number of tokens in the cash cassette (2, 1, and
+0), because identical markings would be interned into one graph node
+and the round-robin over the three ATMs would be invisible in the run
+log.  With the cassette levels the rotation is observable, and the
+branch machine, which is out of cash, cannot reach the good target at
+all.
 
 The target \texttt{visit-done} is matched with \texttt{covers} and requires
 both \texttt{visit\_done} and \texttt{cash\_taken}; the plain card-return
@@ -1628,7 +1634,7 @@ state and their competitors are visible, so a certain step can be attributed
 and dumped.  The PIN input is tagged \texttt{unpredictable}, which keeps the
 catastrophe deposit flat on a way in that measured a human's reaction time.
 
-A campaign with \texttt{--sim-seed 5 --max-runs 45} tells the deterministic
+A campaign with \texttt{-{}-sim-seed 5 -{}-max-runs 45} tells the deterministic
 story recorded in the engineering record: 37 runs, five crash post-mortems
 (the four error transitions, each dumped once, and the swallowed-card marking),
 the error marking hit twice and satisfied, the good target reached at run 37, and
@@ -1710,7 +1716,7 @@ edges.  Its edge totals are therefore not comparable with the table's; the
 comparison is qualitative, and the fork itself is the same.  At seeds 1--10,
 with six runs of 200 events, the edge-only campaign covered 200 or 201 of the
 410 edges in nine seeds and collapsed to 6 in the tenth, while
-\texttt{--tsuffix 4} covered all 410 in eight seeds, 389 in one, and 201 in
+\texttt{-{}-tsuffix 4} covered all 410 in eight seeds, 389 in one, and 201 in
 the remaining one.  The separation survives the reduction in nine of ten
 seeds: the exception is the seed where both configurations stay at 201, and
 the collapse without the pair layer shows that the trap is not an artefact of
@@ -1730,7 +1736,7 @@ Two further experiments bound the tuning.  The first is the evaporation
 boundary.  With per-suggestion aging, a run of 200 suggestions
 keeps $0.98^{200}\approx1.8\%$ of the repel lesson its beginning laid; the
 repel half-life is about 34 suggestions.  Moving the aging to the run
-boundary---\texttt{--evaporate-between-runs}---keeps the lesson intact inside
+boundary---\texttt{-{}-evaporate-between-runs}---keeps the lesson intact inside
 a run but lets a wrong lesson steer the whole run.  On the fork benchmark the
 default per-suggestion campaign (``vanilla'') covered 586 edges, crashed
 three times, and had three long runs; the boundary variant covered 777 edges,
@@ -1747,14 +1753,14 @@ The size of the boundary schedule's advantage depends on the interval between
 the deposit and the decision, not on the label attached to the schedule.  On
 the five-step fork that interval is about five suggestions, so even a fast
 decay keeps enough of the lesson; a sweep of the per-suggestion repel rate,
-\texttt{--evaporation-repel}, from $0.005$ to $0.10$ changed nothing there.
+\texttt{-{}-evaporation-repel}, from $0.005$ to $0.10$ changed nothing there.
 A deep corridor lengthens the
 interval without changing the choice.  With a 200-step corridor, six runs of
 500 events, and the ring region reduced to 200 positions to keep the
 experiment cheap, per-suggestion aging produced five crashes, one long run,
 and 500 edges; boundary aging produced two crashes, two long runs, and 605
 edges.  Running the same corridor with a four-times slower per-suggestion
-repel rate, \texttt{--evaporation-repel 0.005} instead of the default
+repel rate, \texttt{-{}-evaporation-repel 0.005} instead of the default
 $0.02$, recovered the boundary result exactly---two crashes, two long runs,
 605 edges---which shows that the mechanism is retention, not the boundary
 itself.  The boundary schedule therefore shines brightest when a
@@ -1769,20 +1775,20 @@ per-suggestion schedule, yes, in the long-interval regime: retention over $n$
 suggestions is $(1-\varepsilon_r)^n$, so a run of 1{,}500 suggestions keeps
 $0.98^{1500}\approx 7\times10^{-14}$ of a repel lesson, and the 200-step
 experiment already loses the lesson at the default rate.  The slower rate
-restores it.  For \texttt{--evaporate-between-runs}, no: the aging happens
+restores it.  For \texttt{-{}-evaporate-between-runs}, no: the aging happens
 once per run, so retention is $1-\varepsilon_r=98\%$ regardless of how many
 suggestions the run contains.  The trade-off moves instead to the risk that a
 stale lesson steers a whole long run, which is why the default remains
 per-suggestion.  The long-running campaigns show that persistence is not a
-free good: at equal runs, boundary aging was about 10\% behind vanilla on a
-model made of repair branches, because a wrong repair lesson then costs the
+free beer: at equal runs, boundary aging was about 10\% behind vanilla on a
+model made of repair branches, because a wrong repair lesson will cost a
 whole run.  Lowering the per-suggestion rate would have the same effect on a
 model whose lessons go stale.  The right question is not how long the run is
 but how far the decision is from the deposit and how likely the lesson is to
 be wrong.
 
-The second is the run-length experiment on the 10{,}000-state ring.  Four
-campaigns with a ten-minute budget and \texttt{--max-events} 50, 200, 800, and
+Another study was the run-length experiment on the 10{,}000-state ring.  Four
+campaigns with a ten-minute budget and \texttt{-{}-max-events} 50, 200, 800, and
 3200 covered 12{,}198, 12{,}527, 13{,}254, and 11{,}798 edges on
 average.  The middle range was best on average, but the best-to-worst
 difference was only 12\%, while the seed-to-seed spread within one size
@@ -1794,24 +1800,24 @@ the SUT setup is paid.
 
 \subsection{Scaling the long-running campaign}\label{sec:long-running-scale}
 
-The 120-second campaign was one sample at one budget.  To see whether its
+Originally, we did a 120-second campaign with one sample at one budget.  To see whether its
 ranking was representative, the campaign was quadrupled to
-\texttt{--max-runs} 800 and \texttt{--budget} 480s, keeping
-\texttt{--goal-priority coverage} and \texttt{--quiescence 40}.  Four
+\texttt{-{}-max-runs} 800 and \texttt{-{}-budget} 480s, keeping
+\texttt{-{}-goal-priority coverage} and \texttt{-{}-quiescence 40}.  Four
 configurations were compared: \emph{vanilla} (coverage priority, ants on,
 per-suggestion evaporation, T-suffix off, no between-run evaporation),
-\texttt{--tsuffix 4}, \texttt{--evaporate-between-runs}, and
-\texttt{--no-ants}.  Each was run with
-the default seed and with \texttt{--seed 7 --ant-seed 7} and
-\texttt{--seed 13 --ant-seed 13}; setting both seeds fixes the suggester's
+\texttt{-{}-tsuffix 4}, \texttt{-{}-evaporate-between-runs}, and
+\texttt{-{}-no-ants}.  Each was run with
+the default seed and with \texttt{-{}-seed 7 --ant-seed 7} and
+\texttt{-{}-seed 13 --ant-seed 13}; setting both seeds fixes the suggester's
 tie-breaks and the colony's walks together.  The campaigns ran two at a time
-on a four-core desktop, so their event rates are load-dependent.  A solo
-vanilla campaign at 120s and another at 480s bracket that load effect.
+on a four-core desktop, so their event rates were load-dependent.  A solo
+vanilla campaign at 120s and another at 480s were able to bracket the load effect.
 
 Table~\ref{tab:long-final} lists the final result of each campaign.  No
-campaign came close to the 800-run limit: the 480-second budget stopped every
-one of them, between 133 and 185 runs.  The last ten runs still found about
-20 new markings per run, so the budget, not saturation, ended the campaign.
+campaign came close to the 800-run limit: it was the 480-second budget that stopped every
+one of them between 133 and 185 runs.  The last ten runs still found about
+20 new markings per run, so it was the budget, not saturation, that ended the campaign.
 Every campaign covered all 138 transitions except the default-seed no-ant
 campaign, which covered 120.
 
@@ -1826,9 +1832,9 @@ campaign, which covered 120.
 configuration & runs & markings/edges & runs & markings/edges & runs & markings/edges \\
 \midrule
 vanilla & 136 & 4{,}096/4{,}497 & 133 & 4{,}010/4{,}403 & 143 & 4{,}246/4{,}668 \\
-\texttt{--tsuffix 4} & 135 & 4{,}093/4{,}493 & 133 & 4{,}013/4{,}406 & 142 & 4{,}220/4{,}641 \\
-\texttt{--evaporate-between-runs} & 147 & 4{,}025/4{,}454 & 148 & 4{,}096/4{,}533 & 163 & 4{,}353/4{,}834 \\
-\texttt{--no-ants} & 149 & 3{,}140/3{,}580 & 151 & 4{,}377/4{,}823 & 165 & 4{,}698/5{,}188 \\
+\texttt{-{}-tsuffix 4} & 135 & 4{,}093/4{,}493 & 133 & 4{,}013/4{,}406 & 142 & 4{,}220/4{,}641 \\
+\texttt{-{}-evaporate-between-runs} & 147 & 4{,}025/4{,}454 & 148 & 4{,}096/4{,}533 & 163 & 4{,}353/4{,}834 \\
+\texttt{-{}-no-ants} & 149 & 3{,}140/3{,}580 & 151 & 4{,}377/4{,}823 & 165 & 4{,}698/5{,}188 \\
 \bottomrule
 \end{tabular}
 \caption{The scaled long-running campaign: 480-second budget, 800-run limit,
@@ -1867,13 +1873,13 @@ configuration & seed & markings & edges & markings & edges \\
 vanilla & 0 & 1{,}913 & 2{,}059 & 3{,}250 & 3{,}546 \\
  & 7 & 1{,}904 & 2{,}050 & 3{,}248 & 3{,}544 \\
  & 13 & 1{,}917 & 2{,}063 & 3{,}264 & 3{,}560 \\
-\texttt{--tsuffix 4} & 0 & 1{,}913 & 2{,}059 & 3{,}250 & 3{,}546 \\
+\texttt{-{}-tsuffix 4} & 0 & 1{,}913 & 2{,}059 & 3{,}250 & 3{,}546 \\
  & 7 & 1{,}904 & 2{,}050 & 3{,}248 & 3{,}544 \\
  & 13 & 1{,}894 & 2{,}040 & 3{,}249 & 3{,}545 \\
-\texttt{--evaporate-between-runs} & 0 & 1{,}709 & 1{,}853 & 2{,}931 & 3{,}220 \\
+\texttt{-{}-evaporate-between-runs} & 0 & 1{,}709 & 1{,}853 & 2{,}931 & 3{,}220 \\
  & 7 & 1{,}739 & 1{,}883 & 3{,}013 & 3{,}307 \\
  & 13 & 1{,}732 & 1{,}878 & 3{,}006 & 3{,}302 \\
-\texttt{--no-ants} & 0 & 1{,}285 & 1{,}431 & 2{,}268 & 2{,}564 \\
+\texttt{-{}-no-ants} & 0 & 1{,}285 & 1{,}431 & 2{,}268 & 2{,}564 \\
  & 7 & 1{,}910 & 2{,}056 & 3{,}225 & 3{,}521 \\
  & 13 & 1{,}897 & 2{,}043 & 3{,}226 & 3{,}522 \\
 \bottomrule
@@ -1895,10 +1901,10 @@ mostly a sequence of repair branches, so the difference is systematic, not
 seed noise.
 
 \paragraph{The unresolved frontier.}
-The v0.2.3 round added \texttt{--unexplored-attraction N}, which scales the
+The implementation also offers \texttt{-{}-unexplored-attraction N}, which scales the
 ants' deposit on an unexplored marking or an uncovered edge from 0 to 1000
 (default 1.0).  The long-running pipeline was run for 120 seconds with
-\texttt{--goal-priority coverage}, \texttt{--max-runs} 800, and seven values
+\texttt{-{}-goal-priority coverage}, \texttt{-{}-max-runs} 800, and seven values
 of $N$.  Wall-clock throughput differs from the 480-second campaigns above
 because the machine is faster, so the rows are compared at equal run counts.
 The default row reproduces the vanilla equal-run counts exactly---1{,}913
@@ -1974,7 +1980,7 @@ because each suggestion skips the colony's walks; the vanilla and T-suffix
 campaigns sit lower (17.39--18.68), and evaporation is in between
 (18.81--21.04).  That is why the cheaper campaigns complete more runs at a
 fixed wall time.
-The throughput controls separate this effect from waiting.  \texttt{--poll 1}
+The throughput controls separate this effect from waiting.  \texttt{-{}-poll 1}
 completes 154 runs instead of 136 in the same 480 seconds, 13\% more, and
 reaches 4{,}470 markings and 4{,}925 edges.  Through 134 runs its per-run
 sequence is identical to vanilla; the gain is the shorter wait for events, not
@@ -2009,7 +2015,7 @@ declares a probability rather than measuring one.  A transition may carry
 \texttt{rare} with a declared $p$, an attempt budget, and an optional dwell.
 The number $p$ is descriptive: the engine cannot observe the SUT's real odds,
 so it never schedules from $p$.  The hunt is driven by the attempt budget.
-With \texttt{--hunt-rare}, an unseen rare transition whose budget is not spent
+With \texttt{-{}-hunt-rare}, an unseen rare transition whose budget is not spent
 becomes a goal above targets, fresh transitions, fresh edges, and the frontier;
 an equal-cost tie also goes to the rare goal, or a fresh edge on the last step
 would keep the hunt from making the choice it was asked to make.  The enabling
@@ -2027,9 +2033,9 @@ A rare move that the SUT makes only under conditions the model does not
 describe cannot be hunted by waiting at a state the model believes in.  The
 hunt is not a probability oracle.
 
-Rare transitions need to be hunted in order to cover them even
-once. However, rare transitions and rare hunts can also be understood
-as temporary moves in favour of the software process. Sometimes a bug
+Rare transitions need sometimes to be hunted in order to cover them even
+once. More than that, rare transitions and rare hunts can also be understood
+as temporary gestures in favour of the software process: Sometimes a bug
 or suspicion needs to be addressed but, for that purpose, the SUT has
 to be first goaded into a particular state. On such an occasion, one
 of the options is to tag the transitions as rare, and perform a rare
@@ -2037,31 +2043,33 @@ hunt.
 
 We should keep in mind, that it is not unusual for only a certain
 combination of events leading to a rare transition firing, especially,
-if the outcome is dependant on the SUT. In this case the rare goal
-just might be better achieved by modifying the source code of the SUT so
+if the outcome depends on the SUT. In this case the rare goal
+just might be better achieved by modifying the source code of the SUT (if possible), so
 that we can unveil the rare behaviour.
 
 \subsection{What the applications do not show}
 
-The ladder is not a representative sample of industrial models.  The coffee
-machine, the elevator door, and the ATM are small enough to inspect by hand;
-the ring is regular enough to count its state space exactly.  None of them has
-data variables, real-time constraints, a distributed clock, or a network
-partition.  The tool deliberately leaves those to the command hooks and to the
-SUT's own oracle (Section~\ref{sec:implementation}), and the engineering
-record's limits chapter records where the heuristic stops helping:
-saturation of a sought target, exact-match sparsity of the pair key, truncated
-graphs, human and timing unpredictability, and a model that is simply wrong.
+The ladder of Section~\ref{sec:ladder} is not a representative sample
+of industrial models.  The coffee machine, the elevator door, and the
+ATM are small enough to be  inspected by hand; the ring is regular enough to
+count its state space exactly.  None of them have data variables,
+real-time constraints, a distributed clock, or a network partition.
+The tool deliberately leaves those to the command hooks and to the
+SUT's own oracle (Section~\ref{sec:implementation}), and the
+engineering record's limits chapter records where the heuristic stops
+helping: saturation of a sought target, exact-match sparsity of the
+pair key, truncated graphs, human and timing unpredictability, not to talk about a
+model that is plain old-fashioned faulty.
 
 Two issues that the campaigns exposed are worth naming here because they are
 easy to miss in a definition paper.  First, several initial markings are only
-as useful as the plug-in's ability to realise them: the tracker sends the
+as useful as the plug-in's ability to make them real: the tracker sends the
 marking's name in \texttt{start\_run}, and a wrapper that ignores it can start
-the SUT in the wrong state while the belief is built from the model's marking.
+the SUT in the wrong state, while the belief is built from the model's marking.
 The ATM's cassette levels make the rotation observable in the log, but they
-cannot make a wrapper honest.  At version \texttt{v0.1.4} a plug-in can
+cannot make a wrapper honest.  A plug-in can
 advertise the names it can realise in its hello, and the tracker filters the
-rotation and refuses an explicit \texttt{--initial} outside the list; the
+rotation and refuses an explicit \texttt{-{}-initial} outside the list; the
 capability is a promise, not a proof.  Second, PNML cannot restore
 the testing annotations: it has one initial marking and no targets, errors,
 milestones, bounds, or crash predictions.  The tool accepts PNML for
@@ -2086,55 +2094,66 @@ decision remains with the test architect.
 
 The first question is not ``what should we cover?'' but ``what do we want to
 know?''.  A useful test question names a risk, a behaviour, or a claim about a
-change: \emph{can a user obtain a drink without paying?}, \emph{does the
-repaired withdrawal still crash on a missing database?}, \emph{does the
-protocol survive a lost message?}, \emph{can the elevator door open while the
-car is moving?}.  The answer decides the model's granularity, the targets, the
-errors, the stopping rule, and whether one run or a campaign is the right
-instrument.
+change:
 
-The model is an abstraction chosen for that question, not a copy of the
-program.  A place is a distinction the question needs; a transition is an
-action the tester can stimulate or observe; a marking is a situation the
-question treats as different.  Too coarse a model hides the fault the question
-is about.  Too fine a model multiplies states that no test can distinguish and
-makes every label ambiguous.  The right abstraction is the coarsest one that
-still separates the good and the bad outcomes of the question.
+\begin{quotation}
+\emph{Can a user obtain a drink without paying?} \emph{Does the
+fixed withdrawal feature still crash on a missing database?} \emph{Does the
+protocol survive a lost message?} \emph{Can the elevator door open while the
+car is moving?}
+\end{quotation}
+
+  The answer decides the model's granularity, the targets, the errors,
+  the stopping rule, and whether one run or a campaign is the right
+  instrument.
+
+The model is an abstraction chosen for that question, not a copy of
+the program.  A place is a distinction the question needs; a
+transition is an action the tester can stimulate or observe; a marking
+is a situation the question treats as different.  Too coarse a model
+hides the fault the question is about.  Too fine a model multiplies
+states that no test can distinguish and makes every label ambiguous.
+The right abstraction is the coarsest one that still separates the
+good and the bad outcomes of the question.
 
 \texttt{eggembt} supports the translation from question to model with
 annotations rather than with a separate test-purpose language.
 \emph{Target markings} are the outcomes the campaign should reach;
-\emph{error markings} and error transitions are the hazards it should expose;
-\emph{milestones} are waypoints on a longer route; \emph{rare} transitions are
-moves the SUT makes only seldom.  The strategy keys \texttt{goals} and
-\texttt{errors} then choose how the suggester prices those annotations.  These
-are test purposes in the everyday sense: they say what the test is for.  They
-are not conformance verdicts, a distinction Section~\ref{sec:semantics} makes
-precise.
+\emph{error markings} and \emph{error transitions} are the hazards it
+should expose; \emph{milestones} are waypoints on a longer route;
+\emph{rare} transitions are moves the SUT makes only seldom.  The
+strategy identifies \texttt{goals} and \texttt{errors} making an
+attempt to help the suggester evaluate the annotations in live run.
+These are test purposes in the everyday sense: they are an expression
+of the test purpose.  They are not conformance verdicts, though, a distinction
+Section~\ref{sec:semantics} makes clear.
 
-The question also decides the command.  \texttt{eggembt run} performs exactly
-one run: it is the right unit for a scripted encounter, a regression
-reproduction, a smoke test in a build pipeline, or an experiment whose point
-is one trace.  \texttt{eggembt campaign} repeats runs until coverage, a target
-policy, or a limit ends the campaign: it is the right unit for exploration,
-for a fault hunt, and for the statistical evidence discussed below.  A
-campaign does not make a single run more true; it makes a different claim.
+The test strategy also dictates the invocation of the tool.
+\texttt{eggembt run} performs exactly one run: it is the right unit
+for a scripted encounter, a regression reproduction, a smoke test in a
+build pipeline, or an experiment whose point is one trace.
+\texttt{eggembt campaign} repeats runs until coverage, a target
+policy, or a limit ends the campaign: it provides the weaponry for
+exploration,  a fault hunt, and the statistical evidence
+discussed below.  A campaign does not make a single run more or less true; it
+takes a different approach to testing.
 
 \subsection{The oracle and the label contract}
 
-A net $N$ is used as an oracle.  A step of the SUT that the net cannot explain
-is a deviation; a marking the net declares erroneous is a finding; the part of
-the reachability graph that no run has visited is untested.  The state space,
-the target phases, and the off-target region $\Off$ are all derived from $N$.
-If $N$ is wrong, they are wrong in the same way.  Coverage is a property of the
-reachability graph, not a proof about the SUT: an erroneous specification can
-be covered completely, and a campaign can report a clean verdict while testing
-the wrong system.
+A net $N$ is considered an oracle.  A step of the SUT that the net cannot
+explain is a deviation; a marking the net declares erroneous is a
+finding; the part of the reachability graph that no run has visited
+remains untested.  The state space, the target phases, and the
+off-target region $\Off$ are all derived from $N$.  If $N$ is
+wrong/faulty/bias/wonked, all of them are wrong in the same way.
+Coverage is a property of the reachability graph, not a proof about
+the SUT: an erroneous specification can be covered completely, and a
+campaign can report a clean verdict, while testing the wrong system.
 
 The oracle is closed-world at the label boundary.  An observed label that the
 model does not know, or that is not possible anywhere in the current belief,
 is a deviation.  Silence where every possible state requires an output is a
-deviation too.  This is a deliberate choice: the tool does not guess that an
+deviation, too.  This is a deliberate choice: the tool does not guess that an
 unknown label is a harmless tracing detail, and it does not treat a missing
 output as an inconclusive result.  The price is that the label contract must
 be written down and maintained.  Two questions belong in that contract:
@@ -2158,13 +2177,13 @@ with their tokens.  It deliberately ignores labels, transition kinds, target
 and error annotations, the strategy, and the metadata.  Two specifications can
 therefore have the same fingerprint while mapping the same observable labels
 to different transitions.  The tool can compare structure, replay recorded
-observations, and merge pheromone; it cannot decide that a label means the
+observations, and merge pheromone; it cannot decide that a label will mean the
 same action in the SUT.  That is a semantic judgement, and it remains the
 specification writer's and the programmer's responsibility.  The ATM example
 in Section~\ref{sec:strategy-evolution} shows how quietly such a change can
 pass the structural check.
 
-The initial marking is part of the contract too.  The tracker sends the
+Also the initial marking is part of the contract.  The tracker sends the
 marking's name in \texttt{start\_run}; a wrapper that ignores the name can
 start the SUT somewhere else while the belief is built from the model.  A
 plug-in can advertise the initial markings it can realise, and the tracker
@@ -2173,7 +2192,7 @@ proof.  The same holds for synchronized events: the agent promises to hold the
 SUT at the named event until the acknowledgement, and the tracker trusts the
 promise when it takes a dump or resolves a belief.
 
-Quiescence has a calibration contract of its own.  The \texttt{--quiescence}
+Quiescence has a calibration contract of its own.  The \texttt{-{}-quiescence}
 timer says how long the agent waits before reporting silence.  Too short a
 timer turns a slow output into a false quiescence; too long a timer makes every
 hung run expensive.  The timer is a wall-clock heuristic, not a semantic
@@ -2227,7 +2246,9 @@ move that the model says is unlikely, and it should be enabled only when the
 question is about that move.
 
 The strategy keys \texttt{goals} and \texttt{errors} change the suggester's
-weights and the colony's deposits; they do not change the state space.  They
+weights and the colony's deposits; the optional \texttt{frontier\_deposit}
+sets the default for \texttt{-{}-unexplored-attraction}, and the command line
+overrides it.  None of them changes the state space.  They
 are advice about how to test, not properties of the SUT.  The phase veto is the
 only hard rule at its default: a satisfied target's markings are forbidden to
 the suggester.  The \texttt{penalise} and \texttt{ignore} policies trade that
@@ -2245,42 +2266,46 @@ that lie on some but not all candidate paths.  Only a step that the belief pins
 down is credited definitely.  This is not a defect of the colony.  It is the
 tracker refusing to claim knowledge that the SUT did not provide.
 
-The consequence for strategy is direct.  A transition that is structurally
-reachable but never definitely credited may be uncoverable with the current
-labels, not merely hard to reach.  The ATM's two silent routes into the reading
-state are the canonical example: \texttt{reader\_check} and \texttt{pad\_check}
-can never be covered definitely from outside, because the observation after
-them does not distinguish them.  The model makes the stolen-card announcement
-a traced internal step precisely to narrow the belief before the observable
-\texttt{confiscate} step, so that the error transition can be caught
-certainly.  A test architect has three honest options in such a case: add a
-visible announcement, split the labels, or accept that the element is only
-ever ambiguous and say so in the report.  Declaring it covered because a run
-``probably'' took it is not one of the options.
+The consequence for strategy is direct.  A transition that is
+structurally reachable but never definitely credited may be
+uncoverable with the current labels, not merely hard to reach.  The
+ATM's two silent routes into the reading state are the canonical
+example: \texttt{reader\_check} and \texttt{pad\_check} can never be
+covered definitely from outside, because the observation after them
+does not distinguish them.  The model makes the stolen-card
+announcement a traced internal step precisely to narrow the belief
+before the observable \texttt{confiscate} step, so that the error
+transition can be caught certainly.  A test architect has three honest
+options in such a case: add a visible announcement, split the labels,
+or accept that the element remains forever ambiguous, and this needs
+to be expressed in the test report.  Declaring it covered because a
+run ``probably'' took will not be one of the options.
 
-Synchronized events are the second lever.  An agent that can hold the SUT at a
-named event gives the tracker a chance to take a dump and to resolve the belief
-before the SUT moves on.  The price is speed and a stronger promise from the
-agent.  Synchronization is a strategy choice for questions where the state at
-the event matters, not a default for every run.
+Synchronized events present the second lever.  The default agent is
+asynchronous, but an agent that is able to hold the SUT at a named
+event gives the tracker a chance to take advantage of the available
+time and resolve the belief before the SUT moves on.  The price is of course
+speed and the requirement of a stronger capability by the agent.  Synchronization is a
+strategical option for setups where the performance cost does not matter. It is naturally
+not a default for every run.
 
 The off-target region is the third lever.  It is the set of expanded markings
-from which no target, sought fault, or unknown territory is reachable; it is
-reward-inaccessible and closed under successors, and its incoming edges carry a
-fixed repulsion.  A campaign that spends its runs there is not exploring; it is
-pacing a dead suburb.  Milestones and targets are how the strategy keeps the
-colony out of it.
+from which no target, sought fault, or unknown territory is no longer reachable; it is
+reward-inaccessible and closed under successors, and its incoming edges are made to carry a
+fixed repulsion.  A campaign that spends its runs off-target is not exploring; it is
+pacing a dead suburb.  Milestones and targets are how the strategy can keep the
+colony off off-target.
 
 \subsection{Selecting runs, seeds, and effort}
 
 The campaign limits are part of the strategy, not an afterthought.
-\texttt{--max-runs} and \texttt{--max-events} bound the effort,
-\texttt{--budget} bounds the wall clock, and the seeds fix the tie-breaks and
-the ants.  Two campaigns with different seeds are not a controlled comparison.
+\texttt{-{}-max-runs} and \texttt{-{}-max-events} bound the effort,
+\texttt{-{}-budget} bounds the wall clock, and the seeds fix the tie-breaks and
+thus provide new routes for the ants.  Two campaigns with different seeds are not a controlled comparison.
 The engineering record's run-length experiment
 (Section~\ref{sec:application}) shows a seed-to-seed spread of $41\%$ inside
 one run size, larger than the $12\%$ spread between run sizes on the mean.  A
-single seed is an anecdote; a comparison needs several seeds or a paired
+single seed is mere anecdotal evidence; a fuller picture requires several seeds or a paired
 design.
 
 The scaled long-running campaign (Section~\ref{sec:long-running-scale}) makes
@@ -2301,22 +2326,23 @@ amortized, while the absolute coverage can fall if the colony gets stuck.  The
 right run length depends on the SUT's setup cost and on the question, not on a
 universal constant.
 
-The seeds split into three jobs: \texttt{--seed} breaks ties in the suggester,
-\texttt{--ant-seed} drives the colony's walks, and \texttt{--sim-seed} drives
+The seeds split into three jobs: \texttt{-{}-seed} breaks ties in the suggester,
+\texttt{-{}-ant-seed} drives the colony's walks, and \texttt{-{}-sim-seed} drives
 the built-in simulator.  A regression should pin all three that matter, and a
 reported result should carry all three.  Reproducibility is not a luxury when
 the search is stochastic; it is the difference between evidence and a story.
 
-Pheromone settings are strategy too.  Per-suggestion evaporation keeps a long
-run from trusting a stale lesson; \texttt{--evaporate-between-runs} keeps a
-lesson intact inside a run but makes the campaign sensitive to run length.
-The optional T-suffix layer helps when safe and bad routes share their recent
-history; on models where they do not, it only costs memory.  \texttt{--no-ants}
-is the control condition: a campaign without the colony is the baseline that
-tells you whether the colony helps on this model at all.  On the long-running
-model that baseline is seed-sensitive; one no-ant seed is not enough to
-conclude that the colony helps or hurts.  None of these switches changes the
-oracle.
+Also the pheromone settings are part of the strategy.  Per-suggestion
+evaporation keeps a long run from trusting a stale lesson;
+\texttt{-{}-evaporate-between-runs} keeps a lesson intact inside a run
+but makes the campaign sensitive to run length.  The optional T-suffix
+layer helps when safe and bad routes share their recent history; on
+models where they do not, this approach only costs memory.  \texttt{-{}-no-ants}
+is the control condition: a campaign without the colony is the
+baseline that tells you whether the colony helps on this model at all.
+On the long-running model that baseline happens to be seed-sensitive; one no-ant
+seed is not enough to conclude that the colony helps or hurts.  None
+of these switches changes the oracle.
 
 \subsection{Stopping rules}
 
@@ -2327,25 +2353,25 @@ campaign.  Each is different evidence:
 
 \begin{itemize}[leftmargin=2.2em]
   \item \emph{Coverage complete} means every explored edge is covered and no
-        target is left to seek.  It does not mean the SUT is correct; it means
-        the declared graph has been exercised at the declared threshold.
+        target is left to seek.  It does not mean the SUT is correct; it only means that
+        the declared graph has been exercised up to the the declared threshold level.
   \item \emph{A satisfied target} ends the campaign when the target is
         intentional.  That is a success of the test purpose, not a proof that
         the rest of the system is safe.
-  \item \emph{A limit} is a budget decision.  A campaign cut short by
-        \texttt{--max-runs} or \texttt{--budget} is not complete, even if the
+  \item \emph{A limit} is a budget decision.  Campaigns cut short by
+        \texttt{-{}-max-runs} or \texttt{-{}-budget} are not complete, even if the
         covered fraction looks high; the stop reason and the campaign log must
-        travel with the number.
+        be accompany the bureaucratic cutoff limit.
   \item \emph{A fault} may stop the campaign or may be absorbed as a target,
         depending on the crash-credibility experiment.  A crash is a finding;
         its reproducibility and attribution are part of the evidence, not an
-        automatic verdict about the whole SUT.
+        automatic verdict about the whole SUT. In some cases the pheromones may help
+        testing the rest of the system because now the crash event can be marked and avoided. When the underlying bug gets fixed, the transition can be marked as such and tested in subsequent runs.
 \end{itemize}
 
 A campaign should not stop merely because no failure has appeared.  Absence of
 a deviation in a finite sample is not a proof of conformance; it is a statement
-about the runs that were performed.  The next section makes the distinction
-precise.
+about the runs that were performed.  The next section refines the distinction.
 
 \subsection{Evolution, regression, and reuse}\label{sec:strategy-evolution}
 
@@ -2361,7 +2387,7 @@ When a specification evolves, two questions must be kept apart.
         the new net: its initial marking must exist, and every recorded input
         or observation must be possible in the state the replay has reached.
         A run that diverges teaches nothing.  A run that fits contributes its
-        pheromone, scaled by \texttt{--restored-pheromones}, but not its
+        pheromone, scaled by \texttt{-{}-restored-pheromones}, but not its
         coverage; the old campaign's states and edges do not leak into the new
         one.
 \end{enumerate}
@@ -2390,15 +2416,15 @@ The practical rule follows from the two questions.  Bump
 and compare the coverage and the campaign log before trusting a large merge.
 If the SUT changed too, bump \texttt{sut\_version}.  Restored pheromone is
 second-hand; the default $50\%$ carry-over and
-\texttt{--evaporate-restored-pheromones} exist for that reason.  A merge is a
+\texttt{-{}-evaporate-restored-pheromones} exist for that reason.  A merge is a
 convenience, not an oracle.
 
 The merge can rebuild the good channel (attract: milestones and sought
 targets), the bad channel (repel: catastrophe lessons), or both.  The flags are
 mutually exclusive.  After a SUT fix, the old bad channel may describe crashes
-that no longer exist; \texttt{--merge-good-only} keeps the goals but not the
+that no longer exist; \texttt{-{}-merge-good-only} keeps the goals but not the
 stale fears.  After a noisy or over-eager goal history,
-\texttt{--merge-bad-only} keeps the crash lessons but not the old goals.  The
+\texttt{-{}-merge-bad-only} keeps the crash lessons but not the old goals.  The
 off-target region is derived from the graph, not from the log, so it is
 unaffected by either choice.  Neither channel is validated by the merge: the
 flags decide what is remembered, not what is true.
@@ -2417,14 +2443,14 @@ specification and a fixed claim in the new one.  Since $\FNV(N)$ ignores both
 annotations, the fingerprint cannot see the change.  The comparison therefore
 inspects the pair of specifications: if $\mathsf{crash}(t)$ becomes
 $\mathsf{fixed}(t)$, or the reverse, it reports a \emph{crash/fixed swap} and
-refuses \texttt{--reuse-log}.  The reason is semantic rather than structural.
+refuses \texttt{-{}-reuse-log}.  The reason is semantic rather than structural.
 The old pheromone teaches that $t$ leads to a catastrophe, while the new claim
 says it does not; merging the two would put the colony on both sides of the
 same statement.  The previous specification is needed for this decision,
 because the run log names the old crash site but not the annotation the new net
 gives the same transition.
 
-A step that belongs to the setup (a \emph{prelude}) or to a passage inside the
+A step that belongs to the setup (a \emph{prelude}) or to a passage occurring within the
 system (an \emph{interlude}) can be kept out of the pheromone history.  The
 step still fires and still counts as coverage, but it deposits no edge or pair
 pheromone, and it does not price the way into a catastrophe.  This is a
@@ -2442,18 +2468,18 @@ in every entry.  The run log is the engine's replayable record of every step;
 the campaign log is a management-facing JSON-lines diary with a header, one
 entry per run and one per campaign, the command line, the verdict, and the
 coverage.  Notes attach a phase or a decision to the record.  The campaign log
-is append-only and refuses a file that is not an eggembt campaign log.  Two
+is append-only and refuses a file that is not an \texttt{eggembt} campaign log.  Two
 logs, two purposes: replay and audit.
 
 The run log can live in a file or in a named MariaDB log.  The database keeps
 one row per run with the full JSON beside the queryable columns, so the
 questions a project asks in SQL (``which runs crashed?'', ``which
-specification version?'') are answerable without parsing.  Since version
-\texttt{v0.1.4} it also keeps one row per run and transition in
+specification version?'') are answerable without parsing.  It also keeps
+one row per run and transition in
 \texttt{eggembt\_transitions}: the visit count, the measured count, and the
 total, minimum, and maximum of the event interval that carried each visit.
-\texttt{eggembt logs URL --transitions} prints the same sums without SQL, and
-\texttt{eggembt report MODEL --log FILE --transitions} aggregates the file
+\texttt{eggembt logs URL -{}-transitions} prints the same sums without SQL, and
+\texttt{eggembt report MODEL -{}-log FILE -{}-transitions} aggregates the file
 log's own \texttt{timings}, so a project without a database gets the same
 table.  The interval is measured between the event that last moved the SUT
 and the event that identified the step, so it includes transport, scheduling,
@@ -2461,7 +2487,7 @@ and timer grain.  It is an upper bound on firing time, not a profiler sample.
 A visit credited without an event clock (a settle, a replay, the first event
 of a run) is stored as unmeasured and excluded from the averages.
 
-Version \texttt{v0.1.5} splits the interval into two measured parts beside the
+The interval is split into two measured parts beside the
 upper bound.  The \emph{input-to-output} interval runs from the agent's
 capture of the input acknowledgement to its capture of the identifying
 output, so it removes the transport to and from the tester but keeps the
@@ -2472,21 +2498,23 @@ own measured flag: a spontaneous output has no input to start from, and a
 replay has no tester send time.  The console keeps the upper bound as one
 table and prints the two split means in a second, ``Timing split'', table.
 
-The crash evidence has its own trail.  A post-mortem can be a snapshot or a
-real crash dump; the debugger agent runs the SUT under gdb, turns a breakpoint
-stop into an observation, and reports a signal death with the signal and gdb's
-meaning in the event's label.  Beside that human-readable label the event
-carries a structured \texttt{crash\_kind} (\texttt{segfault}, \texttt{abort},
+The crash evidence has its own trail.  A post-mortem can be a snapshot
+or a real crash dump; the debugger agent runs the SUT under gdb, turns
+a breakpoint stop into an observation, and reports a signal death with
+the signal and gdb's meaning in the event's label.  Beside that
+human-readable label the event carries a structured
+\texttt{crash\_kind} (\texttt{segfault}, \texttt{abort},
 \texttt{bus-error}, \texttt{illegal-instruction},
-\texttt{floating-point-exception}, \texttt{bad-system-call}, \texttt{signal},
-\texttt{normal-exit}, or \texttt{other}), so a report can group deaths without
-parsing text; an agent that does not classify its deaths leaves the field
-empty.  The event's note keeps the full stop record, and the run's outcome
-detail, console report, JSON report, and run log all carry the kind of death.
-The note is evidence, not semantics: it never changes the belief or the
-verdict.  A strategy that relies on post-mortems should also bound the note
-size, because a debugger command at a hot breakpoint can produce more text
-than the runs themselves.
+\texttt{floating-point-exception}, \texttt{bad-system-call},
+\texttt{signal}, \texttt{normal-exit}, or \texttt{other}), so a report
+can group deaths without parsing text; an agent that does not classify
+its deaths leaves the field empty.  The event's note keeps the full
+stop record, and the run's outcome detail, console report, JSON
+report, and run log all carry the kind of death.  The note is
+evidence, not semantics: it never changes the belief or the verdict.
+A strategy that relies on post-mortems should also set an upper bound
+to the the note size, because in the worst case a debugger command at a hot breakpoint
+can produce more text than the runs themselves.
 
 The minimum evidence for a reproducible result is the specification version,
 the SUT version, the tool version, the graph fingerprint, the command line,
@@ -2507,10 +2535,10 @@ phase & question and command & evidence and exit criterion \\
 \midrule
 0. Question & What risk or change is being tested?  Write it down. & one sentence, one owner, one decision it informs \\
 1. Model & Does the net say what the question needs?  \texttt{check}, \texttt{explore}. & no unexplained warnings, every target and error reachable, label contract reviewed \\
-2. Simulator & Does the model work end to end?  \texttt{campaign --simulate}. & coverage complete against the simulator, or a named limit \\
+2. Simulator & Does the model work end to end?  \texttt{campaign -{}-simulate}. & coverage complete against the simulator, or a named limit \\
 3. Integration & Does the real SUT speak the labels?  one \texttt{run}, then a short \texttt{campaign}. & no infrastructure faults, belief plausible, quiescence timer calibrated \\
 4. Fault hunt & Which targets, errors, and rare moves matter?  \texttt{campaign} with the strategy keys. & every intentional target reached or a named obstruction; post-mortems attributed \\
-5. Evidence & What will be shown to another person?  \texttt{report}, run log, campaign log, \texttt{logs --transitions}. & versions, seeds, stop reason, coverage, definite versus ambiguous, crash notes \\
+5. Evidence & What will be shown to another person?  \texttt{report}, run log, campaign log, \texttt{logs -{}-transitions}. & versions, seeds, stop reason, coverage, definite versus ambiguous, crash notes \\
 6. Regression & What changed, and what may be reused?  \texttt{diff}, replay, merge. & fingerprint verdict, replay count, no crash/fixed swap across the merge, a fresh smoke run \\
 \bottomrule
 \end{tabular}
@@ -2616,31 +2644,32 @@ the main levers and the risk each one carries.
 \toprule
 lever & what it changes & the risk \\
 \midrule
-\texttt{--evaporation-attract}, \texttt{--evaporation-repel} &
+\texttt{-{}-evaporation-attract}, \texttt{-{}-evaporation-repel} &
 fraction of each channel lost per aging step &
 a low rate keeps a stale or wrong lesson as faithfully as a good one \\
-\texttt{--evaporate-between-runs} &
+\texttt{-{}-evaporate-between-runs} &
 when the aging happens, not whether the ants walk &
 a wrong lesson laid early steers a whole long run \\
-\texttt{--tsuffix} &
+\texttt{-{}-tsuffix} &
 the (marking, T-suffix) pair context &
 a longer suffix is more exact, so it repeats less; more memory \\
-\texttt{--unexplored-attraction} &
-the deposit on the unresolved frontier &
+\texttt{-{}-unexplored-attraction} &
+the deposit on the unresolved frontier; the model's
+\texttt{strategy.frontier\_deposit} is the default &
 too high a value starves targets and errors \\
-\texttt{--goal-priority}, \texttt{--error-priority} &
+\texttt{-{}-goal-priority}, \texttt{-{}-error-priority} &
 which goal wins, and how much risk is accepted &
 coverage bought with crashes, or targets bought with coverage \\
-\texttt{--crash-level}, \texttt{--crash-attempts} &
+\texttt{-{}-crash-level}, \texttt{-{}-crash-attempts} &
 when a crash prediction is settled &
 certainty costs runs; an early verdict can be wrong \\
-\texttt{--max-runs}, \texttt{--max-events}, \texttt{--budget} &
+\texttt{-{}-max-runs}, \texttt{-{}-max-events}, \texttt{-{}-budget} &
 how much campaign there is &
 ``complete'' means less when the budget is small \\
-\texttt{--poll} &
+\texttt{-{}-poll} &
 how quickly the agent sees an event &
 lower values fit more runs into a budget, at a CPU cost \\
-\texttt{--seed}, \texttt{--ant-seed} &
+\texttt{-{}-seed}, \texttt{-{}-ant-seed} &
 the tie-breaks and the ants' walks &
 a different seed is a different campaign, not a rerun \\
 \bottomrule
@@ -2677,7 +2706,7 @@ The measurements in Section~\ref{sec:application} show both sides.  On the
 shallow fork the per-suggestion rate has a plateau from $0.005$ to $0.10$:
 the decision comes about five suggestions after the deposit.  On the
 200-step corridor the default loses the lesson and five crashes follow;
-\texttt{--evaporation-repel 0.005}, four times slower, recovers the
+\texttt{-{}-evaporation-repel 0.005}, four times slower, recovers the
 boundary result exactly.  Boundary aging needs no rate change for
 retention, because one run costs one aging step, but it keeps a wrong
 lesson for the whole run, and at equal runs it was about $10\%$ behind the
@@ -2688,16 +2717,35 @@ the decision and the expected lifetime of the lesson, not between two rate
 values in isolation.  If neither can be estimated, keep the default and use
 the T-suffix and the prelude markers to say what the lesson is about.  When
 pheromone is restored from an older campaign, bound its life explicitly:
-\texttt{--restored-pheromones}, \texttt{--evaporate-restored-pheromones},
-and \texttt{--merge-good-only} or \texttt{--merge-bad-only}.  The
+\texttt{-{}-restored-pheromones}, \texttt{-{}-evaporate-restored-pheromones},
+and \texttt{-{}-merge-good-only} or \texttt{-{}-merge-bad-only}.  The
 comparison command says whether the old graph is still compatible; it does
 not say whether the old lesson is still true.
 
+A merge also keeps the way to a repaired site, which is often the one lesson
+the fix invalidates.  \texttt{-{}-erase-pheromone TRANSITION} (repeatable) is
+the surgical form: after every restored run has rebuilt the teaching, it
+zeroes that transition's attract and repel channels and drops the
+(marking, T-suffix) pair entries whose most recent step is that transition.
+The graph and the coverage stay; the path to the fixed site is re-learned.
+Erase the repaired transition and the trace that led to it, and use the
+whole-channel flags only when a whole channel is suspect.  The console
+reports how many channels and pair entries were erased, and the campaign log
+records the same note.  An erasure removes a lesson, not a test result: it
+cannot tell whether the new SUT still behaves as the fix claims.
+
+The structural fingerprint is not a semantic judgement.  When the graph is
+unchanged but a label, kind, or annotation moved, \texttt{diff} prints a
+semantic-review caution and the JSON carries
+\texttt{semantic\_review\_required}.  Read it before a merge: the replay
+guard notices only the moved labels that an old run actually observed, and
+the fingerprint cannot see what a label means in the SUT.
+
 \subsection{Campaign boundary conditions}
 
-A campaign is an experiment with a boundary.  \texttt{--budget} stops it
-wherever the clock says, \texttt{--max-runs} and \texttt{--max-events} stop
-it at a count, and \texttt{--max-states} stops the graph from growing past a
+A campaign is an experiment with a boundary.  \texttt{-{}-budget} stops it
+wherever the clock says, \texttt{-{}-max-runs} and \texttt{-{}-max-events} stop
+it at a count, and \texttt{-{}-max-states} stops the graph from growing past a
 limit.  The stop reason is part of the result: ``run limit reached'' and
 ``time budget reached'' are not the same campaign as ``coverage complete'',
 even when the printed coverage numbers look similar.
@@ -2712,21 +2760,49 @@ wall time is therefore not a comparison of the tools; it is a comparison of
 the machines.  Compare at equal runs, or record the budget, the load, and
 the stop reason with every result.
 
-CPU availability also changes what \texttt{--poll} means.  Lowering it
+CPU availability also changes what \texttt{-{}-poll} means.  Lowering it
 makes the agent react sooner, so a fixed budget fits more runs: at 480
-seconds, \texttt{--poll 1} gave 154 runs and 4{,}470 markings with 4{,}925
+seconds, \texttt{-{}-poll 1} gave 154 runs and 4{,}470 markings with 4{,}925
 edges, against 136 runs and 4{,}096 markings with 4{,}497 edges at the
 default, at a higher CPU cost.  That is a throughput trade, not a better
 test; the extra runs are the same kind of runs.  A test machine that is also
 doing something else may prefer the default and a larger budget.
 
-Two boundaries are not performance knobs at all.  \texttt{--quiescence},
-\texttt{--ack-timeout}, and \texttt{--idle-timeout} decide when the oracle
-calls the SUT silent or stuck, and \texttt{--livelock-timeout} defines the
+Two boundaries are not performance knobs at all.  \texttt{-{}-quiescence},
+\texttt{-{}-ack-timeout}, and \texttt{-{}-idle-timeout} decide when the oracle
+calls the SUT silent or stuck, and \texttt{-{}-livelock-timeout} defines the
 window in which a repeated output is a livelock.  Lowering them to make a
 run finish converts a slow answer into a false one.  They belong to the
 oracle and must be calibrated against the real SUT before a campaign that
 ends on them is trusted.
+
+The global timer is not the only wait.  A model can declare
+\texttt{"quiescence\_ms"} on a transition, or the command line can set
+\texttt{-{}-transition-quiescence TRANSITION=MS} (repeatable).  While that
+transition is enabled in some believed state, the Session holds the SUT's
+quiescence report until the local wait has passed since the last event; a
+real event cancels the held report.  This is calibration for a known-slow
+step, not a way to finish a run: it delays the oracle only where the model
+says silence is plausible, and a step that never answers still ends as
+quiescence.  The campaign report lists the effective waits, and the JSON
+carries \texttt{transition\_quiescence}.
+
+\subsection{The shape of a wait}
+
+A mean interval is a summary; a distribution is a shape.  The
+\texttt{report -{}-transitions} table and its JSON give the median
+(\texttt{p50}), the 90th and the 99th percentile of each transition's
+certainly credited event-to-event intervals, by nearest rank, with the
+number of timed visits.  A fast path and a timeout path can average to the
+same number as an evenly slow one; the three percentiles separate them.
+Read a percentile with its sample count: a \texttt{p99} over five visits is
+the maximum, not a tail estimate.  The file log computes the percentiles
+from its raw per-visit records; the database backend reads the stored run
+JSON, because the aggregate row keeps only one value per run.  A long tail
+can be a scheduler artifact, and a stable median can still hide a rare hang,
+so the numbers are calibration evidence, not a verdict.  They answer a
+different question from the mean: not ``how fast is this step on average?''
+but ``how often is it slower than the campaign expects?''.
 
 \subsection{The software process decides the tuning}
 
@@ -2744,7 +2820,7 @@ even against the same model.
         seeds, fixed rates, a budget generous enough to finish, a stable
         model, and a campaign log that names the specification and SUT
         versions.  Do not retune per build, or a coverage trend stops
-        meaning anything.  A \texttt{diff --require-identical} gate before
+        meaning anything.  A \texttt{diff -{}-require-identical} gate before
         reusing pheromone keeps an unreviewed specification edit from
         passing silently.
   \item \emph{Nightly or weekly campaigns.}  The goal is depth: a larger
@@ -2773,7 +2849,7 @@ Therefore we can only expect to cover a small part of the state space in
 testing.  The model's reachability graph is finite because the model
 abstracts: it has the places, bounds, and initial markings the
 specification writer declared, and the campaign explores it lazily up to
-\texttt{--max-states}.  The SUT's state space need not be finite, and the
+\texttt{-{}-max-states}.  The SUT's state space need not be finite, and the
 model is not the SUT.  A campaign is therefore always a sample.
 ``Coverage complete'' means every explored edge is covered and no declared
 target is left to seek over that graph; it does not mean that the SUT has
@@ -2806,9 +2882,9 @@ the first kind of fact likely and the second kind honest.
         decision; otherwise revert it.  A parameter set that is merely
         different is not an improvement.
   \item Before reusing pheromone, run the comparison and read the
-        fingerprint and the replay count.  In a pipeline, add
-        \texttt{--require-identical} when an unreviewed specification edit
-        must be rejected.
+        fingerprint, the semantic-review flag, and the replay count.  In a
+        pipeline, add \texttt{-{}-require-identical} when an unreviewed
+        specification edit must be rejected.
   \item Put the final parameters in the campaign log with the versions.  A
         result without them is an anecdote.
 \end{enumerate}
@@ -2894,7 +2970,7 @@ For an implementation $i$ and a specification $s$,
 In words: after every suspension trace that the specification permits, every
 output the implementation can produce must be one that the specification
 permits, and if the implementation can be quiescent then the specification
-must permit quiescence too.  The implementation may be more deterministic than
+must permit quiescence, too.  The implementation may be more deterministic than
 the specification, and it may refuse an output that the specification allows;
 ioco does not require every allowed output to occur.  It does require that no
 forbidden output and no forbidden quiescence occurs.  The relation is
@@ -3168,7 +3244,7 @@ format, the post-mortem machinery, the crash-credibility experiment, the
 temporal-logic open item and the command hooks are described in the
 project's engineering record and plug-in protocol documentation.  The
 publication is intentionally implementation-faithful: the defaults and the
-edge cases quoted here are the ones in the implementation at \texttt{v0.2.4}.
+edge cases quoted here are the ones in the current implementation.
 If a definition here and the code ever disagree, the code is the ground truth
 and this document should be corrected.
 
@@ -3268,7 +3344,7 @@ had turned a seed effect into a general claim.  The assistant could run the
 extra seeds; the manager had to insist that one seed is not a result.
 
 The throughput controls tell the same story from another side.
-\texttt{--poll 1} completed 154 runs instead of 136 in the same 480 seconds,
+\texttt{-{}-poll 1} completed 154 runs instead of 136 in the same 480 seconds,
 and a solo campaign completed 185 runs; in both cases the early per-run
 sequence was identical to the paired campaign.  Fixed wall time measured the
 machine and the scheduler as much as the guidance.  The useful comparison was
@@ -3420,7 +3496,7 @@ having a crucial role as assistant test engineer.
 
 \begin{center}
 \small
-\begin{tabular}{@{}llr@{}}
+\begin{tabular}{@{}l p{0.62\linewidth} r@{}}
 \toprule
 Symbol & Meaning & Default \\
 \midrule
@@ -3431,12 +3507,13 @@ $D$ & back-propagation depth & 5 \\
 $\gamma$ & depth decay & 0.7 \\
 $\alpha,\beta,\lambda$ & attract, novelty, repel exponents & 1, 1, 1 \\
 $\varepsilon_a$ & attractive evaporation per aging step
-  (\texttt{--evaporation-attract}) & 0.10 \\
+  (\texttt{-{}-evaporation-attract}) & 0.10 \\
 $\varepsilon_r$ & repellent evaporation per aging step
-  (\texttt{--evaporation-repel}) & 0.02 \\
+  (\texttt{-{}-evaporation-repel}) & 0.02 \\
 $3.0$ & catastrophe deposit (ants) & 3.0 \\
 $2.0$ & target deposit & 2.0 \\
-$1.0$ & unexplored deposit (\texttt{--unexplored-attraction}) & 1.0 \\
+$1.0$ & unexplored deposit (\texttt{-{}-unexplored-attraction};
+  the model's \texttt{strategy.frontier\_deposit} is the default) & 1.0 \\
 $1.5$ & milestone deposit per rank & 1.5 \\
 $\rho$ & off-target repel & 1.0 \\
 $\Tau$ & pheromone cap & 10.0 \\

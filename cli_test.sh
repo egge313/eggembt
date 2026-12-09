@@ -56,7 +56,7 @@ hasnt() { ! grep -q -- "$1" "$TMP/out" || fail "output unexpectedly has \"$1\"";
 
 begin version
 # DeepSeek V4.1 Flash: the version follows the git branch (doku section 20).
-run 0 "$EGGEMBT" version && has "^eggembt v0[.]2[.]4$"
+run 0 "$EGGEMBT" version && has "^eggembt v0[.]2[.]5$"
 
 # GLM-5.3-Flash: the credits, byte for byte as Egge asked for them.
 begin credits
@@ -98,7 +98,8 @@ begin tty-width
 # runs only on a TTY. script(1) supplies the pty; the test skips cleanly on a
 # system without it. The carriage returns script adds are stripped first.
 if command -v script >/dev/null 2>&1; then
-    for spec in "check $ELEVATOR" "run $DRINKS --simulate --quiescence 40"; do
+    for spec in "check $ELEVATOR" "run $DRINKS --simulate --quiescence 40" \
+                "run $DRINKS --simulate --quiescence 40 --transition-quiescence serve_coffee=120"; do
         # shellcheck disable=SC2086
         script -qec "$EGGEMBT $spec --no-color" /dev/null >"$TMP/tty.out" 2>&1
         tr -d '\r' <"$TMP/tty.out" >"$TMP/tty-clean.out"
@@ -446,6 +447,66 @@ grep -qF '"evaporate_restored_pheromones":true' "$TMP/merge-evaporation.json" \
 grep -qF '"evaporate_restored_pheromones":false' "$TMP/r.json" \
     || fail "json does not report the default merge-time evaporation"
 
+begin local-quiescence-and-erasure
+# DeepSeek V4.1 Flash: a per-transition local wait (v0.2.5) is held at the
+# Session level: the SUT's global timer fires, but an enabled slow transition
+# gets its declared time before the silence counts. The model key and the
+# command line set the same field; the command line is the stronger statement.
+run 0 "$EGGEMBT" run "$DRINKS" --simulate --quiescence 40 --no-color \
+    --transition-quiescence serve_coffee=120 --json "$TMP/local-wait.json" \
+    && has "local quiescence waits: serve_coffee=120 ms" && has "coverage complete"
+grep -qF '"transition_quiescence":[{"transition":"serve_coffee","ms":120}]' "$TMP/local-wait.json" \
+    || fail "json does not report the local quiescence wait"
+run 2 "$EGGEMBT" run "$DRINKS" --simulate --transition-quiescence serve_coffee \
+    && has "needs TRANSITION=MS"
+run 2 "$EGGEMBT" run "$DRINKS" --simulate --transition-quiescence serve_coffee=0 \
+    && has "whole number of ms from 1 to 3600000"
+run 2 "$EGGEMBT" run "$DRINKS" --simulate --transition-quiescence nope=50 \
+    && has "no transition \"nope\""
+
+# The model's strategy.frontier_deposit is the default deposit (v0.2.5); an
+# explicit --unexplored-attraction is the stronger statement.
+cat >"$TMP/frontier.json" <<'EOF'
+{"version":1,"name":"frontier","strategy":{"frontier_deposit":2.5},
+ "places":[{"id":"s0"},{"id":"s1"}],
+ "transitions":[{"id":"go","kind":"controllable","label":"go"}],
+ "arcs":[{"from":"s0","to":"go"},{"from":"go","to":"s1"}],
+ "markings":{"initial":[{"name":"start","tokens":{"s0":1}}],
+             "target":[{"name":"done","tokens":{"s1":1},"intentional":true}]}}
+EOF
+run 0 "$EGGEMBT" run "$TMP/frontier.json" --simulate --quiescence 40 --quiet \
+    --json "$TMP/frontier-model.json"
+grep -qF '"unexplored_attraction":2.5' "$TMP/frontier-model.json" \
+    || fail "the model's frontier deposit is not the default"
+grep -qF '"frontier_deposit":2.5' "$TMP/frontier-model.json" \
+    || fail "the report does not name the model's frontier deposit"
+run 0 "$EGGEMBT" run "$TMP/frontier.json" --simulate --quiescence 40 --quiet \
+    --unexplored-attraction 0.5 --json "$TMP/frontier-option.json"
+grep -qF '"unexplored_attraction":0.5' "$TMP/frontier-option.json" \
+    || fail "the command line does not override the model's frontier deposit"
+run 0 "$EGGEMBT" run "$DRINKS" --simulate --quiescence 40 --quiet --json "$TMP/frontier-default.json"
+grep -qF '"unexplored_attraction":1' "$TMP/frontier-default.json" \
+    || fail "the built-in default frontier deposit changed"
+
+# The post-fix erasure (v0.2.5): after the old log has rebuilt its pheromone,
+# the named transitions lose their edge channels and pair teaching. The
+# coverage stays; only the lesson is dropped.
+rm -f "$TMP/erase.jsonl" "$TMP/erase-campaign.jsonl"
+run 0 "$EGGEMBT" run "$DRINKS" --simulate --quiescence 40 --log "$TMP/erase.jsonl" --quiet
+run 0 "$EGGEMBT" run "$DRINKS" --simulate --quiescence 40 --log "$TMP/erase.jsonl" \
+    --erase-pheromone serve_coffee --erase-pheromone serve_tea \
+    --log-file "$TMP/erase-campaign.jsonl" --no-color \
+    && has "Erased pheromone on serve_coffee, serve_tea:" && has "coverage complete"
+grep -q 'erased pheromone on serve_coffee, serve_tea' "$TMP/erase-campaign.jsonl" \
+    || fail "the campaign log lacks the erasure note"
+# Without a merge source there is no teaching to erase; the option says so
+# instead of passing as a silent no-op, and it is not an error.
+run 0 "$EGGEMBT" run "$DRINKS" --simulate --quiescence 40 \
+    --erase-pheromone serve_coffee --no-color \
+    && has "no merged pheromone to erase"
+run 2 "$EGGEMBT" run "$DRINKS" --simulate --erase-pheromone nope \
+    && has "no transition \"nope\""
+
 begin good-target
 # GLM-5.3-Flash: an intentional target marking is a good target state: a normal
 # target whose certain reach ends the campaign. The report names it per run.
@@ -661,11 +722,11 @@ run 0 "$EGGEMBT" compare "$ELEVATOR" "$TMP/cmp-a.jsonl" "$TMP/cmp-b.jsonl" --no-
     --json "$TMP/cmp.json" \
     && has "Overlap" && has "run against run" && has "transition overlap" \
     && has "Timing split" && has "in-out" && has "e2e" \
-    && has "tool v0.2.4" && has "command eggembt campaign"
+    && has "tool v0.2.5" && has "command eggembt campaign"
 grep -q '^group,i,j,transitions,states,edges' "$TMP/ov.csv" || fail "csv lacks its header"
 grep -q '^cross,0,0,' "$TMP/ov.csv" || fail "csv lacks cross rows"
 grep -q '^within-a,0,1,' "$TMP/ov.csv" || fail "csv lacks within rows"
-grep -q '"tool":"v0.2.4","command":"eggembt campaign' "$TMP/cmp.json" \
+grep -q '"tool":"v0.2.5","command":"eggembt campaign' "$TMP/cmp.json" \
     || fail "compare json lacks the session metadata"
 grep -q '"timing":{"upper":{"measured":[1-9]' "$TMP/cmp.json" \
     || fail "compare json lacks the timing split"
@@ -729,6 +790,14 @@ grep -q '"in_out_measured":[1-9]' "$TMP/runs-transitions.json" \
     || fail "the file-log statistics lack the input-to-output count"
 grep -q '"e2e_measured":[1-9]' "$TMP/runs-transitions.json" \
     || fail "the file-log statistics lack the end-to-end count"
+# DeepSeek V4.1 Flash: the distribution beside the mean (v0.2.5). The JSON
+# carries nearest-rank percentiles of the raw per-visit timings.
+grep -q '"p50_ms":' "$TMP/runs-transitions.json" \
+    && grep -q '"p90_ms":' "$TMP/runs-transitions.json" \
+    && grep -q '"p99_ms":' "$TMP/runs-transitions.json" \
+    || fail "the transition statistics lack the percentiles"
+run 0 "$EGGEMBT" report "$DRINKS" --log "$TMP/runs.jsonl" --transitions --no-color \
+    && has "Distribution" && has "p50" && has "p99"
 # DeepSeek V4.1 Flash: the session line records the timer, and report warns
 # when a measured interval exceeds it (v0.2.0). The rewritten log pretends
 # that a 999 ms silence was accepted under a 1 ms timer.
@@ -1227,7 +1296,8 @@ EOF
 run 0 "$EGGEMBT" diff "$TMP/specs/old.json" "$TMP/specs/new.json" --no-color \
     && has "Specification comparison" && has "old: evolving (specification 1.0, SUT sut-1)" \
     && has "new: evolving (specification 2.0, SUT sut-2)" \
-    && has "reachability graph: unchanged" && has "transition go: label" && has "go-renamed"
+    && has "reachability graph: unchanged" && has "transition go: label" && has "go-renamed" \
+    && has "semantic compatibility"
 run 0 "$EGGEMBT" diff "$TMP/specs/old.json" "$TMP/specs/new.json" --json "$TMP/specs/diff.json" --quiet
 # DeepSeek V4.1 Flash: a difference is a result, but a CI job can ask for a
 # non-zero exit instead (v0.2.4). Identical files stay at 0; a load error is
@@ -1245,6 +1315,8 @@ run 2 "$EGGEMBT" diff "$TMP/specs/old.json" "$TMP/specs/missing.json" \
 grep -qF '"graph_compatible":true' "$TMP/specs/diff.json" || fail "diff json does not say graph compatible"
 grep -qF '"kind":"transition_changed"' "$TMP/specs/diff.json" || fail "diff json lacks the change"
 grep -qF '"spec_version":"1.0"' "$TMP/specs/diff.json" || fail "diff json lacks the old spec version"
+grep -qF '"semantic_review_required":true' "$TMP/specs/diff.json" \
+    || fail "diff json does not ask for the semantic review"
 
 rm -f "$TMP/specs/old-runs.jsonl"
 run 0 "$EGGEMBT" run "$TMP/specs/old.json" --simulate --quiescence 40 --log "$TMP/specs/old-runs.jsonl" --quiet

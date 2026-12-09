@@ -910,10 +910,27 @@ RunLogDeleteResult deleteRunLog(const std::string &path, bool dryRun)
     return result;
 }
 
+namespace {
+
+// DeepSeek V4.1 Flash: a nearest-rank percentile of a small sorted sample
+// (v0.2.5). `pct` is 1..100; the vector is sorted in place.
+unsigned long long percentile(std::vector<unsigned long long> &values, unsigned pct)
+{
+    if (values.empty())
+        return 0;
+    std::sort(values.begin(), values.end());
+    const std::size_t rank =
+        std::min(values.size(), (values.size() * pct + 99) / 100);  // 1-based, ceil
+    return values[rank == 0 ? 0 : rank - 1];
+}
+
+}  // namespace
+
 TransitionStatsResult transitionStatsFromRuns(const std::vector<PersistedRun> &runs)
 {
     TransitionStatsResult result;
     std::map<std::string, TransitionStat> stats;
+    std::map<std::string, std::vector<unsigned long long>> samples;
     const auto add = [](unsigned long long value, unsigned long long &count,
                         unsigned long long &total, unsigned long long &min,
                         unsigned long long &max) {
@@ -932,8 +949,10 @@ TransitionStatsResult transitionStatsFromRuns(const std::vector<PersistedRun> &r
             TransitionStat &s = stats[t.transition];
             s.transition = t.transition;
             ++s.visits;
-            if (t.measured)
+            if (t.measured) {
                 add(t.durationMs, s.measured, s.totalMs, s.minMs, s.maxMs);
+                samples[t.transition].push_back(t.durationMs);
+            }
             if (t.inputToOutputMeasured)
                 add(t.inputToOutputMs, s.inputMeasured, s.inputTotalMs, s.inputMinMs,
                     s.inputMaxMs);
@@ -941,8 +960,13 @@ TransitionStatsResult transitionStatsFromRuns(const std::vector<PersistedRun> &r
                 add(t.endToEndMs, s.endMeasured, s.endTotalMs, s.endMinMs, s.endMaxMs);
         }
     }
-    for (auto &entry : stats)
+    for (auto &entry : stats) {
+        std::vector<unsigned long long> &values = samples[entry.first];
+        entry.second.p50Ms = percentile(values, 50);
+        entry.second.p90Ms = percentile(values, 90);
+        entry.second.p99Ms = percentile(values, 99);
         result.stats.push_back(std::move(entry.second));
+    }
     std::sort(result.stats.begin(), result.stats.end(),
               [](const TransitionStat &a, const TransitionStat &b) {
                   if (a.visits != b.visits)
@@ -1014,37 +1038,14 @@ TransitionStatsResult listTransitionStats(const std::string &path)
         return result;
     }
 
-    // DeepSeek V4.1 Flash: an old database has no split columns yet (v0.1.5
-    // item 1). The writer migrates it on its next open; until then the query
-    // stays on the v0.1.4 columns and the split aggregates read as zero.
-    bool split = false;
-    {
-        std::vector<std::vector<std::string>> cols;
-        std::string colError;
-        if (db.select("SELECT COUNT(*) FROM information_schema.columns"
-                      " WHERE table_schema=DATABASE()"
-                      " AND table_name='eggembt_transitions'"
-                      " AND column_name='input_measured'",
-                      &cols, &colError)
-            && !cols.empty() && !cols[0].empty())
-            split = std::strtoull(cols[0][0].c_str(), nullptr, 10) > 0;
-    }
-
-    std::string sql =
-        "SELECT transition_id, SUM(visits), SUM(measured), SUM(total_ms),"
-        " COALESCE(MIN(CASE WHEN measured > 0 THEN min_ms END), 0),"
-        " COALESCE(MAX(CASE WHEN measured > 0 THEN max_ms END), 0)";
-    if (split)
-        sql += ", SUM(input_measured), SUM(input_total_ms),"
-               " COALESCE(MIN(CASE WHEN input_measured > 0 THEN input_min_ms END), 0),"
-               " COALESCE(MAX(CASE WHEN input_measured > 0 THEN input_max_ms END), 0),"
-               " SUM(end_measured), SUM(end_total_ms),"
-               " COALESCE(MIN(CASE WHEN end_measured > 0 THEN end_min_ms END), 0),"
-               " COALESCE(MAX(CASE WHEN end_measured > 0 THEN end_max_ms END), 0)";
-    sql += " FROM eggembt_transitions";
+    // DeepSeek V4.1 Flash: read the runs themselves rather than the per-run
+    // aggregates in eggembt_transitions (v0.2.5). The aggregate row keeps only
+    // one value per run, so it cannot answer a percentile; the run JSON keeps
+    // every certainly credited visit, exactly as the file backend does.
+    std::string sql = "SELECT run_json FROM eggembt_runs";
     if (url.explicitLog)
         sql += " WHERE log_name=" + db.literal(url.log);
-    sql += " GROUP BY transition_id ORDER BY SUM(visits) DESC, transition_id";
+    sql += " ORDER BY log_name, seq";
 
     std::vector<std::vector<std::string>> rows;
     if (!db.select(sql, &rows, &error)) {
@@ -1056,29 +1057,25 @@ TransitionStatsResult listTransitionStats(const std::string &path)
         result.error = url.display + ": " + error;
         return result;
     }
+    std::vector<PersistedRun> runs;
     for (const std::vector<std::string> &row : rows) {
-        if (row.size() < 6)
+        if (row.empty())
             continue;
-        TransitionStat stat;
-        stat.transition = row[0];
-        stat.visits = std::strtoull(row[1].c_str(), nullptr, 10);
-        stat.measured = std::strtoull(row[2].c_str(), nullptr, 10);
-        stat.totalMs = std::strtoull(row[3].c_str(), nullptr, 10);
-        stat.minMs = std::strtoull(row[4].c_str(), nullptr, 10);
-        stat.maxMs = std::strtoull(row[5].c_str(), nullptr, 10);
-        if (split && row.size() >= 14) {
-            stat.inputMeasured = std::strtoull(row[6].c_str(), nullptr, 10);
-            stat.inputTotalMs = std::strtoull(row[7].c_str(), nullptr, 10);
-            stat.inputMinMs = std::strtoull(row[8].c_str(), nullptr, 10);
-            stat.inputMaxMs = std::strtoull(row[9].c_str(), nullptr, 10);
-            stat.endMeasured = std::strtoull(row[10].c_str(), nullptr, 10);
-            stat.endTotalMs = std::strtoull(row[11].c_str(), nullptr, 10);
-            stat.endMinMs = std::strtoull(row[12].c_str(), nullptr, 10);
-            stat.endMaxMs = std::strtoull(row[13].c_str(), nullptr, 10);
+        JsonValue o;
+        std::string parseError;
+        if (!JsonValue::parse(row[0], o, &parseError)) {
+            result.error = url.display + ": " + parseError;
+            return result;
         }
-        result.stats.push_back(std::move(stat));
+        PersistedRun run;
+        std::string runError;
+        if (!runFromJson(o, run, &runError)) {
+            result.error = url.display + ": " + runError;
+            return result;
+        }
+        runs.push_back(std::move(run));
     }
-    result.ok = true;
+    result = transitionStatsFromRuns(runs);
     return result;
 }
 

@@ -668,6 +668,23 @@ TransitionIndex BeliefTracker::suggestedLifecycle() const
     return kNoTransition;
 }
 
+std::uint32_t BeliefTracker::localQuiescenceMs() const
+{
+    std::uint32_t wait = 0;
+    for (StateId s : belief_) {
+        const TokenCount *m = rg_.tokens(s);
+        if (!m)
+            continue;
+        for (const Transition &t : net_.transitions) {
+            if (t.quiescenceMs <= wait || t.kind == TransitionKind::Controllable)
+                continue;
+            if (isEnabled(t, m))
+                wait = t.quiescenceMs;
+        }
+    }
+    return wait;
+}
+
 bool BeliefTracker::anyEnabled(StateId s, bool onlyOutputAndInternal) const
 {
     const TokenCount *m = rg_.tokens(s);

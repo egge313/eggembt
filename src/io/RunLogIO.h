@@ -116,6 +116,12 @@ struct TransitionStat {
     unsigned long long totalMs = 0;
     unsigned long long minMs = 0;
     unsigned long long maxMs = 0;
+    // DeepSeek V4.1 Flash: the distribution of the same intervals (v0.2.5),
+    // nearest-rank percentiles. A mean hides a bimodal latency; p50/p90/p99
+    // show whether a long wait is typical or a tail. 0 when `measured` is 0.
+    unsigned long long p50Ms = 0;
+    unsigned long long p90Ms = 0;
+    unsigned long long p99Ms = 0;
     // DeepSeek V4.1 Flash: the split intervals (v0.1.5 item 1). Each has its
     // own count because not every visit has an input or a local clock.
     unsigned long long inputMeasured = 0;

@@ -3178,6 +3178,65 @@ static void testThePluginChoosesWhichInitialMarkingsAreTried()
     }
 }
 
+// DeepSeek V4.1 Flash: a SUT that reports silence immediately, so a local
+// quiescence wait has to hold the report (v0.2.5).
+class EarlyQuiescenceSut final : public ISutPlugin
+{
+public:
+    PluginCapabilities capabilities() const override { return {}; }
+    bool startRun(const std::string &, const PluginRunOptions &, EventQueue &events,
+                  std::string *) override
+    {
+        SutEvent ev;
+        ev.kind = EventKind::Quiescent;
+        ev.timestampMs = 0;
+        events.push(ev);
+        return true;
+    }
+    bool stimulate(const std::string &, std::string *) override { return true; }
+    PostMortem postMortem(DumpMode) override { return {}; }
+    void stopRun(StopReason) override {}
+    std::string pollFault() override { return {}; }
+};
+
+static Net makeSlowOutputNet()
+{
+    NetBuilder b("slow-output");
+    const auto s0 = b.place("s0");
+    const auto s1 = b.place("s1");
+    const auto out = b.transition("out", TransitionKind::Observable, "out");
+    b.input(s0, out).output(out, s1);
+    b.initial("start", {{s0, 1}});
+    b.targetMarking("done", {{s1, 1}});
+    return b.build();
+}
+
+static void testALocalQuiescenceWaitHoldsAnEarlyReport()
+{
+    const auto run = [](std::uint32_t waitMs) {
+        Net net = makeSlowOutputNet();
+        net.transitions[0].quiescenceMs = waitMs;
+        SessionConfig cfg = quick();
+        cfg.maxRuns = 1;
+        Session session(net, cfg);
+        EarlyQuiescenceSut sut;
+        const auto started = std::chrono::steady_clock::now();
+        const RunReport rep = session.runOnce(sut);
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - started).count();
+        CHECK(rep.outcome == RunOutcome::Deviation);
+        CHECK(contains(rep.detail, "no output arrived"));
+        return elapsed;
+    };
+    // The report arrives at once, but the enabled transition's local wait is
+    // 120 ms: the run must last about that long.
+    const long long held = run(120);
+    CHECK(held >= 100);
+    // Without a local wait the same report ends the run immediately.
+    const long long immediate = run(0);
+    CHECK(immediate < 100);
+}
+
 int main()
 {
     const std::vector<std::pair<const char *, std::function<void()>>> tests = {
@@ -3244,6 +3303,7 @@ int main()
         {"aRareDwellSuspendsTheIdleTimeout", testARareDwellSuspendsTheIdleTimeout},  // DeepSeek V4.1 Flash
         {"aControllableRareInputIsSentAfterItsDwell", testAControllableRareInputIsSentAfterItsDwell},  // DeepSeek V4.1 Flash
         {"aRareHuntKeepsTheCampaignAlivePastCoverage", testARareHuntKeepsTheCampaignAlivePastCoverage},  // DeepSeek V4.1 Flash
+        {"aLocalQuiescenceWaitHoldsAnEarlyReport", testALocalQuiescenceWaitHoldsAnEarlyReport},  // DeepSeek V4.1 Flash
     };
     for (const auto &t : tests) {
         const int before = g_failures;

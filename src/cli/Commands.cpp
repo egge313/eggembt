@@ -644,6 +644,10 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
         out << "    --max-events N        events per run (default 10000)\n"
             << "    --quiescence MS       silence before the agent reports it (default 500);\n"
             << "                          recorded in the run log for report's calibration check\n"
+            << "    --transition-quiescence TRANSITION=MS\n"
+            << "                          a longer local wait for one slow transition: hold the\n"
+            << "                          SUT's quiescence report until MS has passed since the\n"
+            << "                          last event; repeatable, 0 is not accepted\n"
             << "    --livelock-timeout MS run-time livelock detection, 0 = off (default 0)\n"
             << "    --livelock-min-events N  default 3\n"
             << "    --idle-timeout MS     abort a run if the SUT is silent while it owes output (default 10000)\n"
@@ -660,7 +664,8 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             << "    --ant-seed N          seed of the ants' random choices\n"
             << "    --unexplored-attraction N  the ants' deposit when they reach an\n"
             << "                          unexplored marking or an uncovered edge (default\n"
-            << "                          1.0); higher values push the campaign toward the\n"
+            << "                          1.0, or the model's strategy.frontier_deposit);\n"
+            << "                          higher values push the campaign toward the\n"
             << "                          unresolved coverage frontier\n"
             // GLM-5.3-Flash: switch the time-priced catastrophe pheromones off.
             << "    --flat-catastrophe    catastrophe pheromones stay flat instead of growing with the\n"
@@ -695,6 +700,10 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             << "                          catastrophe repel (default: both channels)\n"
             << "    --merge-bad-only      rebuild only the bad channel (the catastrophe repel),\n"
             << "                          not the milestones and sought targets\n"
+            << "    --erase-pheromone TRANSITION\n"
+            << "                          after --log or --reuse-log rebuilds the old\n"
+            << "                          pheromone, erase the teaching on this transition;\n"
+            << "                          repeatable (use it on a fixed bug and its path)\n"
             // DeepSeek V4.1 Flash: the testing strategy (doku section 27).
             << "    --goal-priority P     balanced | targets | coverage: whether fresh coverage and\n"
             << "                          targets matter equally, targets and milestones matter more,\n"
@@ -2410,6 +2419,8 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
                         // DeepSeek V4.1 Flash: the campaign log and the previous specification (doku sections 42, 43).
                         "log-file", "log-note", "previous", "reuse-log",
                         "tsuffix", "restored-pheromones",
+                        // DeepSeek V4.1 Flash: local waits and post-fix erasure (v0.2.5).
+                        "transition-quiescence", "erase-pheromone",
                         "crash-level", "crash-attempts", "hook-timeout",
                         "goal-priority", "error-priority",  // DeepSeek V4.1 Flash: the testing strategy
                         "budget",  // DeepSeek V4.1 Flash: the wall-clock budget
@@ -2440,10 +2451,12 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
     if (args.has("stdio"))
         log.color = false;
 
-    const std::optional<Net> netOpt = loadModel(args.positional[0], log, args.has("strict"));
+    std::optional<Net> netOpt = loadModel(args.positional[0], log, args.has("strict"));
     if (!netOpt)
         return kExitUsage;
-    const Net &net = *netOpt;
+    // DeepSeek V4.1 Flash: the command line may override per-transition
+    // waits (v0.2.5); the loaded model is the working copy, not the file.
+    Net &net = *netOpt;
 
     // --- configuration ---------------------------------------------------------------------
     SessionConfig cfg;
@@ -2480,6 +2493,48 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
               args.getInt("hook-timeout", hookTimeout, 1, 3600, &error);  // GLM-5.3-Flash
     if (!ok)
         return usageError(log, error, command);
+    // DeepSeek V4.1 Flash: keep the file's own model for `--previous`; a
+    // command-line wait override is a campaign setting, not a specification
+    // edit (v0.2.5).
+    const Net specNet = net;
+    // DeepSeek V4.1 Flash: per-transition local waits (v0.2.5). The model
+    // declares them with "quiescence_ms"; this repeatable option overrides a
+    // declaration without editing the file.
+    for (const std::string &assignment : args.all("transition-quiescence")) {
+        const std::size_t eq = assignment.rfind('=');
+        if (eq == std::string::npos || eq == 0 || eq + 1 == assignment.size())
+            return usageError(log, "--transition-quiescence needs TRANSITION=MS, not \"" + assignment + "\"",
+                              command);
+        const std::string id = assignment.substr(0, eq);
+        const std::string msText = assignment.substr(eq + 1);
+        char *end = nullptr;
+        errno = 0;
+        const long long ms = std::strtoll(msText.c_str(), &end, 10);
+        if (msText.empty() || *end != '\0' || errno != 0 || ms < 1 || ms > 3600000)
+            return usageError(log, "--transition-quiescence " + id
+                                       + " needs a whole number of ms from 1 to 3600000, not \""
+                                       + msText + "\"",
+                              command);
+        const std::optional<TransitionIndex> t = net.findTransition(id);
+        if (!t)
+            return usageError(log, "the model has no transition \"" + id + "\"", command);
+        net.transitions[*t].quiescenceMs = static_cast<std::uint32_t>(ms);
+    }
+    // DeepSeek V4.1 Flash: erase the teaching of chosen transitions after the
+    // old pheromone is rebuilt (v0.2.5). Resolve the ids now, so a typo is a
+    // usage error rather than a silent no-op.
+    std::vector<TransitionIndex> eraseTargets;
+    for (const std::string &id : args.all("erase-pheromone")) {
+        const std::optional<TransitionIndex> t = net.findTransition(id);
+        if (!t)
+            return usageError(log, "the model has no transition \"" + id + "\"", command);
+        if (std::find(eraseTargets.begin(), eraseTargets.end(), *t) == eraseTargets.end())
+            eraseTargets.push_back(*t);
+    }
+    // DeepSeek V4.1 Flash: the model's strategy may carry the frontier deposit
+    // (v0.2.5); an explicit option is the stronger statement.
+    if (!args.given("unexplored-attraction") && net.strategy.frontierDeposit)
+        unexploredAttraction = *net.strategy.frontierDeposit;
     // DeepSeek V4.1 Flash: `run` is exactly one run (v0.1.4 item 3); a repeat is
     // a campaign, and the user should say so.
     if (singleRun && maxRuns != 1)
@@ -2689,7 +2744,7 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
         const std::optional<Net> oldNet = loadModel(args.get("previous"), log, args.has("strict"));
         if (!oldNet)
             return kExitUsage;
-        const NetDiff diff = diffNets(*oldNet, net);
+        const NetDiff diff = diffNets(*oldNet, specNet);
         if (!log.quiet)
             printNetDiff(log, diff);
         if (!net.specVersion.empty() && oldNet->specVersion == net.specVersion && !log.quiet)
@@ -2767,6 +2822,31 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
     }
     if (!restored.empty() && !log.quiet)
         log.out << "Continuing from " << logDisplay << ": " << session.coverage().numRuns() << " earlier run(s) restored.\n";
+
+    // DeepSeek V4.1 Flash: after every restore and reuse has rebuilt the old
+    // teaching, erase the transitions the user named (v0.2.5). This is the
+    // post-fix step: the coverage stays, but the path to the repaired site is
+    // re-learned instead of trusted.
+    if (!eraseTargets.empty()) {
+        if (!args.given("log") && !args.given("reuse-log")) {
+            // Erasure is a post-merge step; without an older log there is no
+            // merged teaching to remove, and a silent no-op would mislead.
+            log.out << log.yellow("warning")
+                    << " --erase-pheromone needs --log or --reuse-log: there is no merged "
+                       "pheromone to erase\n";
+        } else {
+            const AntColony::EraseResult erased = session.erasePheromones(eraseTargets);
+            std::string list;
+            for (TransitionIndex t : eraseTargets)
+                list += (list.empty() ? "" : ", ") + net.transitions[t].id;
+            if (!log.quiet)
+                log.out << "Erased pheromone on " << list << ": " << erased.edges
+                        << " edge channel(s), " << erased.pairs << " pair entry(ies)\n";
+            campaignNotes.push_back("erased pheromone on " + list + " (" + std::to_string(erased.edges)
+                                    + " edge channel(s), " + std::to_string(erased.pairs)
+                                    + " pair entry(ies))");
+        }
+    }
 
     // --- the SUT ----------------------------------------------------------------------------------
     Endpoint ep;
@@ -2935,6 +3015,19 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
     // coverage (v0.2.3). Same words and order as in the --json report.
     log.out << "  unexplored territory: deposit " << sessionCfg.ants.depositUnexplored
             << " per frontier arrival\n";
+
+    // DeepSeek V4.1 Flash: local quiescence waits (v0.2.5), so the reader can
+    // see which transitions get more time than the global timer.
+    std::vector<std::string> localWaits;
+    for (const Transition &t : net.transitions)
+        if (t.quiescenceMs != 0)
+            localWaits.push_back(t.id + "=" + std::to_string(t.quiescenceMs) + " ms");
+    if (!localWaits.empty()) {
+        log.out << "  local quiescence waits: ";
+        for (std::size_t i = 0; i < localWaits.size(); ++i)
+            log.out << (i ? ", " : "") << localWaits[i];
+        log.out << "\n";
+    }
 
     // DeepSeek V4.1 Flash: the effective testing strategy and the evaporation
     // boundary (doku section 27), so a campaign's console says how it was

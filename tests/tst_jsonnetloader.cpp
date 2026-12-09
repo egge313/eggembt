@@ -93,6 +93,7 @@ bool sameTransition(const pn::Transition &a, const pn::Transition &b)
         || a.changeMark != b.changeMark
         || a.synchronized != b.synchronized || a.unpredictable != b.unpredictable
         || a.pheromoneRole != b.pheromoneRole  // DeepSeek V4.1 Flash: doku section 45
+        || a.quiescenceMs != b.quiescenceMs  // DeepSeek V4.1 Flash: v0.2.5
         || a.error != b.error || a.crashDump != b.crashDump || a.maxDumps != b.maxDumps
         || a.milestone != b.milestone || a.milestoneRank != b.milestoneRank
         || !sameCrash(a.crashPrediction, b.crashPrediction))
@@ -134,6 +135,10 @@ void checkWriterRoundTrip(const LoadResult &first)
     T_COMPARE(b.logFile, a.logFile);
     T_COMPARE(b.strategy.goals, a.strategy.goals);
     T_COMPARE(b.strategy.errors, a.strategy.errors);
+    // DeepSeek V4.1 Flash: the model's frontier deposit (v0.2.5).
+    T_VERIFY(a.strategy.frontierDeposit.has_value() == b.strategy.frontierDeposit.has_value());
+    if (a.strategy.frontierDeposit)
+        T_COMPARE(*b.strategy.frontierDeposit, *a.strategy.frontierDeposit);
     T_COMPARE(b.places.size(), a.places.size());
     for (std::size_t i = 0; i < a.places.size() && i < b.places.size(); ++i) {
         T_COMPARE(b.places[i].id, a.places[i].id);
@@ -333,6 +338,65 @@ struct TstJsonNetLoader {
         const LoadResult r3 = JsonNetLoader::loadJson(makeDoc(kPlaces, notBool));
         T_VERIFY(!r3.ok());
         T_VERIFY(hasIssue(r3, LoadIssue::Severity::Error, "$.transitions[0].traced", "true or false"));
+    }
+
+    void quiescenceWaitIsParsedAndValidated()
+    {
+        // DeepSeek V4.1 Flash: a per-transition local wait (v0.2.5). The
+        // added key goes on the existing "t" so the baseline arcs still fit.
+        const auto tagged = [](const std::string &member) {
+            std::string transitions = kTransitions;
+            transitions.insert(transitions.find("},"), ", " + member);
+            return transitions;
+        };
+
+        const LoadResult r =
+            JsonNetLoader::loadJson(makeDoc(kPlaces, tagged("\"quiescence_ms\": 750").c_str()));
+        T_VERIFY2(r.ok(), minitest::cstr(r.report()));
+        const pn::Net &net = *r.net;
+        T_COMPARE(net.transitions[*net.findTransition("t")].quiescenceMs, std::uint32_t(750));
+
+        const LoadResult r0 =
+            JsonNetLoader::loadJson(makeDoc(kPlaces, tagged("\"quiescence_ms\": 0").c_str()));
+        T_VERIFY(!r0.ok());
+        T_VERIFY(hasIssue(r0, LoadIssue::Severity::Error, "$.transitions[0].quiescence_ms"));
+
+        const LoadResult r1 =
+            JsonNetLoader::loadJson(makeDoc(kPlaces, tagged("\"quiescence_ms\": 3600001").c_str()));
+        T_VERIFY(!r1.ok());
+        T_VERIFY(hasIssue(r1, LoadIssue::Severity::Error, "$.transitions[0].quiescence_ms",
+                          "3600000"));
+
+        const LoadResult r2 =
+            JsonNetLoader::loadJson(makeDoc(kPlaces, tagged("\"quiescence_ms\": 1.5").c_str()));
+        T_VERIFY(!r2.ok());
+    }
+
+    void strategyFrontierDepositIsParsedAndValidated()
+    {
+        // DeepSeek V4.1 Flash: the model may declare its frontier deposit
+        // (v0.2.5); the command line overrides it.
+        const LoadResult plain = JsonNetLoader::loadJson(makeDoc());
+        T_VERIFY2(plain.ok(), minitest::cstr(plain.report()));
+        T_VERIFY(!plain.net->strategy.frontierDeposit.has_value());
+
+        const LoadResult r = JsonNetLoader::loadJson(
+            "{\"strategy\":{\"frontier_deposit\":2.5}," + makeDoc().substr(1));
+        T_VERIFY2(r.ok(), minitest::cstr(r.report()));
+        T_VERIFY(!r.hasWarnings());
+        T_VERIFY(r.net->strategy.frontierDeposit.has_value());
+        T_COMPARE(*r.net->strategy.frontierDeposit, 2.5);
+
+        const LoadResult bad = JsonNetLoader::loadJson(
+            "{\"strategy\":{\"frontier_deposit\":-1}," + makeDoc().substr(1));
+        T_VERIFY(!bad.ok());
+        T_VERIFY(hasIssue(bad, LoadIssue::Severity::Error, "$.strategy.frontier_deposit",
+                          "between 0 and 1000"));
+
+        const LoadResult text = JsonNetLoader::loadJson(
+            "{\"strategy\":{\"frontier_deposit\":\"high\"}," + makeDoc().substr(1));
+        T_VERIFY(!text.ok());
+        T_VERIFY(hasIssue(text, LoadIssue::Severity::Error, "$.strategy.frontier_deposit"));
     }
 
     void initialMarkingMustRespectBounds()
@@ -1359,6 +1423,8 @@ int main()
     T_RUN(TstJsonNetLoader, missingTargetMarkingsWarns);
     T_RUN(TstJsonNetLoader, strategyIsParsed);  // DeepSeek V4.1 Flash
     T_RUN(TstJsonNetLoader, strategyValuesAreValidated);  // DeepSeek V4.1 Flash
+    T_RUN(TstJsonNetLoader, quiescenceWaitIsParsedAndValidated);  // DeepSeek V4.1 Flash
+    T_RUN(TstJsonNetLoader, strategyFrontierDepositIsParsedAndValidated);  // DeepSeek V4.1 Flash
     T_RUN(TstJsonNetLoader, unknownKeysAreWarnings);
     T_RUN(TstJsonNetLoader, reservedLifecycleLabelsAreParsed);  // DeepSeek V4.1 Flash
     T_RUN(TstJsonNetLoader, arclessTransitionWarns);

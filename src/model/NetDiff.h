@@ -74,6 +74,16 @@ struct NetDiff {
     // be merged; `run --previous --reuse-log` refuses (doku section 46).
     bool hasCrashFixedSwap() const { return count(NetChange::Kind::CrashFixedSwap) > 0; }
 
+    // DeepSeek V4.1 Flash: the graph is unchanged but a transition or marking
+    // annotation changed (v0.2.5). The fingerprint cannot judge what a label
+    // means, so `diff` prints a semantic-review caution for such a change.
+    bool hasSemanticAnnotationChange() const
+    {
+        return graphCompatible()
+               && (count(NetChange::Kind::TransitionChanged) > 0
+                   || count(NetChange::Kind::MarkingChanged) > 0);
+    }
+
     std::size_t count(NetChange::Kind kind) const;
 };
 

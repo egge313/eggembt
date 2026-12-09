@@ -234,6 +234,17 @@ ReplayResult Session::restorePheromones(const PersistedRun &run)
     return result;
 }
 
+AntColony::EraseResult Session::erasePheromones(const std::vector<TransitionIndex> &transitions)
+{
+    AntColony::EraseResult total;
+    for (TransitionIndex t : transitions) {
+        const AntColony::EraseResult one = ants_.eraseTransition(t);
+        total.edges += one.edges;
+        total.pairs += one.pairs;
+    }
+    return total;
+}
+
 // GLM-5.3-Flash: re-derive what a restored run contributed to the crash
 // experiments, so a continued campaign continues each experiment where it
 // stopped. The run's experiment TRAIL (the attempt keys in counting order)
@@ -581,6 +592,12 @@ RunReport Session::runOnce(ISutPlugin &plugin)
     std::optional<Clock::time_point> dwellUntil;
     std::string dwellSendLabel;
     TransitionIndex dwellSendTransition = kNoTransition;  // DeepSeek V4.1 Flash: its pheromone role
+    // DeepSeek V4.1 Flash: a Quiescent report held back because a transition
+    // in the belief has a longer local wait (v0.2.5). The SUT may still be
+    // working through that step; the report is re-fed when its wait has
+    // elapsed, and any real event in between makes the report stale.
+    std::optional<SequencedEvent> heldQuiescence;
+    std::optional<Clock::time_point> heldQuiescenceDue;
     std::optional<std::size_t> inError;
     std::optional<TransitionIndex> inErrorTransition;  // GLM-5.3-Flash: reaction-once guard
     std::optional<std::size_t> milestoneDepositedAt;   // GLM-5.3-Flash: tracker event count of the last milestone deposit
@@ -913,7 +930,19 @@ RunReport Session::runOnce(ISutPlugin &plugin)
             }
         }
 
-        queue_.waitForEvents(cfg_.poll);  // returns at once if events are queued
+        // DeepSeek V4.1 Flash: a held quiescence report must be re-fed when
+        // its local wait has elapsed, so do not sleep past that deadline
+        // (v0.2.5).
+        std::chrono::milliseconds waitTime = cfg_.poll;
+        if (heldQuiescence && heldQuiescenceDue) {
+            const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
+                *heldQuiescenceDue - Clock::now());
+            if (left.count() <= 0)
+                waitTime = std::chrono::milliseconds(0);
+            else if (left < waitTime)
+                waitTime = left;
+        }
+        queue_.waitForEvents(waitTime);  // returns at once if events are queued
         // GLM-5.3-Flash: pumped one event at a time so every model-known
         // Observed event can be credited as "taken" (the offered/taken
         // statistics, doku section 12 item 3). The aggregate is what a single
@@ -924,9 +953,40 @@ RunReport Session::runOnce(ISutPlugin &plugin)
         // report -- ends a rare dwell early (doku section 30).
         bool dwellActivity = false;
         for (;;) {
-            const PumpResult one = pumpEvents(queue_, tracker_, 1, localMs());
-            if (one.processed == 0)
-                break;
+            PumpResult one;
+            if (heldQuiescence && heldQuiescenceDue && Clock::now() >= *heldQuiescenceDue
+                && queue_.size() == 0) {
+                one = pumpOne(tracker_, *heldQuiescence, localMs());
+                heldQuiescence.reset();
+                heldQuiescenceDue.reset();
+            } else {
+                SequencedEvent e;
+                if (!queue_.tryPop(e))
+                    break;
+                if (e.event.kind == EventKind::Quiescent) {
+                    // DeepSeek V4.1 Flash: the SUT's global timer fired, but a
+                    // transition in the belief may legitimately stay silent
+                    // longer. Hold the report; the wait is measured from the
+                    // last event on the agent's clock (v0.2.5).
+                    const std::uint32_t need = tracker_.localQuiescenceMs();
+                    const std::int64_t since = e.event.timestampMs - tracker_.lastEventMs();
+                    if (need > 0 && since < static_cast<std::int64_t>(need)) {
+                        if (!heldQuiescence) {
+                            heldQuiescence = e;
+                            heldQuiescenceDue =
+                                Clock::now()
+                                + std::chrono::milliseconds(static_cast<std::int64_t>(need)
+                                                            - std::max<std::int64_t>(since, 0));
+                        }
+                        continue;
+                    }
+                } else if (heldQuiescence) {
+                    // The SUT spoke: the held silence verdict is stale.
+                    heldQuiescence.reset();
+                    heldQuiescenceDue.reset();
+                }
+                one = pumpOne(tracker_, e, localMs());
+            }
             pump.processed += one.processed;
             pump.stimulated += one.stimulated;
             pump.lastSeq = one.lastSeq;
@@ -1012,6 +1072,14 @@ RunReport Session::runOnce(ISutPlugin &plugin)
             if (!dwellUntil || dwellActivity)
                 changed = true;
             offeredThisEpisode = false;  // GLM-5.3-Flash: the next wait is a new episode
+        }
+        if (heldQuiescence) {
+            // DeepSeek V4.1 Flash: a local quiescence wait is in progress
+            // (v0.2.5). Leave the SUT alone: a new input would reset the very
+            // silence the wait is about. The report is re-fed when due, and a
+            // real event cancels it.
+            changed = false;
+            waiting = false;
         }
         if (dwellActivity && dwellUntil) {
             dwellUntil.reset();
@@ -1331,7 +1399,7 @@ RunReport Session::runOnce(ISutPlugin &plugin)
             // DeepSeek V4.1 Flash: a rare dwell is deliberate silence, not a
             // missing output: the idle timeout is suspended until it ends
             // (doku section 30).
-            if (waiting && !dwellUntil && cfg_.idleTimeout.count() > 0
+            if (waiting && !dwellUntil && !heldQuiescence && cfg_.idleTimeout.count() > 0
                 && tracker_.lifecycleGate() == LifecycleGate::Running
                 && Clock::now() - lastActivity > cfg_.idleTimeout)
                 finish(RunOutcome::Aborted,

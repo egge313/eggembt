@@ -159,6 +159,17 @@ public:
     const std::vector<StateId> &belief() const { return belief_; }  // sorted
     bool isDefinite() const { return belief_.size() == 1; }
 
+    // DeepSeek V4.1 Flash: the longest local quiescence wait (v0.2.5) among
+    // transitions that are enabled as the SUT's own moves in any possible
+    // state. 0 means only the campaign's global timer applies. The Session
+    // holds a Quiescent report until this long has passed since the last
+    // event, because such a transition may legitimately stay silent longer.
+    std::uint32_t localQuiescenceMs() const;
+
+    // The agent-clock timestamp of the last processed event, the start of the
+    // silence a Quiescent report is about. Exposed for the Session's gate.
+    std::int64_t lastEventMs() const { return lastEventMs_; }
+
     // The error marking the SUT is certainly in (all possible states match the
     // same one), if any.
     std::optional<std::size_t> definiteErrorMarking() const;

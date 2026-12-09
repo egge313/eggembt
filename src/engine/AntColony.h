@@ -253,6 +253,19 @@ public:
     std::size_t tsuffixLength() const { return cfg_.tsuffixLength; }
     std::size_t pairCount() const { return pairs_.size(); }
 
+    // DeepSeek V4.1 Flash: erase the teaching a transition carries (v0.2.5).
+    // The edge channels of every edge this transition fires are zeroed, and
+    // the (marking, T-suffix) pair entries whose most recent step is this
+    // transition are dropped. The graph, the coverage and the static region
+    // are untouched: this removes a lesson, not a test result. Used after a
+    // bug fix, when an old campaign's pheromone has been merged but the path
+    // to the fixed site must be re-learned rather than trusted.
+    struct EraseResult {
+        std::size_t edges = 0;  // edge-channel entries that carried pheromone
+        std::size_t pairs = 0;  // pair entries dropped
+    };
+    EraseResult eraseTransition(TransitionIndex t);
+
     // DeepSeek V4.1 Flash: the pair store as readable rows, for the pheromone dump
     // (--dump-pheromone, doku section 21). Sorted by (state, list), so the
     // file does not depend on the hash order. `tsuffix` is the key in full; only

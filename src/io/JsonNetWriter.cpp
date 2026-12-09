@@ -102,6 +102,10 @@ JsonValue transitionJson(const Net &net, const Transition &t)
         o.set("traced", JsonValue::boolean(false));
     if (t.unpredictable)
         o.set("unpredictable", JsonValue::boolean(true));
+    // DeepSeek V4.1 Flash: the local quiescence wait survives a write/reload
+    // (v0.2.5). 0 is the campaign timer and stays implicit.
+    if (t.quiescenceMs != 0)
+        o.set("quiescence_ms", JsonValue::number(static_cast<double>(t.quiescenceMs)));
     // DeepSeek V4.1 Flash: the prelude/interlude marker survives a
     // write/reload (doku section 45).
     if (t.pheromoneRole == PheromoneRole::Prelude)
@@ -273,10 +277,16 @@ std::string toJsonModel(const Net &net)
     }
     root.set("markings", std::move(markings));
 
-    if (net.strategy.goals != GoalPriority::Balanced || net.strategy.errors != ErrorPriority::Balanced) {
+    if (net.strategy.goals != GoalPriority::Balanced || net.strategy.errors != ErrorPriority::Balanced
+        || net.strategy.frontierDeposit) {
         JsonValue strategy = JsonValue::object();
         strategy.set("goals", JsonValue::string(toString(net.strategy.goals)));
         strategy.set("errors", JsonValue::string(toString(net.strategy.errors)));
+        // DeepSeek V4.1 Flash: the model's frontier deposit travels with the
+        // specification (v0.2.5); only a declared value is emitted.
+        if (net.strategy.frontierDeposit)
+            strategy.set("frontier_deposit",
+                         JsonValue::number(*net.strategy.frontierDeposit));
         root.set("strategy", std::move(strategy));
     }
 

@@ -183,6 +183,32 @@ void AntColony::depositPairRepel(StateId at, const TraceCascade &arrival, double
     p.repel = static_cast<float>(std::min(cfg_.tauMax, static_cast<double>(p.repel) + amount));
 }
 
+AntColony::EraseResult AntColony::eraseTransition(TransitionIndex t)
+{
+    EraseResult result;
+    if (t >= rg_.net().transitions.size())
+        return result;
+    ensure();
+    for (EdgeId e = 0; e < rg_.numEdges(); ++e) {
+        if (rg_.edge(e).transition != t)
+            continue;
+        if (attract_[e] != 0.0f || repel_[e] != 0.0f)
+            ++result.edges;
+        attract_[e] = 0.0f;
+        repel_[e] = 0.0f;
+    }
+    const std::uint32_t first = mix(kTraceSeed, stepHashOf(rg_.net().transitions[t]));
+    for (auto it = pairs_.begin(); it != pairs_.end();) {
+        if (it->first.tsuffix[0] == first) {
+            it = pairs_.erase(it);
+            ++result.pairs;
+        } else {
+            ++it;
+        }
+    }
+    return result;
+}
+
 double AntColony::pairAttract(StateId at, const TraceCascade &arrival) const
 {
     if (cfg_.tsuffixLength == 0)

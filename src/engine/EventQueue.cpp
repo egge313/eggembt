@@ -124,29 +124,46 @@ void EventQueue::reset()
     overflowed_ = false;
 }
 
+PumpResult pumpOne(BeliefTracker &tracker, const SequencedEvent &e, std::int64_t receivedAtMs)
+{
+    PumpResult result;
+    result.processed = 1;
+    result.last = tracker.onEvent(e.event, receivedAtMs);
+    result.lastSeq = e.seq;
+    result.lastKind = e.event.kind;    // GLM-5.3-Flash
+    result.lastLabel = e.event.label;  // GLM-5.3-Flash
+    result.lastCrashKind = e.event.crashKind;  // DeepSeek V4.1 Flash
+    // DeepSeek V4.1 Flash: one event at a time and the producer is waiting: the
+    // caller must react and acknowledge before anything else is pumped.
+    result.lastNeedsAck = e.needsAck;
+    result.lastAckSeq = e.seq;
+    if (e.event.kind == EventKind::Stimulated)
+        ++result.stimulated;
+    const StepStatus st = result.last.status;
+    if (st == StepStatus::Deviation || st == StepStatus::Quiescence || st == StepStatus::Livelock)
+        result.runEnded = true;
+    return result;
+}
+
 PumpResult pumpEvents(EventQueue &queue, BeliefTracker &tracker, std::size_t max,
                       std::int64_t receivedAtMs)
 {
     PumpResult result;
     SequencedEvent e;
     while (result.processed < max && queue.tryPop(e)) {
-        result.last = tracker.onEvent(e.event, receivedAtMs);
-        result.lastSeq = e.seq;
-        result.lastKind = e.event.kind;    // GLM-5.3-Flash
-        result.lastLabel = e.event.label;  // GLM-5.3-Flash
-        result.lastCrashKind = e.event.crashKind;  // DeepSeek V4.1 Flash
-        // DeepSeek V4.1 Flash: one event at a time and the producer is waiting: the
-        // caller must react and acknowledge before anything else is pumped.
-        result.lastNeedsAck = e.needsAck;
-        result.lastAckSeq = e.seq;
-        ++result.processed;
-        if (e.event.kind == EventKind::Stimulated)
-            ++result.stimulated;
-        const StepStatus st = result.last.status;
-        if (st == StepStatus::Deviation || st == StepStatus::Quiescence || st == StepStatus::Livelock) {
-            result.runEnded = true;
+        const PumpResult one = pumpOne(tracker, e, receivedAtMs);
+        result.processed += one.processed;
+        result.stimulated += one.stimulated;
+        result.runEnded = one.runEnded;
+        result.last = one.last;
+        result.lastSeq = one.lastSeq;
+        result.lastKind = one.lastKind;
+        result.lastLabel = one.lastLabel;
+        result.lastCrashKind = one.lastCrashKind;
+        result.lastNeedsAck = one.lastNeedsAck;
+        result.lastAckSeq = one.lastAckSeq;
+        if (one.runEnded)
             break;
-        }
     }
     return result;
 }

@@ -5312,3 +5312,120 @@ rate assertions.
 
 Egge's review, commit, and push. The tracked changes are staged; the untracked
 backup files, the lock file, `publication/svg-inkscape/`, and `temp/` are not.
+
+## 63. Update: 9 December 2026 (DeepSeek V4.1 Flash)
+
+### The local quiescence wait
+
+`TODO.md` item 8 asked for per-transition long quiescence waits, at the JSON
+level and on the command line. The model key is `"quiescence_ms": MS`
+(1..3600000); the repeatable option is
+`--transition-quiescence TRANSITION=MS`, and it overrides the model without
+editing the file. The global `--quiescence` timer remains the campaign's
+timer. A transition's local wait matters only while that transition is
+enabled in some marking the belief still considers possible, and only for a
+non-controllable step: an input the tester sends is not a silence the SUT
+owes.
+
+The agent protocol did not change. `SimulatedSut` and every existing agent
+still send one `Quiescent` report when their own timer fires. The Session
+now holds that report when a longer local wait applies, and re-feeds it
+through `pumpOne` when the wait has elapsed since the last event on the
+agent's clock. A real event cancels the held report, because the silence it
+described is over. The main loop shortens its wait to the held deadline, the
+idle timeout is suspended while a report is held, and no new input is sent
+during the hold. This keeps the waiting local to the tester and leaves the
+wire protocol and third-party agents untouched.
+
+The report lists the effective waits in the `Guidance` block and the JSON
+carries `transition_quiescence`, one `{transition, ms}` object per marked
+step. `diff` reports a wait change as a tuning difference and keeps the graph
+compatible. The new `tst_session` test feeds an immediate `Quiescent` report
+under a 120 ms local wait and checks that the run lasts about that long,
+while the same SUT ends at once with the wait off.
+
+### The post-fix erasure
+
+`TODO.md` item 4 asked for a way to erase pheromone on chosen transitions
+after an older log's pheromone has been merged. The answer is the repeatable
+`--erase-pheromone TRANSITION`. It runs after every `--log` restore and every
+`--reuse-log` replay has rebuilt the teaching. For each named transition it
+zeroes the attract and repel values on every edge the transition fires, and
+removes the `(marking, T-suffix)` pair entries whose most recent step hash is
+that transition. Those are exactly the two places the teaching lives. The
+graph, the coverage, and the rest of the pheromone stay: a fixed bug should
+not force the campaign to forget the coverage it earned.
+
+The option is resolved as a usage error when the model has no such
+transition, so a typo cannot be a silent no-op. Without `--log` or
+`--reuse-log` the run warns that there is no merged pheromone to erase. With
+a merge, the console prints the number of edge channels and pair entries
+removed, and the campaign log records the same note. The intended use is the
+repaired transition and the trace that led to it; the merge flags remain the
+coarse instrument for a whole channel. The new `tst_ants` test deposits on
+two routes, erases one, and checks that only that route's edge and pair
+teaching disappear.
+
+### The three selected suggestions
+
+All three feed the "Tweaking the parameters" chapter.
+
+- **The model's frontier deposit.** The root-level
+  `"strategy.frontier_deposit": N` (0..1000) is the default for
+  `--unexplored-attraction`; the command line is the stronger statement. The
+  report's `strategy` object names the model's declaration, while
+  `unexplored_attraction` always carries the effective value. The loader
+  validates the range, the writer round-trips it, and `diff` reports a change
+  as a strategy change. The existing long-running result still says 1.0 is
+  enough there, so no shipped model changed.
+- **Percentile transition reports.** The transition table now has a
+  "Distribution" view beside the means: nearest-rank `p50`, `p90`, and `p99`
+  of the event-to-event intervals, with the timed visit count. The JSON keys
+  are `p50_ms`, `p90_ms`, and `p99_ms`. A mean hides a bimodal latency, while
+  the percentiles show the tail, provided the reader keeps the sample count
+  in view. The file log already keeps the raw `timings`; the MariaDB path now
+  reads `run_json` and calls `transitionStatsFromRuns`, because the
+  `eggembt_transitions` row keeps only one value per run and cannot answer a
+  percentile. The `--since`/`--until` half of the original suggestion remains
+  open.
+- **The semantic-review caution in `diff`.** When the graph is unchanged but
+  a label, kind, or annotation moved, the comparison prints a caution and the
+  JSON sets `"semantic_review_required": true`. The crash/fixed swap keeps
+  its stronger warning and its refusal. The flag is a prompt to read the
+  change against the SUT, not a verdict: the replay guard sees only the moved
+  labels an old run actually observed.
+
+### Tests and documentation
+
+The new unit coverage is in `tst_jsonnetloader` (the wait and the frontier
+deposit: parse, range, round-trip), `tst_netdiff` (both tuning changes are
+graph-compatible; a label change raises the semantic flag; a strategy change
+does not), `tst_session` (the held report), and `tst_ants` (the erasure). The
+`cli_test` scenarios cover the console and JSON surfaces of both options,
+their usage errors, the model default and its command-line override, the
+erasure note in the campaign log, the warning without a merge source, the
+percentile keys and table, and the semantic diff flag. The suite is 21 CTest
+entries and 64 CLI scenarios; the full run passed 21/21.
+
+The manual gains the local wait in §6.5, the erasure in §7.3, the option
+tables in §8.3, the percentile table in §8.3, the diff caution in §8.9, the
+JSON keys in §10.2, the erasure recommendation in §13.6, and a new §14.4
+"Reading the timings" beside the updated tuning chapter. The publication
+adds the transition annotation, the model's frontier deposit, the local wait,
+the erasure and semantic caution, and the new "The shape of a wait"
+subsection. The title page no longer names an eggembt version, and the
+remaining prose version references were replaced with "the current
+implementation"; Appendix II is byte-for-byte identical to the committed
+version.
+
+`src/Version.h` and the living references name `v0.2.5`; `README.md`,
+`INSTALL.md`, `userdoc.md`, `cli_test.sh`, the publication source and README,
+and the campaign-log sample carry the number. The publication is 58 pages
+(was 56) and was rebuilt with TeX Live on 9 December 2026; the Appendix I
+parameter table was widened to a paragraph column so its longer frontier row
+fits, and the build has no overfull boxes.
+
+### What remains
+
+Egge's review, commit, and push. The tracked changes are staged; the untracked
+backup files, the lock file, `publication/svg-inkscape/`, and `temp/` are not.

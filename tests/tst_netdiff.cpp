@@ -79,6 +79,9 @@ struct TstNetDiff {
         T_VERIFY(diff.graphCompatible());
         T_COMPARE(diff.count(NetChange::Kind::TransitionChanged), std::size_t(1));
         T_VERIFY(hasChange(diff, NetChange::Kind::TransitionChanged, "t", "label"));
+        // DeepSeek V4.1 Flash: a label change is structurally compatible but
+        // semantically needs review (v0.2.5).
+        T_VERIFY(diff.hasSemanticAnnotationChange());
     }
 
     // DeepSeek V4.1 Flash: the specification/SUT metadata is part of the
@@ -118,6 +121,7 @@ struct TstNetDiff {
             const NetDiff diff = diffNets(base(), *changed);
             T_VERIFY(!diff.graphCompatible());
             T_VERIFY(hasChange(diff, NetChange::Kind::PlaceAdded, "r"));
+            T_VERIFY(!diff.hasSemanticAnnotationChange());
         }
         {   // a renamed transition (removed + added)
             std::string doc = kBase;
@@ -130,6 +134,7 @@ struct TstNetDiff {
             T_VERIFY(!diff.graphCompatible());
             T_VERIFY(hasChange(diff, NetChange::Kind::TransitionRemoved, "u"));
             T_VERIFY(hasChange(diff, NetChange::Kind::TransitionAdded, "u2"));
+            T_VERIFY(!diff.hasSemanticAnnotationChange());
         }
     }
 
@@ -289,6 +294,38 @@ struct TstNetDiff {
         T_VERIFY(diff.graphCompatible());
         T_COMPARE(diff.count(NetChange::Kind::StrategyChanged), std::size_t(1));
         T_VERIFY(hasChange(diff, NetChange::Kind::StrategyChanged, "strategy", "targets"));
+        // A strategy change is not an annotation of the graph.
+        T_VERIFY(!diff.hasSemanticAnnotationChange());
+    }
+
+    // DeepSeek V4.1 Flash: local quiescence waits and the model's frontier
+    // deposit are tuning, not structure (v0.2.5).
+    void localWaitChangeIsReportedAndCompatible()
+    {
+        std::string doc = kBase;
+        doc.replace(doc.find("\"label\": \"go\""), std::string("\"label\": \"go\"").size(),
+                    "\"label\": \"go\", \"quiescence_ms\": 250");
+        const std::optional<Net> changed = load(doc);
+        T_VERIFY(changed.has_value());
+        const NetDiff diff = diffNets(base(), *changed);
+        T_VERIFY(diff.graphCompatible());
+        T_COMPARE(diff.count(NetChange::Kind::TransitionChanged), std::size_t(1));
+        T_VERIFY(hasChange(diff, NetChange::Kind::TransitionChanged, "t", "quiescence global -> 250 ms"));
+        T_VERIFY(diff.hasSemanticAnnotationChange());
+    }
+
+    void frontierDepositChangeIsReportedAndCompatible()
+    {
+        std::string doc = kBase;
+        doc.insert(doc.find("\"markings\""), "\"strategy\": {\"frontier_deposit\": 2.5},\n  ");
+        const std::optional<Net> changed = load(doc);
+        T_VERIFY(changed.has_value());
+        const NetDiff diff = diffNets(base(), *changed);
+        T_VERIFY(diff.graphCompatible());
+        T_COMPARE(diff.count(NetChange::Kind::StrategyChanged), std::size_t(1));
+        T_VERIFY(hasChange(diff, NetChange::Kind::StrategyChanged, "strategy",
+                           "frontier deposit default -> 2.5"));
+        T_VERIFY(!diff.hasSemanticAnnotationChange());
     }
 
     void changeKindNamesAreMachineReadable()
@@ -318,6 +355,8 @@ int main()
     T_RUN(TstNetDiff, changeMarksAreReportedAndCompatible);  // DeepSeek V4.1 Flash
     T_RUN(TstNetDiff, incompleteMatchIsReportedAndCompatible);  // DeepSeek V4.1 Flash
     T_RUN(TstNetDiff, strategyChangeIsReportedAndCompatible);
+    T_RUN(TstNetDiff, localWaitChangeIsReportedAndCompatible);  // DeepSeek V4.1 Flash
+    T_RUN(TstNetDiff, frontierDepositChangeIsReportedAndCompatible);  // DeepSeek V4.1 Flash
     T_RUN(TstNetDiff, changeKindNamesAreMachineReadable);
     return T_SUMMARY();
 }

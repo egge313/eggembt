@@ -349,6 +349,14 @@ struct Transition {
     // pheromone history without changing its coverage.
     PheromoneRole pheromoneRole = PheromoneRole::Normal;
 
+    // DeepSeek V4.1 Flash: how long the tester must allow this transition to
+    // stay enabled before a silent SUT may be called quiescent (v0.2.5). 0
+    // keeps the campaign's global --quiescence timer. This is a local
+    // exception for one slow step, not a second campaign timer: the agent may
+    // still report quiescence at the global interval, and the tester holds
+    // that report until this transition's wait has elapsed.
+    std::uint32_t quiescenceMs = 0;
+
     // GLM-5.3-Flash: the transition itself is an error. When a step of it is
     // *certain* (the belief set knows exactly which transition fired), the
     // session reacts as if an error marking had been reached: the run fails,
@@ -541,6 +549,11 @@ inline bool parseErrorPriority(const std::string &text, ErrorPriority &out)
 struct Strategy {
     GoalPriority goals = GoalPriority::Balanced;
     ErrorPriority errors = ErrorPriority::Balanced;
+    // DeepSeek V4.1 Flash: the model's frontier deposit, when it depends on a
+    // particular pressure (v0.2.5). Unset keeps the campaign default (1.0);
+    // --unexplored-attraction overrides it. The value travels with the
+    // specification instead of the shell history.
+    std::optional<double> frontierDeposit;
 };
 
 struct Net {

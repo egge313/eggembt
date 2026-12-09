@@ -309,6 +309,12 @@ public:
     // specification returns !ok and teaches nothing.
     ReplayResult restorePheromones(const PersistedRun &run);
 
+    // DeepSeek V4.1 Flash: erase the pheromone a set of transitions taught
+    // (v0.2.5), after every restore and reuse has rebuilt the old teaching.
+    // This is the post-fix step: the graph and the coverage stay, but the
+    // path to and through the repaired site is re-learned instead of trusted.
+    AntColony::EraseResult erasePheromones(const std::vector<TransitionIndex> &transitions);
+
     RunReport runOnce(ISutPlugin &plugin);
     CampaignReport runCampaign(ISutPlugin &plugin);
 

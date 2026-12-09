@@ -174,6 +174,14 @@ void compareTransition(const Net &oldNet, const Net &newNet, const Transition &a
     if (a.unpredictable != b.unpredictable)
         details.push_back(std::string("unpredictable ") + (a.unpredictable ? "true" : "false") + " -> "
                           + (b.unpredictable ? "true" : "false"));
+    // DeepSeek V4.1 Flash: the local quiescence wait is a tuning difference,
+    // not a structural one (v0.2.5).
+    if (a.quiescenceMs != b.quiescenceMs) {
+        const auto wait = [](std::uint32_t ms) {
+            return ms == 0 ? std::string("global") : std::to_string(ms) + " ms";
+        };
+        details.push_back("quiescence " + wait(a.quiescenceMs) + " -> " + wait(b.quiescenceMs));
+    }
     if (a.pheromoneRole != b.pheromoneRole)
         details.push_back(std::string("pheromone role ") + toString(a.pheromoneRole) + " -> "
                           + toString(b.pheromoneRole));
@@ -418,12 +426,23 @@ NetDiff diffNets(const Net &oldNet, const Net &newNet)
                        diff.changes);
 
     // --- strategy and metadata ----------------------------------------------------------------
-    if (oldNet.strategy.goals != newNet.strategy.goals || oldNet.strategy.errors != newNet.strategy.errors) {
-        diff.changes.push_back({NetChange::Kind::StrategyChanged, "strategy",
-                                std::string("goals ") + toString(oldNet.strategy.goals) + " -> "
-                                    + toString(newNet.strategy.goals) + "; errors "
-                                    + toString(oldNet.strategy.errors) + " -> "
-                                    + toString(newNet.strategy.errors)});
+    if (oldNet.strategy.goals != newNet.strategy.goals || oldNet.strategy.errors != newNet.strategy.errors
+        || oldNet.strategy.frontierDeposit != newNet.strategy.frontierDeposit) {
+        const auto deposit = [](const std::optional<double> &value) {
+            if (!value)
+                return std::string("default");
+            std::ostringstream text;
+            text << *value;
+            return text.str();
+        };
+        std::string detail = std::string("goals ") + toString(oldNet.strategy.goals) + " -> "
+                             + toString(newNet.strategy.goals) + "; errors "
+                             + toString(oldNet.strategy.errors) + " -> "
+                             + toString(newNet.strategy.errors);
+        if (oldNet.strategy.frontierDeposit != newNet.strategy.frontierDeposit)
+            detail += "; frontier deposit " + deposit(oldNet.strategy.frontierDeposit) + " -> "
+                      + deposit(newNet.strategy.frontierDeposit);
+        diff.changes.push_back({NetChange::Kind::StrategyChanged, "strategy", std::move(detail)});
     }
     const auto metadata = [&](const char *key, const std::string &a, const std::string &b) {
         if (a != b)
