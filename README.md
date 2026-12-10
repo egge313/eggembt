@@ -104,8 +104,9 @@ coverage; `eggembt help` lists them.
   livelock, POTS, and PNML input).  `examples/agents/` holds C++ systems
   under test, and `examples/gdb/` the debugger demo.
 - `contrib/` — contributed models and agents: the file-server locks, the
-  32,252-state long-running pipeline with its campaign log, and the runnable
-  T-suffix fork benchmark (`t-suffix-fork.json` and its agent).  That
+  32,252-state long-running pipeline with its campaign log, the readers-writers
+  lock with its buggy/fixed agent, and the runnable T-suffix fork benchmark
+  (`t-suffix-fork.json` and its agent).  That
   benchmark is the runnable, 208-place reduction of the 1,008-state
   benchmark in `tests/tst_pheromone.cpp`; its 410 edges are fewer than the
   paper table's 2,010, so compare the qualitative result, not the absolute
@@ -142,7 +143,7 @@ The three commands under Quick start are enough for a working build.
 `cmake --install build --prefix "$HOME/.local"` installs `eggembt`,
 `ref-agent`, and, on POSIX, `gdb-agent`; `INSTALL.md` has the details,
 including the optional MariaDB and gdb dependencies.  The product version is
-`v0.2.5`.
+`v0.2.6`.
 
 ## Documentation map
 

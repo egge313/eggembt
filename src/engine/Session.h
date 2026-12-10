@@ -208,7 +208,7 @@ struct SessionConfig {
         std::size_t total = 0;
     };
 
-    std::chrono::milliseconds poll{20};                  // how long to wait for events per loop
+    std::chrono::milliseconds poll{20};                  // longest idle wait for events per loop
     std::chrono::milliseconds idleTimeout{10000};        // no event while waiting: abort (0: never)
     std::chrono::milliseconds stimulusAckTimeout{5000};  // an input never reported back: abort (0: never)
 

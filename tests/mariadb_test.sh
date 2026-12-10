@@ -145,6 +145,26 @@ cmp -s "$TMP/report-transitions.arr" "$TMP/log-transitions.arr" \
 [ "$(sql "SELECT SUM(end_measured) FROM eggembt_test.eggembt_transitions WHERE log_name='runs'")" -ge 1 ] \
     || fail "no end-to-end interval was stored"
 
+begin database-window
+# DeepSeek V4.1 Flash: v0.2.6 TODO.md item 2 -- the transition table can be
+# cut to a session-start window. The database path joins the session rows,
+# and its console/JSON note must agree with the file path.
+run 0 "$EGGEMBT" logs "$URL1" --transitions --since 2020-01-01 --until 2099-12-31 \
+    --json "$TMP/window.json" --no-color
+has "Transition window" && has "of" && has "runs"
+grep -q '"transition_window":' "$TMP/window.json" \
+    || fail "the database statistics JSON lacks the window"
+grep -q '"undated":0' "$TMP/window.json" \
+    || fail "a current database run was treated as undated"
+run 0 "$EGGEMBT" logs "$URL1" --transitions --until 2020-01-01 --no-color
+has "outside"
+run 0 "$EGGEMBT" report "$MODEL" --log "$URL1" --transitions --until 2020-01-01 --no-color
+has "outside"
+run 2 "$EGGEMBT" logs "$URL1" --transitions --since 2020-02-31 --no-color
+has "invalid date"
+run 2 "$EGGEMBT" logs "$URL1" --since 2020-01-01 --no-color
+has "need --transitions"
+
 begin database-continues
 # A second session restores the earlier runs before appending; the display
 # name never carries a password.

@@ -166,7 +166,7 @@ the suggester's score, Section~\ref{sec:algorithms} restates the procedures as
 pseudo-code, Section~\ref{sec:application} revisits the campaigns recorded in
 the engineering record, Section~\ref{sec:strategy} collects the decisions that
 remain with the test architect, Section~\ref{sec:semantics} compares the
-tool with the ioco theory of conformance testing and names what a
+tool with the {\bf ioco} theory of conformance testing and names what a
 conformance mode would still need, and Section~\ref{sec:implementation} maps
 symbols to the implementation.  Section~\ref{sec:ai-assistant} reflects on the
 collaboration between the human test manager and the AI assistant that
@@ -1696,17 +1696,22 @@ pair.  The pair keeps its catastrophe repel while the walks flood the
 neighbourhood.  The result is about 2.9 times the coverage for the same run
 budget, at about 2.6 times the wall-clock time.
 
-The same benchmark measures the cost of a marker that removes a step from
-the pheromone history.  Marking the five-step corridor as a prelude leaves
-the state space, the oracle, and the coverage untouched, but suppresses the
-corridor's deposits and pair entries.  With four runs of 200 events and
-seeds 1--3, the normal corridor gives two crashes, two long runs, and 394
-covered edges; the prelude corridor gives three crashes, one long run, and
-201 edges, which is the edge-only outcome.  The pair key is the marking
-together with the recent trace, and the corridor steps are the prefix under
-which the fork's two routes differ.  A step can be boilerplate to the SUT
-and still be part of the history on which the decision depends; the marker
-is a claim about both.
+The same benchmark measures a marker that removes a step from the pheromone
+history.  Marking the five-step corridor as a prelude leaves the state space,
+the oracle, and the coverage untouched, but suppresses the corridor's
+deposits and pair entries.  With four runs of 200 events and seeds 1--3, both
+the normal and the prelude corridor give two crashes, two long runs, and 394
+covered edges.  The marker does not weaken the pair layer here: a run's trace
+is reset at its start, so the corridor contributes no prefix to the key, and
+the deciding step itself---\texttt{mine} or \texttt{safe2}---still separates
+the two routes.  A prelude is therefore the right lever when the setup is
+boilerplate to the decision; it is not a way to make a run forget the step
+that decides.  Used together, T-suffix 4 keeps the deciding step in the pair
+key and the prelude keeps the boilerplate out; that is the combination the
+benchmark supports.  An earlier measurement collapsed to 201 edges because
+the trace survived across run boundaries, so the catastrophe pair was
+deposited under a key that the next run never looked up.  The per-run reset
+removes that fault.
 
 The same fork is shipped as a runnable contribution,
 \texttt{contrib/t-suffix-fork.json} with its agent in
@@ -1983,9 +1988,12 @@ fixed wall time.
 The throughput controls separate this effect from waiting.  \texttt{-{}-poll 1}
 completes 154 runs instead of 136 in the same 480 seconds, 13\% more, and
 reaches 4{,}470 markings and 4{,}925 edges.  Through 134 runs its per-run
-sequence is identical to vanilla; the gain is the shorter wait for events, not
-a different choice.  The default remains 20ms because a 1ms poll busy-waits
-and the gain depends on the agent and the machine.  The solo 480-second
+sequence is identical to vanilla.  The wait itself is event-driven: an event
+pushed by the agent wakes the loop at once, so the timeout is only the longest
+idle stretch between the loop's own timer checks.  The gain is the shorter
+idle wait, not a different choice.  The default remains 20ms because a 1ms
+timeout adds wake-ups while the SUT is silent, and the gain depends on the
+agent and the machine.  The solo 480-second
 campaign completes 185 runs and reaches 5{,}119 markings and 5{,}667 edges,
 36\% more runs and 25\% more coverage than the paired vanilla campaign.  At
 equal full runs the paired, poll, and solo campaigns are identical; the
@@ -2481,7 +2489,11 @@ total, minimum, and maximum of the event interval that carried each visit.
 \texttt{eggembt logs URL -{}-transitions} prints the same sums without SQL, and
 \texttt{eggembt report MODEL -{}-log FILE -{}-transitions} aggregates the file
 log's own \texttt{timings}, so a project without a database gets the same
-table.  The interval is measured between the event that last moved the SUT
+table.  Both views take \texttt{-{}-since} and \texttt{-{}-until}; the window
+selects whole attempts by the UTC start on the session line, because a run
+record has no timestamp of its own.  A date names a whole day, and an
+undated log is excluded and counted rather than silently included.  The
+interval is measured between the event that last moved the SUT
 and the event that identified the step, so it includes transport, scheduling,
 and timer grain.  It is an upper bound on firing time, not a profiler sample.
 A visit credited without an event clock (a settle, a replay, the first event
@@ -2642,54 +2654,62 @@ the main levers and the risk each one carries.
 \small
 \begin{tabular}{@{}p{0.30\linewidth}p{0.33\linewidth}p{0.29\linewidth}@{}}
 \toprule
-lever & what it changes & the risk \\
+Lever & What it changed & Risks and costs \\
 \midrule
 \texttt{-{}-evaporation-attract}, \texttt{-{}-evaporation-repel} &
-fraction of each channel lost per aging step &
-a low rate keeps a stale or wrong lesson as faithfully as a good one \\
+The fraction of pheromone each channel loses per aging step. &
+A low rate keeps a stale or wrong lesson as faithfully as a good one. \\
+\addlinespace
 \texttt{-{}-evaporate-between-runs} &
-when the aging happens, not whether the ants walk &
-a wrong lesson laid early steers a whole long run \\
+The aging happens between runs, not after the ants' walk. &
+A wrong lesson laid early steers a whole long run. \\
+\addlinespace
 \texttt{-{}-tsuffix} &
-the (marking, T-suffix) pair context &
-a longer suffix is more exact, so it repeats less; more memory \\
+The (marking, T-suffix) pair context, adding trace information. &
+A longer suffix is more exact, so it repeats less; costs more memory. \\
+\addlinespace
 \texttt{-{}-unexplored-attraction} &
-the deposit on the unresolved frontier; the model's
-\texttt{strategy.frontier\_deposit} is the default &
-too high a value starves targets and errors \\
+The deposit on the unresolved frontier; the model's
+\texttt{strategy.frontier\_deposit} is the default. &
+Too high a value starves targets and errors, \\
+\addlinespace
 \texttt{-{}-goal-priority}, \texttt{-{}-error-priority} &
-which goal wins, and how much risk is accepted &
-coverage bought with crashes, or targets bought with coverage \\
+Which goal wins or how much risk is accepted &
+Coverage bought with crashes, or targets bought with coverage. \\
+\addlinespace
 \texttt{-{}-crash-level}, \texttt{-{}-crash-attempts} &
-when a crash prediction is settled &
-certainty costs runs; an early verdict can be wrong \\
+When a crash prediction is settled. &
+Certainty costs runs; an early verdict can be wrong. \\
+\addlinespace
 \texttt{-{}-max-runs}, \texttt{-{}-max-events}, \texttt{-{}-budget} &
-how much campaign there is &
-``complete'' means less when the budget is small \\
+Define the boundaries for the extent of the campaign. &
+``Complete'' or even good enough testing may be unattainable with a tight campaign. \\
+\addlinespace
 \texttt{-{}-poll} &
-how quickly the agent sees an event &
-lower values fit more runs into a budget, at a CPU cost \\
+The longest idle wait for events per loop; an arriving event wakes it at once. &
+A lower value rechecks the loop's own timers sooner, at the cost of more timeout wake-ups. \\
+\addlinespace
 \texttt{-{}-seed}, \texttt{-{}-ant-seed} &
-the tie-breaks and the ants' walks &
-a different seed is a different campaign, not a rerun \\
+Solve the tie-breaks and the ants' walks. &
+A different seed is a different campaign, not a rerun. \\
 \bottomrule
 \end{tabular}
 \caption{The main tuning levers and the failure mode each one can create.}
 \label{tab:levers}
 \end{table}
 
-Two consequences follow.  First, change one lever at a time: a rate change
+There are two consequences.  First, change one lever at a time: a rate change
 and a schedule change together cannot be attributed to either.  Second, a
 lever that helps one model can hurt another, because the model's shape is
 what the lever interacts with---the distance from a deposit to the next
 decision, the repetition of a trace prefix, the cost of a wrong lesson.
 The prelude marker is the sharpest example.  On the fork benchmark of
 Section~\ref{sec:application}, marking the five-step corridor as a prelude
-gives three crashes, one long run, and 201 covered edges, against two
-crashes, two long runs, and 394 edges with the corridor normal (four runs
-of 200 events, seeds 1--3): the campaign collapses to the edge-only
-outcome, because the corridor steps are the prefix under which the pair
-layer distinguishes the two routes.
+gives the same two crashes, two long runs, and 394 covered edges as the
+normal corridor (four runs of 200 events, seeds 1--3).  The marker changes
+what the colony learns from the setup, not whether the pair layer can
+distinguish the routes: the trace is reset at every run, and the deciding
+step remains in it.
 
 \subsection{Retention is not learning}
 
@@ -2712,15 +2732,19 @@ retention, because one run costs one aging step, but it keeps a wrong
 lesson for the whole run, and at equal runs it was about $10\%$ behind the
 per-suggestion default on the repair-heavy long-running model.
 
-The right comparison is therefore between the interval from the deposit to
-the decision and the expected lifetime of the lesson, not between two rate
-values in isolation.  If neither can be estimated, keep the default and use
-the T-suffix and the prelude markers to say what the lesson is about.  When
-pheromone is restored from an older campaign, bound its life explicitly:
-\texttt{-{}-restored-pheromones}, \texttt{-{}-evaporate-restored-pheromones},
-and \texttt{-{}-merge-good-only} or \texttt{-{}-merge-bad-only}.  The
-comparison command says whether the old graph is still compatible; it does
-not say whether the old lesson is still true.
+The right comparison is therefore between the interval from the
+deposit to the decision and the expected lifetime of the lesson, not
+between two rate values in isolation.  If neither can be estimated,
+keep the default and use the T-suffix and the prelude markers to say
+what the lesson is about.  When pheromone is restored from an older
+campaign, there are ways to reenact its previous experiences
+explicitly: \texttt{-{}-restored-pheromones},
+\texttt{-{}-evaporate-restored-pheromones}, and
+\texttt{-{}-merge-good-only} or \texttt{-{}-merge-bad-only}.  The
+comparison command says whether the old graph is still compatible; it
+does not say whether the old lesson is still true. Of course, even if
+the old pheromones are misleading, evaporation in the new runs will
+take care of correction.
 
 A merge also keeps the way to a repaired site, which is often the one lesson
 the fix invalidates.  \texttt{-{}-erase-pheromone TRANSITION} (repeatable) is
@@ -2737,14 +2761,14 @@ cannot tell whether the new SUT still behaves as the fix claims.
 The structural fingerprint is not a semantic judgement.  When the graph is
 unchanged but a label, kind, or annotation moved, \texttt{diff} prints a
 semantic-review caution and the JSON carries
-\texttt{semantic\_review\_required}.  Read it before a merge: the replay
+\texttt{semantic\_review\_required}.  It should be read before a merge: the replay
 guard notices only the moved labels that an old run actually observed, and
 the fingerprint cannot see what a label means in the SUT.
 
 \subsection{Campaign boundary conditions}
 
-A campaign is an experiment with a boundary.  \texttt{-{}-budget} stops it
-wherever the clock says, \texttt{-{}-max-runs} and \texttt{-{}-max-events} stop
+A campaign is constrained with its boundaries.  \texttt{-{}-budget} stops it
+when the wall-clock timer matures, \texttt{-{}-max-runs} and \texttt{-{}-max-events} stop
 it at a count, and \texttt{-{}-max-states} stops the graph from growing past a
 limit.  The stop reason is part of the result: ``run limit reached'' and
 ``time budget reached'' are not the same campaign as ``coverage complete'',
@@ -2760,28 +2784,30 @@ wall time is therefore not a comparison of the tools; it is a comparison of
 the machines.  Compare at equal runs, or record the budget, the load, and
 the stop reason with every result.
 
-CPU availability also changes what \texttt{-{}-poll} means.  Lowering it
-makes the agent react sooner, so a fixed budget fits more runs: at 480
-seconds, \texttt{-{}-poll 1} gave 154 runs and 4{,}470 markings with 4{,}925
-edges, against 136 runs and 4{,}096 markings with 4{,}497 edges at the
-default, at a higher CPU cost.  That is a throughput trade, not a better
-test; the extra runs are the same kind of runs.  A test machine that is also
-doing something else may prefer the default and a larger budget.
+CPU availability also changes what \texttt{-{}-poll} means.  The wait is
+event-driven, so an arriving event is not delayed by the timeout; lowering
+the timeout shortens the silent stretches between the loop's own timer
+checks.  At 480 seconds, \texttt{-{}-poll 1} gave 154 runs and 4{,}470
+markings with 4{,}925 edges, against 136 runs and 4{,}096 markings with
+4{,}497 edges at the default.  The extra runs followed the same per-run path.
+That is a throughput trade, not a better test, and the lower value costs
+timeout wake-ups, not a busy loop.  A test machine that is also doing
+something else may prefer the default and a larger budget.
 
-Two boundaries are not performance knobs at all.  \texttt{-{}-quiescence},
-\texttt{-{}-ack-timeout}, and \texttt{-{}-idle-timeout} decide when the oracle
-calls the SUT silent or stuck, and \texttt{-{}-livelock-timeout} defines the
-window in which a repeated output is a livelock.  Lowering them to make a
-run finish converts a slow answer into a false one.  They belong to the
-oracle and must be calibrated against the real SUT before a campaign that
-ends on them is trusted.
+Two other boundaries are not performance controls in any sense.
+\texttt{-{}-quiescence}, \texttt{-{}-ack-timeout}, and
+\texttt{-{}-idle-timeout} decide when the oracle calls the SUT silent or
+stuck; \texttt{-{}-livelock-timeout} defines the window in which a repeated
+output is a livelock.  Lowering them to make a run finish converts a slow
+answer into a false one.  They belong to the oracle and must be calibrated
+against the real SUT before a campaign that ends on them can be trusted.
 
 The global timer is not the only wait.  A model can declare
 \texttt{"quiescence\_ms"} on a transition, or the command line can set
 \texttt{-{}-transition-quiescence TRANSITION=MS} (repeatable).  While that
 transition is enabled in some believed state, the Session holds the SUT's
 quiescence report until the local wait has passed since the last event; a
-real event cancels the held report.  This is calibration for a known-slow
+real event cancels the held report.  This is a fine tune calibration for a known slow
 step, not a way to finish a run: it delays the oracle only where the model
 says silence is plausible, and a step that never answers still ends as
 quiescence.  The campaign report lists the effective waits, and the JSON
@@ -2801,8 +2827,8 @@ from its raw per-visit records; the database backend reads the stored run
 JSON, because the aggregate row keeps only one value per run.  A long tail
 can be a scheduler artifact, and a stable median can still hide a rare hang,
 so the numbers are calibration evidence, not a verdict.  They answer a
-different question from the mean: not ``how fast is this step on average?''
-but ``how often is it slower than the campaign expects?''.
+different question from the mean: not really how fast is this particular step on average 
+but rather how often the step is slower than the campaign expectation.
 
 \subsection{The software process decides the tuning}
 
@@ -2833,21 +2859,27 @@ even against the same model.
         seeds, the stop reason, and the campaign log.  The parameters are
         part of the result, because a different rate or schedule is a
         different experiment.
+  \item \emph{Occasional exploratory testing.}  The goal is to find something unexpected:
+        Run a long campaign or set of campaigns with unusual parameters and untried seeds. 
+        Surprisingly this approach  often leads to unexpected errors, which will then be
+        objects of the more disciplined sides of the software process. Some detected errors
+        may lead to adopting the particular run or campaign into the mainstream testing.
 \end{itemize}
 
 The process also decides how much a difference is worth.  In a quick
-check, a single crash is a lead; in a release gate, a single crash is a
-failure that needs a stated cause.  Tuning can move the boundary between
-those readings only by changing what was tested, not by changing what a
-crash means.
+check, a single crash is a lead, a starting point; at a release gate, a single crash is
+a failure that needs a stated cause, an examination, and a decision if
+it is a show stopper. Tuning can move the boundary between 
+any test results only by changing what is being tested, not by changing what a
+crash or error means.
 
 \subsection{What a finite campaign can claim}
 
 The frame for all of this is the size of the real system.  In a real-world
 case, the state space of the system is most often very large or infinite.
 Therefore we can only expect to cover a small part of the state space in
-testing.  The model's reachability graph is finite because the model
-abstracts: it has the places, bounds, and initial markings the
+testing.  The model's reachability graph is finite because the model is an 
+abstraction: it has the places, bounds, and initial markings the
 specification writer declared, and the campaign explores it lazily up to
 \texttt{-{}-max-states}.  The SUT's state space need not be finite, and the
 model is not the SUT.  A campaign is therefore always a sample.
@@ -2866,7 +2898,7 @@ the first kind of fact likely and the second kind honest.
 \subsection{A tuning procedure}
 
 \begin{enumerate}[leftmargin=2.2em]
-  \item State the test question and the decision it informs.  Write down
+  \item State the test hypothesis and the decision it informs.  Write down
         what a finding would change.
   \item Fix the model, and run \texttt{check} and \texttt{explore} before
         tuning anything.  A parameter cannot repair a wrong model.
@@ -2886,7 +2918,7 @@ the first kind of fact likely and the second kind honest.
         pipeline, add \texttt{-{}-require-identical} when an unreviewed
         specification edit must be rejected.
   \item Put the final parameters in the campaign log with the versions.  A
-        result without them is an anecdote.
+        result without them is merely an anecdote.
 \end{enumerate}
 
 \section{The semantics of testing: conformance, quiescence, and ioco}\label{sec:semantics}
@@ -2913,7 +2945,7 @@ that trace.  It has not proved that the SUT conforms to the model, and it has
 not proved that the next trace will be clean.
 
 The distinction matters because the tool's exit code mixes two kinds of
-statement.  A deviation is a definite inconsistency under the assumptions
+statements.  A \emph{deviation} is a definite inconsistency under the assumptions
 below.  A \texttt{quiescence} outcome is a test-purpose failure: the SUT was
 silent at an ordinary model dead end, and the campaign treats that dead end as
 a fault unless a target marking declares it legitimate.  An
@@ -2972,12 +3004,12 @@ output the implementation can produce must be one that the specification
 permits, and if the implementation can be quiescent then the specification
 must permit quiescence, too.  The implementation may be more deterministic than
 the specification, and it may refuse an output that the specification allows;
-ioco does not require every allowed output to occur.  It does require that no
+{\bf ioco} does not require every allowed output to occur.  It does require that no
 forbidden output and no forbidden quiescence occurs.  The relation is
 one-sided in that sense, and that is why a test can fail on an observation but
 cannot pass on the absence of one.
 
-Test generation from ioco builds a test case as a tree of inputs and observed
+Test generation from {\bf ioco} builds a test case as a tree of inputs and observed
 outputs, with a quiescence observation at the leaves, and assigns verdicts to
 the leaves.  For a finite specification and an input-enabled implementation,
 the canonical test suite is sound and exhaustive under the test hypothesis
@@ -3016,7 +3048,7 @@ uses, and no visible action is lost; (A2) a quiescence report means that no
 output or internal action occurred before the timer; (A3) the run started in
 the model's chosen initial marking; and (A4) the belief closure matches the
 net's silent closure.  If a run ends in \texttt{deviation}, then the SUT is not
-ioco-conformant to the net read as an IOTS.
+{\bf ioco}-conformant to the net read as an IOTS.
 \end{proposition}
 
 \begin{proof}[Proof sketch]
@@ -3025,7 +3057,7 @@ output set: either an output $b$ that is enabled in no state of $B$, or a
 quiescence report when no state of $B$ is quiet.  Under A1--A4, $B$ is
 $p\after\sigma$ for the recorded trace $\sigma$, so the observation is an
 output in $i\after\sigma$ that is not in $\out(p\after\sigma)$.  That is
-exactly the inclusion violation of the ioco definition.
+exactly the inclusion violation of the {\bf ioco} definition.
 \end{proof}
 
 The proposition is deliberately conditional.  A wrong label mapping, a lost
@@ -3036,10 +3068,10 @@ are not checked by the code; they are the price of a black-box observation.
 
 The converse is not true.  A \texttt{quiescence} outcome at an ordinary model
 dead end is not a deviation, because $\delta$ is in the specification's output
-set there; ioco would accept the observation.  The run still exits 1 because
+set there; {\bf ioco} would accept the observation.  The run still exits 1 because
 the campaign's test purpose treats an unintended dead end as a fault.  The same
 gap appears at \texttt{error\_reached}: an error marking is a declared hazard,
-not an ioco violation.  And a \texttt{completed} run is not a pass certificate;
+not an {\bf ioco} violation.  And a \texttt{completed} run is not a pass certificate;
 it is one sampled suspension trace on which no violation was seen.
 
 \subsection{Where the two theories part company}
@@ -3048,43 +3080,43 @@ it is one sampled suspension trace on which no violation was seen.
 \small
 \begin{tabular}{@{}p{0.44\textwidth}p{0.44\textwidth}@{}}
 \toprule
-ioco & \texttt{eggembt} \\
+{\bf ioco} & \texttt{eggembt} \\
 \midrule
-a conformance relation between an implementation and a specification &
-a coverage-guided fault hunt against a Petri-net oracle with test purposes \\
+A conformance relation between an implementation and a specification. &
+A coverage-guided fault hunt against a Petri-net oracle with test purposes \\
 \addlinespace
-one initial state, inputs and outputs, silent $\tau$ & 
-several named initial markings, controllable/observable/internal transitions, labels \\
+One initial state, inputs and outputs, silent $\tau$. & 
+Several named initial markings, controllable/observable/internal transitions, and labels. \\
 \addlinespace
-quantifies over all suspension traces of the specification &
-samples suspension traces with a stochastic campaign \\
+Quantifies over all suspension traces of the specification. &
+Samples suspension traces with a stochastic campaign. \\
 \addlinespace
-canonical test generation, sound and exhaustive under a test hypothesis &
-ant-colony search, heuristic and seed-dependent, with no completeness claim \\
+Canonical test generation, sound and exhaustive under a test hypothesis. &
+Ant-colony search, heuristic and seed-dependent, with no completeness claim. \\
 \addlinespace
-assumes an input-enabled implementation &
-does not check input-enabledness; a refused input becomes an abort or a timeout \\
+Assumes an input-enabled implementation. &
+Does not check input-enabledness; a refused input becomes an abort or a timeout. \\
 \addlinespace
-$\delta$ is an output of the suspension automaton &
-quiescence is a timer observation that narrows the belief \\
+$\delta$ is an output of the suspension automaton. &
+Quiescence is a timer observation that narrows the belief. \\
 \addlinespace
-nondeterminism is a set of states after a trace &
-nondeterminism is a belief set; definite coverage is stronger than ioco \\
+Nondeterminism is a set of states after a trace. &
+Nondeterminism is a belief set; definite coverage is stronger than {\bf ioco}. \\
 \addlinespace
-pass, fail, and inconclusive verdicts per test case &
-run outcomes and process exit codes; targets and errors add policy \\
+Pass, fail, and inconclusive verdicts per test case. &
+Run outcomes and process exit codes; targets and errors add policy. \\
 \addlinespace
-no targets, errors, or milestones &
-targets, errors, and milestones are first-class annotations \\
+No targets, errors, or milestones. &
+Targets, errors, and milestones are first-class annotations. \\
 \addlinespace
-untimed, data-free labels in the basic theory &
-untimed, data-free labels too; command hooks are external oracles \\
+Untimed, data-free labels in the basic theory. &
+Untimed, data-free labels too; command hooks are external oracles. \\
 \bottomrule
 \end{tabular}
 \end{center}
 
-The table is not a scorecard.  The two theories answer different questions.
-ioco asks whether every behaviour of the implementation is allowed by the
+The table is not a scorecard.  The two theories provide answers to different questions.
+{\bf ioco} asks whether every behaviour of the implementation is allowed by the
 specification.  \texttt{eggembt} asks how much of a declared graph can be
 exercised, which hazards can be reached, and what evidence a campaign can
 produce.  A conformance checker with no test selection is impractical on a
@@ -3117,11 +3149,11 @@ work, not as defects hidden behind the word ``testing''.
         checked for input-enabledness, and a refused input is not a
         conformance verdict.  It surfaces as a missing acknowledgement, a
         fault, or a timeout, which the tool classifies as infrastructure.  An
-        ioco test suite would treat the refusal as part of the observation.
+        {\bf ioco} test suite would treat the refusal as part of the observation.
   \item \emph{Quiescence as a timed observation.}  $\delta$ is approximated by
         a wall-clock timer.  There is no adaptive or calibrated timer, no
         distinction between a slow output and a quiescent state, and no timed
-        ioco.  A premature timer can manufacture a deviation; a late timer can
+        {\bf ioco}.  A premature timer can manufacture a deviation; a late timer can
         hide one.
   \item \emph{Divergence and fairness.}  A livelock is found statically in the
         graph or heuristically at run time with a timeout and a minimum event
@@ -3169,7 +3201,7 @@ add a second, more disciplined layer beside it.
         layer would need to distinguish a refusal from an infrastructure
         failure.
   \item Calibrate quiescence and state the timed assumption.  A measured
-        worst-case response time, a per-label timer, or a timed-ioco extension
+        worst-case response time, a per-label timer, or a timed-{\bf ioco} extension
         would be needed before $\delta$ could be trusted under load.
   \item Add a fault model and a mutation benchmark.  Without one, the tool
         cannot say which faults the test suite would catch.  A small set of
@@ -3192,7 +3224,7 @@ extensions exist.
 
 The absence of a conformance verdict is not a reason to discard the tool.  A
 conformance suite and a fault hunt optimize different things.  The canonical
-tester can be exponentially large, and a full ioco suite on a ten-thousand-state
+tester can be exponentially large, and a full {\bf ioco} suite on a ten-thousand-state
 graph is not a practical daily instrument.  The campaign explores the graph,
 prices the hazards, seeks the declared targets, reproduces crashes, and leaves
 a replayable record.  Its deviations are sound witnesses under the assumptions
@@ -3200,32 +3232,34 @@ above; its completed runs are samples, not certificates.  That is a useful
 position in a software process, as long as the report says which of the two it
 is.
 
-The publication's own results support the distinction.  The fork benchmark
+Our results in this report support the distinction.  The fork benchmark
 shows that a coverage-guided colony can learn a route that a single edge
 channel cannot; the ATM campaign shows that targets, errors, post-mortems, and
 ambiguity can coexist in one model; the run-length experiment shows that the
 search is stochastic and that a single seed is not a result.  None of those
 experiments is a conformance proof.  They are evidence that the sampling
 strategy finds behaviour worth investigating.  A conformance mode would make
-the verdict sharper; it would not make the search unnecessary.
+the verdict sharper, and it would not make the search unnecessary.
 
 
 
 \subsection{The debugger agent and the database backend}
 
-The formal model above does not depend on how the tester sees an event, so
-two engineering surfaces added after the definitions only need to be placed
-with respect to it.  The \texttt{gdb-agent} maps a model label to one or more
-gdb breakpoint locations.  A breakpoint stop is the observation, a signal
-stop is a death, and the post-mortem reads the stack and writes a core file.
-At a breakpoint the agent may also run a sequence of gdb commands.  The
-commands see the stopped inferior, so they can inspect or modify its
-variables, and their console output is recorded as a free-text \emph{note}
-beside the observed event in the run log.  The note is evidence, not
-semantics: the tracker ignores it when it updates the belief, the coverage,
-or the verdict.  Several locations may name one label; a location that does
-not resolve is a warning when another location for that label did, which
-accommodates an optimiser that keeps a function and a source line apart.
+The formal model above does not depend on how the tester sees an
+event, so two engineering surfaces added after the definitions only
+need to be placed with respect to it. GDB is a well-known
+debugger. The \texttt{gdb-agent} maps a model label to one or more gdb
+breakpoint locations.  A breakpoint stop is the observation, a signal
+stop is a death, and the post-mortem reads the stack and writes a core
+file.  At a breakpoint the agent may also run a sequence of gdb
+commands.  The commands see the stopped inferior process and they can inspect
+or modify its variables, and their console output is recorded as a
+free-text \emph{note} beside the observed event in the run log.  The
+note is evidence, not semantics: the tracker ignores it when it
+updates the belief, the coverage, or the verdict.  Several locations
+may name one label; a location that does not resolve is a warning when
+another location for that label did, which accommodates an optimiser
+that keeps a function and a source line apart.
 
 The run log may live in MariaDB instead of a file.  The schema stores one row
 per named log and one row per run, with the full run JSON beside the
@@ -3275,7 +3309,7 @@ idea of employing ant colony optimization instead.
 A year ago I became a pensioneer, and wrote up a list of things I
 still wanted to do. This project was the second on the list. I
 estimated the time required to build \texttt{eggembt} as two years; I
-knew I could concentrate on programming mere two hours a day perhaps,
+knew I could concentrate on programming for mere two hours a day,
 and that would be on a good day. It felt a wee bit desperate and
 improbable. As it happens, the idea of using artificial intelligence
 came up. I wrote in a Claude prompt, {\em "Write a program, which uses
@@ -3293,7 +3327,7 @@ unintended, contributions to my individual process.
 \section{Having an AI agent as one's assistant test engineer}\label{sec:ai-assistant}
 
 By now it is obvious that any kind of testing will not be run by
-humans only. We somehow feel this section is becoming more important than the
+humans only. We somehow feel this section is of more importance than the
 relatively technical content in the rest of the report. Artificial
 intelligence is becoming a major factor on the planet, and we need to
 learn to cope with the change. We have to understand what AI can do
@@ -3301,18 +3335,23 @@ and where human awareness is a necessity.
 
 \subsection{The test manager's view}
 
-A significant part of my working life was on the testing side of the table.  The
-work I value is not the typing of a test script; it is the decision about what
-deserves to be tested, which observation counts as evidence, and when the
-evidence is strong enough to stop.  A test manager owns that judgement.  The
-tools may change, but the responsibility does not.
+A significant part of my working life was on the testing side of the
+table.  The work I value is not the typing of a test script; it is the
+decision about what deserves to be tested, which observations count as
+evidence, and when the evidence is strong enough to stop testing.  The
+test manager owns that judgement.  The tools may change, but the
+responsibility does not. Test managers suffer from a condition best
+described as \emph{nagging suspicion}, for which there is no known
+cure.
 
-The assistant in this project was not a code-completion feature.  It could
-read the models, write the campaign runner and the agents, execute the test
-suite, inspect the run logs, and draft the documentation.  That changes the
-mechanics of the work considerably.  A question that used to cost a day of
-programming and another day of waiting could be answered by a campaign that
-was started before lunch.  It was not typing that became the bottleneck, but reviewing.
+In this project, the \emph{AI assistant test engineer} was not a
+code-completion feature.  It could read the models, write the campaign
+runner and the agents, execute the test suite, inspect the run logs,
+and draft the documentation.  That changes the mechanics of the work
+considerably.  A question that used to cost a day of programming and
+another day of waiting could be answered by a campaign that was
+started before lunch.  It was not typing that became the bottleneck,
+but reviewing.
 
 The long-running pipeline of Section~\ref{sec:long-running-scale} is
 the example I keep returning to.  The model has 137 places, 138
@@ -3384,6 +3423,8 @@ breed of artificial intelligence.
 
 \subsection{The AI's view}
 
+\[ Written by an AI. \]
+
 I am the assistant.  I do not see the system under test in the room, and I do
 not carry the manager's memory of the last release.  I see a model, a command
 line, a stream of events, and a log.  An agent, in the sense used here, is not
@@ -3449,17 +3490,17 @@ still be run for humans, and judged by them.
 We strongly believe it would make sense to further enhance the
 capabilities of artificial intelligence by locally generating
 historical data about the testing process and techniques for the AI,
-and assimilate the data to the model. Here we emphasize the word
-locally because of data protection. A generally useful dataset could be achieved
+and assimilating the data to the model. Here we emphasize the word
+locally because of data protection. A generally useful dataset could also be achieved
 by providing the historical data in a public, open source, or academic
 context.
 
 \section{Conclusion}
 
-We have given a compact mathematical account of the two layers that
-make \texttt{eggembt} more than a random walk: a typed, weighted,
+We have given a mathematical account of the two layers that
+make \texttt{eggembt} more than a random walk: (1) a typed, weighted,
 bounded Petri net with target annotations, and a lazily explored
-reachability graph; and an ant colony whose edge weights combine
+reachability graph; and (2) an ant colony whose edge weights combine
 attractive pheromone, repellent pheromone, detection of off-target
 regions, novelty, and an optional trace-suffix memory.  The suggester
 turns the colony's learned, i.e. traversed, channels into a one-step
@@ -3468,18 +3509,19 @@ next test step or wait for an event from the system under test.  The
 definitions are deliberately small enough to check against the
 implementation, and every symbol has a named counterpart in the code.
 
-Our treatise also covers a comparison of Tretmans's theoretically sound
-{\bf ioco} testing semantics with our practically inspired approach.
+Our treatise also covers a comparison of our practically inspired
+approach with Tretmans's theoretically sound {\bf ioco} semantics for
+conformance testing.
 
 The results are promising. The ants' pheromones do improve the rate of
 achieving acceptable specification coverage in model-based
-testing. (To be exact, we are, of course, talking about the coverage
+testing. (To be exact, we are naturally talking about the coverage
 of the reachability graph of the Petri net specification.) Attaching
 truncated trace information, i.e. memory, to each marking further
 sharpens the pheromone effect. Our semantical attributes, such as
-target markings, milestones, etc.~also give a definite edge. Error
-markings, and detected SUT problems, even crashes, do not prevent the
-testing the rest of the system. Overall, our approach drafts a
+target markings, milestones, etc.~also give a definite edge. With our approach, error
+markings, and detected SUT problems, even crashes, do not necessarily prevent the
+testing of the rest of the system. Overall, our approach drafts a
 model-based testing process, which can be convincingly integrated into
 real world software development.
 

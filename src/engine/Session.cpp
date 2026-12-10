@@ -529,6 +529,11 @@ RunReport Session::runOnce(ISutPlugin &plugin)
     }
 
     queue_.reset();
+    // DeepSeek V4.1 Flash: the (marking, T-suffix) history is per run. A
+    // prelude suppresses the corridor from that history; if the previous
+    // run's tail survived, the pair key at the fork would never match the
+    // lesson again (v0.2.6, TODO.md item 10).
+    run_.reset();
     tracker_.beginRun(*initialIdx, "session run " + std::to_string(runCounter_));
     ++runCounter_;
     rep.id = static_cast<RunId>(db_.numRuns() - 1);

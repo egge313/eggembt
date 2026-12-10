@@ -5429,3 +5429,126 @@ fits, and the build has no overfull boxes.
 
 Egge's review, commit, and push. The tracked changes are staged; the untracked
 backup files, the lock file, `publication/svg-inkscape/`, and `temp/` are not.
+
+## 64. Update: 10 December 2026 (DeepSeek V4.1 Flash)
+
+### The poll is an idle wait, not a busy loop
+
+`TODO.md` item 9 asked whether `--poll` really polls. It does not. The run
+loop waits on `EventQueue::waitForEvents` with a timeout, and the queue is a
+condition variable: an event pushed by the agent notifies the wait and is
+handled at once. The option is therefore the longest idle interval before
+the loop rechecks its own timers, not a sampling interval for the SUT. A
+lower value does not make the agent react sooner; it only shortens the silent
+stretches before the next timeout wake-up, and those wake-ups are the CPU
+cost. The help text, the option table, the manual's budget section, and the
+publication's throughput passage now say that. The old "react sooner" and
+"busy-waits" wording is gone; no behaviour changed.
+
+### The prelude marker, the T-suffix, and a real reset bug
+
+`TODO.md` item 10 asked what the prelude passage is explaining and whether
+prelude plus T-suffix works at all. The old measurement said the marker
+collapsed the fork campaign to the edge-only result (three crashes, one long
+run, 201 edges), against two crashes, two long runs, and 394 edges with the
+corridor normal. That measurement was wrong.
+
+The pair layer keys a visit by the marking and the recent trace cascade. The
+cascade is kept in `run_`, and a normal transition extends it; a prelude step
+does not. `Session::runOnce` reset the event queue and the tracker at every
+run but not `run_`, so each run inherited the previous run's tail. With the
+corridor marked prelude, the catastrophe pair at the fork was deposited under
+a suffix containing the old run's ending, while the next run started its key
+from an empty cascade. The lesson could never be found again, and the
+campaign fell back to the edge-only result. Adding `run_.reset()` at the
+start of every run fixes the contamination.
+
+The corrected benchmark is parity on all three seeds: two crashes, two long
+runs, 394 covered edges, and 412 stimuli for both the normal and the prelude
+corridor (four runs of 200 events). The prelude still works because the
+deciding step is not a prelude: `mine` or `safe2` is a normal transition and
+remains in the T-suffix of length 4. The corridor contributes no prefix to
+the key, but the route step itself still separates the two pairs at the fork.
+The marker removes the setup from the teaching, not the decision from the
+context. The recommendation is to use T-suffix 4 and to mark a prelude only
+when the step is boilerplate to the decision as well as to the SUT, never to
+hide inconvenient pheromone.
+
+The `pre-flat` control is not an all-prelude comparison. It leaves `mine` a
+normal transition, so the catastrophe's way-in is still priced at 1 and the
+deposit at 3.75, against 3.0 with flat pricing. Its three crashes and 201
+edges therefore do not show that a prelude must collapse the campaign.
+
+The test `testPreludeCorridorOnTheForkBenchmark` now asserts the parity and
+is the regression for the per-run reset. The publication's application and
+tuning sections and the manual's §13.7 carry the corrected explanation and
+the combination recommendation.
+
+### The readers-writers contribution
+
+`TODO.md` item 11 asked for a new test in `contrib`. The model
+`contrib/rw-readers-writers.json` has eight places and six transitions: two
+writers and three readers request, are granted, and release. The reachability
+graph has 50 states and 148 edges, with the target `critical-section-empty`
+and the error marking `writer-and-reader-overlap` (a writer and a reader
+inside the critical section at once). The agent
+`contrib/rw-readers-writers-agent.cpp` builds one binary with two modes.
+`buggy` grants a queued writer even when readers are active; `fixed` adds the
+missing `readerActive_ == 0` check. Twelve-run campaigns reach
+`error_reached` in buggy mode and never reach the error in fixed mode.
+
+The model carries the `cs_writer` inhibitor on `writer_grant`, so a writer
+cannot enter while another writer is inside. An earlier draft also put an
+inhibitor from `cs_readers` on `writer_grant`; that made the buggy overlap
+unreachable, because the model itself refused the grant the agent was meant
+to get wrong. Removing that arc leaves the agent's missing check as the only
+way to the error. The target is built and registered with the CLI test, which
+runs both modes and checks the console and the error marking.
+
+### The three selected suggestions
+
+- **Event notes in `report --trace`.** A run's event notes now follow the
+  trace line, prefixed `note` and indented. The console view keeps the first
+  1000 characters and appends `[truncated]`; the run log keeps the full text.
+  The gdb-command CLI scenario checks that `print credit` output appears in
+  the trace.
+- **`--log-note` in the machine report.** The campaign JSON now has a
+  `notes` array that carries the `--log-note` texts in order, together with
+  the campaign's own reuse and erasure notes, so a CI job can attach a phase
+  or a build identifier to the report as well as to the campaign log. The
+  specification-metadata CLI scenario checks it.
+- **Windowed transition reports.** `report --transitions` and `logs
+  --transitions` take `--since` and `--until`. A run has no timestamp of its
+  own, so the window selects whole attempts by the UTC start on the session
+  line; a date-only bound covers the whole day, and an undated log is
+  excluded and counted. The console prints a `Transition window` line with
+  the kept, outside, and undated run counts, and the JSON adds
+  `transition_window`. The file and MariaDB paths share the parser and the
+  filter policy. This closes the `--since`/`--until` half of the percentile
+  suggestion.
+
+### Tests and documentation
+
+The unit suites are unchanged except for the rewritten prelude regression.
+The CLI test now has 65 scenarios, including the readers-writers model in
+both modes, the window bounds and their usage errors, the trace notes, and
+the JSON notes; the MariaDB test has 17 scenarios, adding the window on the
+database path. The full CTest run passed 21 of 21, including
+`mariadb_backend`.
+
+The manual gains the event-note and window paragraphs, the `--log-note`
+policy, the `--since`/`--until` option rows, the JSON keys, and the corrected
+prelude section. The publication's application and tuning passages carry the
+corrected prelude result, the event-driven poll wording, and the window
+sentence. The publication is 59 pages and was rebuilt with TeX Live on 10
+December 2026; the build has no overfull boxes, and Appendix II is
+byte-for-byte identical to the committed version.
+
+The living version strings in `src/Version.h`, `README.md`, `INSTALL.md`,
+`userdoc.md`, and the publication README now say `v0.2.6`; the campaign-log
+sample also carries the new name.
+
+### What remains
+
+Egge's review, commit, and push. The tracked changes are staged; the untracked
+backup files, the lock file, `publication/svg-inkscape/`, and `temp/` are not.

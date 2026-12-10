@@ -834,7 +834,7 @@ failure exit (1); `--dump-on-quiescence` collects a post-mortem.
 went silent and the quiescence timer expired. What the tool reports depends
 on what the model expected at that moment:
 
-- **The model is deadlocked too.** The quiescence report narrows the belief
+- **The model is deadlocked, too.** The quiescence report narrows the belief
   to ordinary dead ends, so the run ends as `quiescence` — the model agrees
   that nothing could happen.
 - **Every possible state requires output or an internal step.** Silence is a
@@ -1058,7 +1058,7 @@ chooses among the edges by a weight that mixes three things:
   The tool counts, per label, how often the SUT was *offered* a move (the
   session waited for it) and how often it was actually *taken*; the take
   rate weights the ants' environment moves — an observable transition the
-  SUT rarely takes is walked by the ants rarely too.
+  SUT rarely takes is walked by the ants rarely, too.
 
 The choice itself, written out with the defaults in brackets: an ant first
 decides between the SUT's own moves and the tester's inputs (probability 0.5
@@ -1388,7 +1388,7 @@ install it — prerequisites, `cmake --install`, platform notes, troubleshooting
 ### 8.1 The commands
 
 ```
-eggembt v0.2.5 - model-based testing with Petri-net specifications
+eggembt v0.2.6 - model-based testing with Petri-net specifications
 
 Usage: eggembt <command> [options]
 
@@ -1571,7 +1571,7 @@ Timing:
 |--------|---------|---------|
 | `--quiescence MS` | 500 | silence before the agent reports quiescence (§6.5) |
 | `--transition-quiescence TRANSITION=MS` | off | a longer local wait for one slow transition: hold the SUT's quiescence report until MS has passed since the last event; repeatable, 1–3600000 (§6.5) |
-| `--poll MS` | 20 | how long to wait for events per loop; lower values react sooner and fit more runs into a fixed budget, at a higher CPU cost (§8.5) |
+| `--poll MS` | 20 | the longest idle wait for events per loop; an arriving event wakes it at once, so a lower value only rechecks the loop's own timers sooner (§8.5) |
 | `--idle-timeout MS` | 10000 | abort if the SUT is silent while it owes output |
 | `--ack-timeout MS` | 5000 | abort if an input is never acknowledged |
 | `--livelock-timeout MS` | 0 (off) | run-time livelock detection window (§6.6) |
@@ -1623,7 +1623,7 @@ Campaign record (§8.8):
 | option | meaning |
 |--------|---------|
 | `--log-file FILE` | append a campaign-log entry per run and per campaign to FILE (JSON Lines); overrides the model's `log_file` |
-| `--log-note TEXT` | add TEXT to the campaign-log header and campaign entry; repeatable |
+| `--log-note TEXT` | add TEXT to the campaign-log header and campaign entry, and to the `notes` array of `--json`; repeatable |
 
 Output:
 
@@ -1729,6 +1729,17 @@ MariaDB backend reads the stored run JSON for the same reason, since the
 `eggembt_transitions` row keeps only one aggregate per run. `--json FILE`
 writes the numbers for scripts.
 
+**A window on the report.** `--since DATE` and `--until DATE` cut the
+transition table to a stretch of campaigns, which is the weekly-report
+question. A run record has no timestamp of its own; the window selects
+whole attempts by the UTC start recorded on the session line. A date alone
+names the whole day: `--since 2026-12-01` starts at 00:00:00 and
+`--until 2026-12-07` ends at 23:59:59. The console prints a `Transition
+window` line with the runs kept, outside the window, and undated; the JSON
+adds `transition_window`. A log without a session line cannot be placed in a
+window, so its runs are excluded and counted as undated, never silently
+included.
+
 **Maintenance without SQL.** `eggembt logs URL [--delete [--dry-run] |
 --transitions] [--json FILE]` lists the named logs and keeps the client out of
 the daily loop. Without a log in the URL it shows every log in the database
@@ -1740,10 +1751,11 @@ log would mean `default`, and that is refused, so a typo cannot delete the
 wrong log. `--delete --dry-run` prints what would be removed — the log, its
 database, and its run count — and stops before the delete, so a script can
 show the target to a person first; `--dry-run` without `--delete` is refused.
-`--transitions` switches the view to the visit and duration statistics.
-`--json FILE` writes the listing, the statistics, or the deleted name and its
-run count, for scripts; a dry run writes `"dry_run":true` with `log` and
-`runs` instead of `deleted`.
+`--transitions` switches the view to the visit and duration statistics, and
+`--since`/`--until` cut them to a session-start window (§10.5). `--json FILE`
+writes the listing, the statistics, or the deleted name and its run count,
+for scripts; a dry run writes `"dry_run":true` with `log` and `runs` instead
+of `deleted`.
 
 Inspection (`report` only; §10.5):
 
@@ -1752,6 +1764,7 @@ Inspection (`report` only; §10.5):
 | `--attempt N` | replay only attempt N of the run log; N counts from the oldest (§8.3) |
 | `--runs` | print every run's recorded steps (a long run keeps its last 20) |
 | `--trace N` | print run N's recorded steps in full; N counts from 1 |
+| `--since DATE`, `--until DATE` | with `--transitions`, keep the attempts whose session line started in the window; DATE is `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SS` in UTC (§10.5) |
 | `--dot FILE` | write the reachability graph for Graphviz, coloured by the coverage reached |
 | `--net-dot FILE` | write the Petri net itself for Graphviz, coloured by which places and transitions the campaign reached |
 | `--tsuffix N` | rebuild the pair store at the campaign's `--tsuffix`, so `--dump-pheromone` can show it |
@@ -1958,14 +1971,16 @@ coverage incomplete). And a budget does not pretend the campaign finished:
 default is 0 — no limit — so a campaign still stops on `--max-runs`,
 `--max-events` or completeness.
 
-**The polling interval.** `--poll MS` sets how long one turn of the run loop
-waits for events when none are queued (default 20 ms). It is a throughput
-parameter, not a modelling choice: a smaller value answers the SUT sooner and
-fits more runs into a fixed `--budget`, at a higher CPU cost. In the v0.1.6
-measurement `--poll 1` completed 13 % more runs in the same budget with an
-identical per-run path. The default stays 20 ms as the compromise; lower it
-when a fixed-time comparison is limited by reaction latency rather than by
-the SUT.
+**The polling interval.** `--poll MS` sets the longest time one turn of the
+run loop waits for events when none are queued (default 20 ms). It is an
+idle-wait cap, not a busy poll: the loop waits on a condition variable, and
+an event pushed by the agent wakes it immediately. A smaller value therefore
+does not spin; it makes the loop recheck its own timers more often, with more
+timeout wake-ups while the SUT is silent. In the v0.1.6 measurement
+`--poll 1` completed 13 % more runs in the same budget with an identical
+per-run path. The default stays 20 ms as the compromise; lower it when the
+loop's own timer checks, rather than the SUT, are what limits a fixed-time
+comparison, and accept the extra timeout wake-ups while the SUT is silent.
 
 ### 8.6 Exporting to standard PNML
 
@@ -2036,7 +2051,7 @@ simply absent. Add them to the JSON file, then `check` and `run` it. The
 imported model is not a replacement for the PNML file; it is the editable
 specification the PNML file cannot be.
 
-An eggembt JSON model can be imported too. That is a normalising round trip:
+An eggembt JSON model can be imported, too. That is a normalising round trip:
 default-valued keys are omitted, key order is canonical, and the result is
 pretty-printed for editing. The meaning is unchanged.
 
@@ -2081,14 +2096,16 @@ number that starts again. The run verdict is the manager's word:
 fault, and crash counts, the wall-clock time, and the coverage figures.
 
 ```
-{"type":"header","format":"eggembt-log","version":1,"campaign":1,"tool":"v0.2.5","time":"2026-12-07T06:15:00Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'","notes":["Test Manager: Phase 7 complete."]}
+{"type":"header","format":"eggembt-log","version":1,"campaign":1,"tool":"v0.2.6","time":"2026-12-07T06:15:00Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'","notes":["Test Manager: Phase 7 complete."]}
 {"type":"run","campaign":1,"time":"2026-12-07T06:15:00Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","run":1,"outcome":"completed","verdict":"pass","detail":"good target marking 'done': the campaign ends here","events":1,"inputs":1,"dumps":0,"new_states":2,"new_edges":1,"duration_ms":20.483062,"budget_reached":false,"coverage_done":false,"stuck":false,"errors_reached":[],"milestones_reached":[],"fixed_disproved":[],"good_target":"done","notes":[],"command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'"}
 {"type":"campaign","campaign":1,"time":"2026-12-07T06:15:00Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","complete":true,"verdict":"complete","stop_reason":"the good target marking 'done' was reached","runs":1,"faults":0,"crashes":0,"fixed_disproved_count":0,"wall_ms":20.624148,"coverage":{"states_known":2,"states_covered":2,"edges_known":1,"edges_covered":1,"transitions_total":1,"transitions_covered":1,"places_total":2,"places_covered":2},"warnings":[],"notes":["Test Manager: Phase 7 complete."],"command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'"}
 ```
 
 The location comes from `--log-file FILE`, which overrides the model's
-`log_file`; `--log-note TEXT` may be repeated and lands in the header and the
-campaign entry. The log is opened after the SUT is ready, so a failed
+`log_file`; `--log-note TEXT` may be repeated and lands in the header, the
+campaign entry, and the `notes` array of the machine report, so the same
+phase or decision is readable by a person and by a script. The log is opened
+after the SUT is ready, so a failed
 connection leaves no empty campaign behind. It is append-only and refuses to
 append to a file whose first line is not an eggembt campaign-log header, so a
 typo cannot quietly mix two formats.
@@ -2421,7 +2438,7 @@ Time  campaign 25.5 ms, mean run 25.4 ms (longest 25.4 ms), 313.7 events/s
   executed one, a table of the executions follows the run lines (§9).
 - **Traces** — with `report --runs` or `--trace N`, the recorded steps follow
   the post-mortems: one `run N outcome start > step > step` line per run,
-  oldest first (§10.5).
+  oldest first; with `--trace N`, an event's note follows its run (§10.5).
 - **Time** is the wall-clock goodness criterion: total, mean, longest run,
   events per second — this is what tells seeds apart. Every duration is shown
   in milliseconds, with precision growing as the value shrinks (`0.421 ms`,
@@ -2441,10 +2458,16 @@ Time  campaign 25.5 ms, mean run 25.4 ms (longest 25.4 ms), 313.7 events/s
 `crash_kinds`, `coverage_curve`, `hook_timeout`,
 `hook_runs`, `strategy`, `evaporate_between_runs`, `evaporation_attract`,
 `evaporation_repel`, `evaporate_restored_pheromones`, `time_budget_ms`, `hunt_rare`,
-`rare_transitions`, `transition_quiescence`, `overlap`, `time`, and, only after a successful
-`--reuse-log`, `reuse`.
+`rare_transitions`, `transition_quiescence`, `overlap`, `time`, `notes`, and,
+only after a successful `--reuse-log`, `reuse`.
 The metadata keys are always present, empty when the model does not declare
 them; `spec_name` repeats `model` so a reader needs no separate lookup. The
+`notes` array carries the `--log-note` texts in order, together with the
+campaign's own reuse and erasure notes, so a CI job can attach a build
+identifier to the machine report as well as to the campaign log. With
+`--transitions`, `transitions` carries the table, and a windowed report adds
+`transition_window` with the normalized bounds and the kept, outside, and
+undated run counts. The
 `strategy` object names the effective priorities (`{"goals": "...",
 "errors": "..."}`) and, when the model declares one, its `frontier_deposit`. `evaporate_between_runs` says where the pheromone aged,
 and `evaporation_attract` and `evaporation_repel` say how much each step cost
@@ -2546,7 +2569,10 @@ instead of a path. Asking for a run the log does not have prints
 An event may carry a **note**, free text the agent attached to it. The gdb
 agent puts the stdout and stderr of its breakpoint commands there (§8.2), so
 the evidence behind an observation stays beside that observation in the run
-log. The tracker ignores the note for tracking and replay; the file backend
+log. `report --trace N` prints each non-empty note under its event, prefixed
+`note` and indented; the console view keeps the first 1000 characters and
+appends `[truncated]`, while the run log keeps the full text. The tracker
+ignores the note for tracking and replay; the file backend
 and the MariaDB backend both keep it with the event, and the full JSON of a
 run preserves it verbatim.
 
@@ -2734,7 +2760,8 @@ rebuilt. From it:
   `--coverage-elements` adds every covered state and edge with its hit
   counts, and `fixed_disproved` names the claims a crash refuted.
 - `report --transitions` prints each transition's visits and the three
-  firing intervals without a database.
+  firing intervals without a database; `--since`/`--until` keep only the
+  attempts that started in the window.
 - `report --dot FILE` and `--net-dot FILE` draw the reachability graph and
   the Petri net itself, coloured by what the campaign covered.
 - `report --dump-pheromone FILE --tsuffix N` writes the rebuilt colony: the
@@ -3308,17 +3335,20 @@ changes neither the state space nor the oracle, and it does not make a wrong
 model right. Use it when the setup or the passage is genuinely boilerplate,
 not when the pheromone is inconvenient.
 
-The marker has a measurable price. On the four-run fork benchmark (200 events
-per run, seeds 1–3), marking the five-step corridor as a prelude gives three
-crashes, one long run, and 201 covered edges, against two crashes, two long
-runs, and 394 edges with the corridor normal. The prelude campaign collapses
-to the edge-only result. The pair layer's key is the marking together with
-the recent trace, and the corridor steps are the prefix under which the fork's
-two routes are distinguished; suppressing their teaching removes the history
-the pair layer needs. A setup step can be boilerplate to the SUT and still be
-part of the history on which the decision depends. Mark a prelude only when
-the step is boilerplate to the decision as well (`tst_pheromone`,
-`preludeCorridorOnTheForkBenchmark`).
+The marker does not weaken the pair layer on the four-run fork benchmark
+(200 events per run, seeds 1–3). Marking the five-step corridor as a prelude
+gives the same two crashes, two long runs, and 394 covered edges as the
+corridor normal. A run's trace starts empty, so the corridor contributes no
+prefix to the pair key, and the deciding step itself — `mine` or `safe2` —
+still separates the two routes. The marker changes what the colony learns
+from the setup, not whether it can distinguish the routes. An earlier
+measurement collapsed to 201 edges because the trace survived across run
+boundaries, so the catastrophe pair was deposited under a key the next run
+never looked up; the per-run reset removes that fault (`tst_pheromone`,
+`preludeCorridorOnTheForkBenchmark`). Used together, T-suffix 4 keeps the
+deciding step in the pair key and the prelude keeps the boilerplate out;
+that is the combination the benchmark supports. Mark a prelude when the step
+is boilerplate to the decision, not to hide inconvenient pheromone.
 
 ### 13.8 The record and the budget
 
@@ -3328,7 +3358,7 @@ and use the campaign log (`--log-file`, or the model's `log_file`) for the
 management record: command line, versions, verdict, coverage, and notes. The
 run log remains the engine's replayable record; the campaign log is the
 compact diary beside it (§8.8). `--log-note` attaches a phase or a decision
-to the header and the campaign entry.
+to the header, the campaign entry, and the machine report's `notes` array.
 
 The campaign limits are part of the strategy. `--max-runs` and
 `--max-events` bound the effort, `--budget` bounds the wall clock, and the
@@ -3384,7 +3414,7 @@ run budget decides how often any of it is used. The main levers:
 | `--goal-priority P`, `--error-priority P` | which goal wins, and how much risk is accepted (§8.5) | coverage bought with crashes, or targets bought with coverage |
 | `--crash-level L`, `--crash-attempts N` | when a crash prediction is settled (§6.11) | certainties cost runs; an early verdict can be wrong |
 | `--max-runs N`, `--max-events N`, `--budget D` | how much campaign there is | "complete" means less when the budget is small |
-| `--poll MS` | how quickly the agent sees an event (§8.5) | lower values fit more runs into a budget, at a CPU cost |
+| `--poll MS` | the longest idle wait for events per loop; an arriving event wakes it at once (§8.5) | lower values recheck the loop's timers sooner, at the cost of more timeout wake-ups |
 | `--transition-quiescence T=MS` | how long one slow step may stay silent (§6.5) | too long hides a real hang behind a declared wait |
 | `--seed N`, `--ant-seed N` | the tie-breaks and the ants' walks | a different seed is a different campaign, not a rerun |
 
@@ -3458,13 +3488,15 @@ machines at equal wall time is therefore not a comparison of the tools; it
 is a comparison of the machines. Compare at equal runs, or record the
 budget, the load, and the stop reason with every result.
 
-CPU availability also changes what `--poll` means. Lowering it makes the
-agent react sooner, so a fixed budget fits more runs — in the 480-second
-experiment, `--poll 1` gave 154 runs and 4,470 markings / 4,925 edges,
-against 136 runs and 4,096 / 4,497 at the default — but it spends more CPU
-on polling. That is a throughput trade, not a better test: the extra runs
-are the same kind of runs. A test machine that is also doing something
-else may prefer the default and a larger budget.
+CPU availability also changes what `--poll` means. The wait is event-driven,
+so an arriving event is not delayed by the timeout; lowering the timeout
+shortens the silent stretches between the loop's own timer checks. In the
+480-second experiment, `--poll 1` gave 154 runs and 4,470 markings / 4,925
+edges, against 136 runs and 4,096 / 4,497 at the default. The extra runs
+followed the same per-run path. That is a throughput trade, not a better
+test, and the lower value costs timeout wake-ups, not a busy loop. A test
+machine that is also doing something else may prefer the default and a
+larger budget.
 
 Two boundaries are not performance knobs at all. `--quiescence`,
 `--ack-timeout`, and `--idle-timeout` decide when the oracle calls the SUT
@@ -3493,9 +3525,11 @@ average to the same number as an evenly slow one; p50/p90/p99 separate them.
 Read a percentile with its sample count: a p99 over five visits is the
 maximum, not a tail estimate. The file log computes the percentiles from the
 raw per-visit records; the MariaDB backend reads the stored run JSON, because
-the aggregate row keeps only one value per run. A long tail can be a
-scheduler artifact, and a stable p50 can still hide a rare hang, so treat the
-numbers as calibration evidence, not as a verdict.
+the aggregate row keeps only one value per run. `--since`/`--until` cut the
+table to a session-start window, so a weekly report can compare campaigns
+without a SQL query; an undated log is counted as excluded. A long tail can
+be a scheduler artifact, and a stable p50 can still hide a rare hang, so
+treat the numbers as calibration evidence, not as a verdict.
 
 ### 14.5 The software process decides the tuning
 

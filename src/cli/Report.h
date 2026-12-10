@@ -73,6 +73,15 @@ void printTransitionStats(const Console &con, const pn::TransitionStatsResult &s
                           const std::string &context);
 pn::JsonValue transitionStatsJson(const pn::TransitionStatsResult &stats);
 
+// DeepSeek V4.1 Flash: the --since/--until cut, shown before the table so a
+// reader knows which attempts the numbers describe (v0.2.6, TODO.md item 2).
+// The line names the window, the kept runs, and any run that could not be
+// placed because its log has no session start.
+void printTransitionWindow(const Console &con, const pn::RunLogWindow &window,
+                           const pn::RunLogWindowCut &cut, std::size_t totalRuns);
+pn::JsonValue transitionWindowJson(const pn::RunLogWindow &window,
+                                   const pn::RunLogWindowCut &cut, std::size_t totalRuns);
+
 // DeepSeek V4.1 Flash: the recorded trace of a run (doku section 21): the initial
 // marking, then every step in firing order. `onlyRun` is 1-based, 0 = every
 // run; `full` prints the whole trace, otherwise a long one keeps its last 20
@@ -93,7 +102,8 @@ pn::JsonValue crashKindsJson(const pn::CoverageDb &db);
 pn::JsonValue coverageCurveJson(const pn::CoverageDb &db);
 pn::JsonValue campaignJson(const pn::Net &net, const pn::Session &session, const pn::CampaignReport &report,
                            bool coverageElements = false,
-                           const std::optional<pn::SessionConfig::ReuseInfo> &reuse = std::nullopt);
+                           const std::optional<pn::SessionConfig::ReuseInfo> &reuse = std::nullopt,
+                           const std::vector<std::string> &notes = {});
 
 // DeepSeek V4.1 Flash: the colony's pheromone, keyed readably (doku section 21):
 // per edge the source and target markings, the transition, attract, repel and

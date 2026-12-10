@@ -796,6 +796,33 @@ void printTransitionStats(const Console &con, const TransitionStatsResult &stats
             << "  e2e = tester send to tester processing\n";
 }
 
+void printTransitionWindow(const Console &con, const RunLogWindow &window,
+                           const RunLogWindowCut &cut, std::size_t totalRuns)
+{
+    con.out << "\n" << con.bold("Transition window") << "  ";
+    con.out << (window.since.empty() ? std::string("...") : window.since) << " to "
+            << (window.until.empty() ? std::string("...") : window.until);
+    con.out << "  (" << cut.kept << " of " << totalRuns << " runs";
+    if (cut.outside > 0)
+        con.out << ", " << cut.outside << " outside";
+    if (cut.undated > 0)
+        con.out << ", " << cut.undated << " undated";
+    con.out << "; times are UTC)\n";
+}
+
+JsonValue transitionWindowJson(const RunLogWindow &window, const RunLogWindowCut &cut,
+                               std::size_t totalRuns)
+{
+    JsonValue o = JsonValue::object();
+    o.set("since", JsonValue::string(window.since));
+    o.set("until", JsonValue::string(window.until));
+    o.set("runs", JsonValue::number(static_cast<double>(cut.kept)));
+    o.set("total_runs", JsonValue::number(static_cast<double>(totalRuns)));
+    o.set("outside", JsonValue::number(static_cast<double>(cut.outside)));
+    o.set("undated", JsonValue::number(static_cast<double>(cut.undated)));
+    return o;
+}
+
 JsonValue transitionStatsJson(const TransitionStatsResult &stats)
 {
     JsonValue t = JsonValue::array();
@@ -977,7 +1004,8 @@ JsonValue coverageJson(const Net &net, const CoverageDb &db, bool elements)
 
 JsonValue campaignJson(const Net &net, const Session &session, const CampaignReport &report,
                        bool coverageElements,
-                       const std::optional<SessionConfig::ReuseInfo> &reuse)
+                       const std::optional<SessionConfig::ReuseInfo> &reuse,
+                       const std::vector<std::string> &notes)
 {
     JsonValue o = JsonValue::object();
     o.set("model", JsonValue::string(net.name));
@@ -1050,6 +1078,12 @@ JsonValue campaignJson(const Net &net, const Session &session, const CampaignRep
     for (const std::string &w : report.warnings)
         warnings.push(JsonValue::string(w));
     o.set("warnings", warnings);
+    // DeepSeek V4.1 Flash: --log-note is not only a campaign-log field; the
+    // machine report carries the same notes (v0.2.6, TODO.md item 2).
+    JsonValue noteList = JsonValue::array();
+    for (const std::string &n : notes)
+        noteList.push(JsonValue::string(n));
+    o.set("notes", noteList);
 
     JsonValue runs = JsonValue::array();
     for (const RunReport &r : report.runs) {
@@ -1270,6 +1304,43 @@ static std::string stepName(const Net &net, const std::string &id)
     return tr.label.empty() ? tr.id : tr.label;
 }
 
+// DeepSeek V4.1 Flash: the trace view shows the agent's recorded note beside
+// the event that produced it (v0.2.6, TODO.md item 2). The log keeps the full
+// evidence; only this terminal view is bounded, so a gdb `bt full` cannot
+// drown the trace.
+static std::string traceNote(const std::string &note)
+{
+    constexpr std::size_t kMax = 1000;
+    if (note.size() <= kMax)
+        return note;
+    return note.substr(0, kMax) + " [truncated]";
+}
+
+static void printTraceNotes(const Console &con, const PersistedRun &run)
+{
+    for (const SutEvent &e : run.events) {
+        if (e.note.empty())
+            continue;
+        const std::string who = e.label.empty() ? std::string("[") + toString(e.kind) + "]" : e.label;
+        const std::string note = traceNote(e.note);
+        std::size_t at = 0;
+        bool first = true;
+        while (at < note.size()) {
+            const std::size_t end = note.find('\n', at);
+            const std::string line = note.substr(at, end == std::string::npos ? std::string::npos : end - at);
+            if (first) {
+                con.out << "           " << con.yellow("note") << " " << who << ": " << line << "\n";
+                first = false;
+            } else {
+                con.out << "                " << line << "\n";
+            }
+            if (end == std::string::npos)
+                break;
+            at = end + 1;
+        }
+    }
+}
+
 void printTraces(const Console &con, const Net &net, const std::vector<PersistedRun> &runs, int onlyRun, bool full)
 {
     if (runs.empty())
@@ -1312,6 +1383,8 @@ void printTraces(const Console &con, const Net &net, const std::vector<Persisted
         if (elided)
             con.out << "  [" << steps.size() << " steps]";
         con.out << "\n";
+        if (full)
+            printTraceNotes(con, r);
     }
 }
 

@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "name": "readers-writers",
+  "spec_version": "1.0",
+  "sut_version": "rw-lock-1.0",
+  "strategy": {
+    "goals": "targets",
+    "errors": "balanced"
+  },
+  "places": [
+    {"id": "writer_idle", "bound": 2},
+    {"id": "writer_queuing", "bound": 2},
+    {"id": "writer_writing", "bound": 1},
+    {"id": "reader_idle", "bound": 3},
+    {"id": "reader_queuing", "bound": 3},
+    {"id": "reader_reading", "bound": 3},
+    {"id": "cs_writer", "bound": 1},
+    {"id": "cs_readers", "bound": 3}
+  ],
+  "transitions": [
+    {"id": "writer_request", "label": "writer.request", "kind": "controllable"},
+    {"id": "writer_grant", "label": "lock.writer.granted", "kind": "observable"},
+    {"id": "writer_release", "label": "writer.release", "kind": "controllable"},
+
+    {"id": "reader_request", "label": "reader.request", "kind": "controllable"},
+    {"id": "reader_grant", "label": "lock.reader.granted", "kind": "observable"},
+    {"id": "reader_release", "label": "reader.release", "kind": "controllable"}
+  ],
+  "arcs": [
+    {"from": "writer_idle", "to": "writer_request"},
+    {"from": "writer_request", "to": "writer_queuing"},
+
+    {"from": "writer_queuing", "to": "writer_grant"},
+    {"from": "cs_writer", "to": "writer_grant", "type": "inhibitor"},
+    {"from": "writer_grant", "to": "writer_writing"},
+    {"from": "writer_grant", "to": "cs_writer"},
+
+    {"from": "writer_writing", "to": "writer_release"},
+    {"from": "cs_writer", "to": "writer_release"},
+    {"from": "writer_release", "to": "writer_idle"},
+
+    {"from": "reader_idle", "to": "reader_request"},
+    {"from": "reader_request", "to": "reader_queuing"},
+
+    {"from": "reader_queuing", "to": "reader_grant"},
+    {"from": "cs_writer", "to": "reader_grant", "type": "inhibitor"},
+    {"from": "reader_grant", "to": "reader_reading"},
+    {"from": "reader_grant", "to": "cs_readers"},
+
+    {"from": "reader_reading", "to": "reader_release"},
+    {"from": "cs_readers", "to": "reader_release"},
+    {"from": "reader_release", "to": "reader_idle"}
+  ],
+  "markings": {
+    "initial": [
+      {
+        "name": "start",
+        "tokens": {
+          "writer_idle": 2,
+          "reader_idle": 3
+        }
+      }
+    ],
+    "target": [
+      {
+        "name": "critical-section-empty",
+        "tokens": {
+          "writer_idle": 2,
+          "reader_idle": 3
+        }
+      }
+    ],
+    "error": [
+      {
+        "name": "writer-and-reader-overlap",
+        "match": "covers",
+        "tokens": {
+          "cs_writer": 1,
+          "cs_readers": 1
+        },
+        "policy": "once"
+      }
+    ]
+  }
+}

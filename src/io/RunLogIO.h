@@ -141,6 +141,40 @@ struct TransitionStatsResult {
     std::vector<TransitionStat> stats;
 };
 
+// DeepSeek V4.1 Flash: a start-time window for transition statistics
+// (v0.2.6, TODO.md item 2). A run carries no timestamp of its own, so the
+// window selects whole attempts by the UTC start recorded on the session
+// line. That is the natural granularity of a weekly report, and it avoids a
+// per-run field that old logs could not carry. A date-only bound covers the
+// whole day: --since YYYY-MM-DD starts at 00:00:00 and --until ends at
+// 23:59:59. Undated runs (old logs without a session line) are excluded while
+// a window is active; the count says how many, so the exclusion is visible.
+struct RunLogWindow {
+    std::string since;  // normalized YYYY-MM-DDTHH:MM:SS, empty = open
+    std::string until;  // same, empty = open
+    bool active() const { return !since.empty() || !until.empty(); }
+};
+
+struct RunLogWindowCut {
+    std::size_t kept = 0;
+    std::size_t outside = 0;
+    std::size_t undated = 0;
+};
+
+// Parses one or both bounds; empty text leaves that side open. A bad date, or
+// a since after the until, fills `error` and returns false.
+bool parseRunLogWindow(const std::string &since, const std::string &until,
+                       RunLogWindow *window, std::string *error);
+
+// Keeps the runs whose attempt started inside the window. `attempts` is the
+// log's own attempt table; a run whose attempt has no start is undated. The
+// cut counts are filled when `cut` is not null. An inactive window keeps
+// every run and reports all of them as kept.
+std::vector<PersistedRun> filterRunsByWindow(const std::vector<PersistedRun> &runs,
+                                             const std::vector<RunLogAttempt> &attempts,
+                                             const RunLogWindow &window,
+                                             RunLogWindowCut *cut = nullptr);
+
 // DeepSeek V4.1 Flash: whether a campaign's measured intervals fit inside the
 // quiescence timer it ran with (journal §59). One entry per attempt that
 // recorded a timer and has at least one measured interval. The maximum prefers
@@ -163,7 +197,9 @@ struct QuiescenceCheck {
 std::vector<QuiescenceCheck> quiescenceChecks(const RunLogContents &contents,
                                               unsigned long long onlyAttempt = 0);
 
-TransitionStatsResult listTransitionStats(const std::string &path);
+TransitionStatsResult listTransitionStats(const std::string &path,
+                                          const RunLogWindow &window = RunLogWindow{},
+                                          RunLogWindowCut *cut = nullptr);
 
 // DeepSeek V4.1 Flash: the same aggregation over runs already read from a
 // file or a database (v0.1.5 item 1). `report MODEL --log FILE --transitions`

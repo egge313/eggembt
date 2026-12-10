@@ -24,6 +24,8 @@ FILE_SERVER=$EXAMPLES/../contrib/file-server-locks.json
 LONG_RUNNING=$EXAMPLES/../contrib/long-running.json
 # DeepSeek V4.1 Flash: the T-suffix fork contribution (v0.1.7 item 5).
 T_SUFFIX_FORK=$EXAMPLES/../contrib/t-suffix-fork.json
+# DeepSeek V4.1 Flash: the readers-writers contribution (v0.2.6, TODO item 11).
+RW_READERS_WRITERS=$EXAMPLES/../contrib/rw-readers-writers.json
 # DeepSeek V4.1 Flash: the debugger demo (v0.1.2 item 2): an optimised,
 # uninstrumented SUT driven under gdb.
 GDB_MODEL=$EXAMPLES/gdb/coffee-crash.json
@@ -56,7 +58,7 @@ hasnt() { ! grep -q -- "$1" "$TMP/out" || fail "output unexpectedly has \"$1\"";
 
 begin version
 # DeepSeek V4.1 Flash: the version follows the git branch (doku section 20).
-run 0 "$EGGEMBT" version && has "^eggembt v0[.]2[.]5$"
+run 0 "$EGGEMBT" version && has "^eggembt v0[.]2[.]6$"
 
 # GLM-5.3-Flash: the credits, byte for byte as Egge asked for them.
 begin credits
@@ -722,11 +724,11 @@ run 0 "$EGGEMBT" compare "$ELEVATOR" "$TMP/cmp-a.jsonl" "$TMP/cmp-b.jsonl" --no-
     --json "$TMP/cmp.json" \
     && has "Overlap" && has "run against run" && has "transition overlap" \
     && has "Timing split" && has "in-out" && has "e2e" \
-    && has "tool v0.2.5" && has "command eggembt campaign"
+    && has "tool v0.2.6" && has "command eggembt campaign"
 grep -q '^group,i,j,transitions,states,edges' "$TMP/ov.csv" || fail "csv lacks its header"
 grep -q '^cross,0,0,' "$TMP/ov.csv" || fail "csv lacks cross rows"
 grep -q '^within-a,0,1,' "$TMP/ov.csv" || fail "csv lacks within rows"
-grep -q '"tool":"v0.2.5","command":"eggembt campaign' "$TMP/cmp.json" \
+grep -q '"tool":"v0.2.6","command":"eggembt campaign' "$TMP/cmp.json" \
     || fail "compare json lacks the session metadata"
 grep -q '"timing":{"upper":{"measured":[1-9]' "$TMP/cmp.json" \
     || fail "compare json lacks the timing split"
@@ -904,6 +906,30 @@ else
     echo "skipped: T_SUFFIX_FORK_AGENT not set"
 fi
 
+begin readers-writers
+# DeepSeek V4.1 Flash: v0.2.6 TODO.md item 11 -- a compact lock-contention
+# model.  Its grant transition is allowed to overlap, and the reachable error
+# marking declares the overlap.  The agent's buggy mode takes the overlap;
+# the fixed mode checks readerActive_ == 0 and never reaches it.
+run 0 "$EGGEMBT" check "$RW_READERS_WRITERS" --no-color \
+    && has "8 places, 6 transitions" \
+    && has "50 states, 148 edges" \
+    && has "writer-and-reader-overlap"
+if [ -n "$RW_READERS_WRITERS_AGENT" ] && [ -x "$RW_READERS_WRITERS_AGENT" ]; then
+    run 0 "$EGGEMBT" campaign "$RW_READERS_WRITERS" \
+        --agent "$RW_READERS_WRITERS_AGENT buggy" \
+        --quiescence 20 --poll 1 --max-runs 12 --max-events 100 \
+        --goal-priority coverage --seed 1 --ant-seed 1 --quiet --no-color \
+        && has "error_reached" && has "writer-and-reader-overlap  [1-9][0-9]* / 1"
+    run 0 "$EGGEMBT" campaign "$RW_READERS_WRITERS" \
+        --agent "$RW_READERS_WRITERS_AGENT fixed" \
+        --quiescence 20 --poll 1 --max-runs 12 --max-events 100 \
+        --goal-priority coverage --seed 1 --ant-seed 1 --quiet --no-color \
+        && has "writer-and-reader-overlap  0 / 1" && has "12 completed"
+else
+    echo "skipped: RW_READERS_WRITERS_AGENT not set"
+fi
+
 begin debugger-agent
 # DeepSeek V4.1 Flash: v0.1.2 item 2 -- the gdb agent observes an optimised,
 # uninstrumented SUT through breakpoints, detects SIGSEGV as a real death, and
@@ -970,6 +996,12 @@ if [ -n "$GDB_AGENT" ] && [ -x "$GDB_AGENT" ] && [ -n "$GDB_DEMO_SUT" ] && [ -x 
         || fail "the breakpoint command output is not in the run log"
     grep '"label":"coffee.served"' "$TMP/gdb-cmd.jsonl" | grep -qF '$2 = 42' \
         || fail "the second breakpoint command did not see the modified value"
+    # DeepSeek V4.1 Flash: v0.2.6 TODO.md item 2 -- the trace view now prints
+    # the agent's recorded note beside the event that produced it, so the
+    # breakpoint evidence is readable without opening the JSON.
+    run 0 "$EGGEMBT" report "$GDB_MODEL" --log "$TMP/gdb-cmd.jsonl" --trace 1 \
+        && has "note coffee.served:" && has "\$2 = 42" \
+        && has "note SIGSEGV (Segmentation fault):"
     run 2 "$GDB_AGENT" --program "$GDB_DEMO_SUT" --command "coffee.served=print credit" \
         && has "no --observe names that label"
 else
@@ -1140,6 +1172,26 @@ run 0 "$EGGEMBT" report "$ATM" --log "$TMP/inspect.log" --trace 1 \
 run 0 "$EGGEMBT" report "$ATM" --log "$TMP/inspect.log" --trace 99 && has "no run 99"
 run 2 "$EGGEMBT" report "$ATM" --log "$TMP/inspect.log" --trace 0 && has "whole number"
 run 2 "$EGGEMBT" report "$ATM" --log "$TMP/inspect.log" --trace banana && has "whole number"
+# DeepSeek V4.1 Flash: v0.2.6 TODO.md item 2 -- the transition table can be
+# cut to a start-time window, which is the weekly-report question. A run has
+# no stamp of its own, so the window filters the session lines; an old log
+# without one is counted as undated, never silently included.
+run 0 "$EGGEMBT" report "$ATM" --log "$TMP/inspect.log" --transitions \
+    --since 2020-01-01 --until 2099-12-31 --json "$TMP/inspect-window.json" \
+    && has "Transition window" && has "4 of 4 runs"
+grep -q '"transition_window":' "$TMP/inspect-window.json" \
+    || fail "the transition JSON lacks its window"
+grep -q '"since":"2020-01-01T00:00:00"' "$TMP/inspect-window.json" \
+    || fail "the transition window lost its normalized since"
+run 0 "$EGGEMBT" report "$ATM" --log "$TMP/inspect.log" --transitions \
+    --until 2020-01-01 \
+    && has "0 of 4 runs" && has "4 outside"
+run 2 "$EGGEMBT" report "$ATM" --log "$TMP/inspect.log" --transitions \
+    --since 2020-02-31 && has "invalid date"
+run 2 "$EGGEMBT" report "$ATM" --log "$TMP/inspect.log" --transitions \
+    --since 2020-01-02 --until 2020-01-01 && has "after"
+run 2 "$EGGEMBT" report "$ATM" --log "$TMP/inspect.log" --since 2020-01-01 \
+    && has "need --transitions"
 # The same log drawn and dumped again: the graph coloured by the coverage and
 # the pair store rebuilt at the campaign's --tsuffix.
 run 0 "$EGGEMBT" report "$ATM" --log "$TMP/inspect.log" --dot "$TMP/inspect.dot" \
@@ -1188,7 +1240,10 @@ begin campaign-log
 rm -f "$TMP/specs/campaign.jsonl"
 run 0 "$EGGEMBT" run "$TMP/specs/meta.json" --simulate --quiescence 40 --no-color \
     --log-file "$TMP/specs/campaign.jsonl" --log-note "Test Manager: Phase 7 complete" \
+    --json "$TMP/specs/campaign.json" \
     && has "Campaign log" && has "good target marking 'done'"
+grep -qF '"notes":["Test Manager: Phase 7 complete"]' "$TMP/specs/campaign.json" \
+    || fail "the campaign json lacks the --log-note text"
 [ -s "$TMP/specs/campaign.jsonl" ] || fail "the campaign log was not written"
 grep -q '"format":"eggembt-log"' "$TMP/specs/campaign.jsonl" || fail "the campaign log lacks its header"
 grep -q '"type":"run"' "$TMP/specs/campaign.jsonl" || fail "the campaign log lacks a run entry"

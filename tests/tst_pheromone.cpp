@@ -679,16 +679,19 @@ void testEvaporationParametersSitOnAPlateau()
 // change in the fork campaign (v0.2.4)? The marker is a modelling claim: the
 // setup is not part of the behaviour the colony should learn. The ants still
 // walk the corridor and it still counts as coverage; only its teaching is
-// suppressed. This measures the four-run benchmark with and without it.
+// suppressed. The pair layer keys a visit by the marking and the recent trace,
+// and the trace is reset at the start of every run. The corridor therefore
+// contributes no prefix to the key, but the deciding step itself -- `mine` or
+// `safe2` -- remains in the trace, so the two routes still have different
+// pair keys. The campaign keeps the pair-layer result: two crashes, two long
+// runs, and 394 covered edges, exactly as with the corridor normal. Seeds 1--3
+// agree.
 //
-// The marker is not free on this model. The T-suffix key is built from the
-// recent trace, and the corridor steps are the prefix under which the fork's
-// two routes are distinguished. Suppressing them makes the pair layer behave
-// like the plain edge channel: three crashes, one long run, and the first
-// run's 201 edges, against two crashes, two long runs, and 394 edges with the
-// corridor normal. Seeds 1--3 agree. A setup step can still be part of the
-// history the pair layer needs; mark a prelude only when the step is
-// boilerplate to the decision as well as to the SUT (doku section 45).
+// This is also the regression for the per-run trace reset: before the reset,
+// a prelude run inherited the previous run's tail, the catastrophe pair at B
+// was deposited under a key the next run could never look up, and the prelude
+// campaign collapsed to the edge-only outcome (three crashes, one long run,
+// 201 edges).
 void testPreludeCorridorOnTheForkBenchmark()
 {
     constexpr int kRegion = 1000;
@@ -706,17 +709,19 @@ void testPreludeCorridorOnTheForkBenchmark()
                 t.pheromoneRole = PheromoneRole::Prelude;
         const Outcome n = runCampaign(normal, ants, seed, kMaxEvents, kMaxRuns);
         const Outcome p = runCampaign(prelude, ants, seed, kMaxEvents, kMaxRuns);
+
         std::printf("  seed %llu: normal   crashes %zu long %zu covered %zu stimuli %zu\n"
                     "          prelude  crashes %zu long %zu covered %zu stimuli %zu\n",
                     static_cast<unsigned long long>(seed), n.crashes, n.longRuns, n.covered, n.stimuli,
                     p.crashes, p.longRuns, p.covered, p.stimuli);
 
-        // The prelude removes the pair-layer advantage on this benchmark: the
-        // campaign falls back to the edge-only trajectory.
-        CHECK(p.crashes > n.crashes);
-        CHECK(p.longRuns < n.longRuns);
-        CHECK(p.covered < n.covered);
-        CHECK(p.stimuli < n.stimuli);
+        CHECK(n.crashes == 2);
+        CHECK(n.longRuns == 2);
+        CHECK(n.covered == 394);
+        CHECK(p.crashes == n.crashes);
+        CHECK(p.longRuns == n.longRuns);
+        CHECK(p.covered == n.covered);
+        CHECK(p.stimuli == n.stimuli);
     }
 }
 

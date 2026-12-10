@@ -7,11 +7,13 @@
 #include "io/RunLogUrl.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <map>
 #include <sstream>
 #include <system_error>
+#include <utility>
 
 namespace pn {
 
@@ -535,6 +537,60 @@ bool checkSchemaVersion(MariaDb &db, const RunLogUrl &url, std::string *error)
     return true;
 }
 
+// DeepSeek V4.1 Flash: the date grammar behind --since and --until (v0.2.6,
+// TODO.md item 2). A bound is a calendar date or a UTC date-time; the trailing
+// Z of the session stamp is optional. A date-only upper bound covers its whole
+// day, so a weekly report can name the last day without a time.
+int runLogNumber(const std::string &text, std::size_t at, std::size_t count)
+{
+    int value = 0;
+    for (std::size_t i = 0; i < count; ++i) {
+        const char c = text[at + i];
+        if (c < '0' || c > '9')
+            return -1;
+        value = value * 10 + (c - '0');
+    }
+    return value;
+}
+
+bool normalizeRunLogDate(const std::string &text, bool upper, std::string *out,
+                         std::string *error)
+{
+    std::string value = text;
+    if (!value.empty() && (value.back() == 'Z' || value.back() == 'z'))
+        value.pop_back();
+    if (value.size() != 10 && value.size() != 19) {
+        *error = "expected YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS, got \"" + text + "\"";
+        return false;
+    }
+    if (value[4] != '-' || value[7] != '-'
+        || (value.size() == 19 && (value[10] != 'T' || value[13] != ':' || value[16] != ':'))) {
+        *error = "expected YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS, got \"" + text + "\"";
+        return false;
+    }
+    const int year = runLogNumber(value, 0, 4);
+    const int month = runLogNumber(value, 5, 2);
+    const int day = runLogNumber(value, 8, 2);
+    const int hour = value.size() == 19 ? runLogNumber(value, 11, 2) : (upper ? 23 : 0);
+    const int minute = value.size() == 19 ? runLogNumber(value, 14, 2) : (upper ? 59 : 0);
+    const int second = value.size() == 19 ? runLogNumber(value, 17, 2) : (upper ? 59 : 0);
+    static const int monthDays[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    const bool leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    const int days = month >= 1 && month <= 12
+                         ? monthDays[month - 1] + (month == 2 && leap ? 1 : 0)
+                         : 0;
+    if (year < 1970 || month < 1 || month > 12 || day < 1 || day > days || hour < 0
+        || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59) {
+        *error = "invalid date or time: \"" + text + "\"";
+        return false;
+    }
+    char buffer[32];
+    std::snprintf(buffer, sizeof buffer, "%04d-%02d-%02dT%02d:%02d:%02d", year, month, day,
+                  hour, minute, second);
+    *out = buffer;
+    return true;
+}
+
 RunLogReadResult readDatabase(const std::string &path)
 {
     RunLogReadResult result;
@@ -910,6 +966,73 @@ RunLogDeleteResult deleteRunLog(const std::string &path, bool dryRun)
     return result;
 }
 
+bool parseRunLogWindow(const std::string &since, const std::string &until,
+                       RunLogWindow *window, std::string *error)
+{
+    if (!window) {
+        if (error)
+            *error = "internal: no window to fill";
+        return false;
+    }
+    window->since.clear();
+    window->until.clear();
+    std::string message;
+    if (!since.empty() && !normalizeRunLogDate(since, false, &window->since, &message)) {
+        if (error)
+            *error = message;
+        return false;
+    }
+    if (!until.empty() && !normalizeRunLogDate(until, true, &window->until, &message)) {
+        if (error)
+            *error = message;
+        return false;
+    }
+    if (!window->since.empty() && !window->until.empty() && window->since > window->until) {
+        if (error)
+            *error = "--since is after --until";
+        return false;
+    }
+    return true;
+}
+
+std::vector<PersistedRun> filterRunsByWindow(const std::vector<PersistedRun> &runs,
+                                             const std::vector<RunLogAttempt> &attempts,
+                                             const RunLogWindow &window,
+                                             RunLogWindowCut *cut)
+{
+    RunLogWindowCut counts;
+    if (!window.active()) {
+        counts.kept = runs.size();
+        if (cut)
+            *cut = counts;
+        return runs;
+    }
+    std::map<unsigned long long, std::string> started;
+    for (const RunLogAttempt &attempt : attempts)
+        started[attempt.id] = attempt.started;
+    std::vector<PersistedRun> kept;
+    for (const PersistedRun &run : runs) {
+        const auto it = started.find(run.attempt);
+        if (it == started.end() || it->second.empty()) {
+            ++counts.undated;
+            continue;
+        }
+        std::string when = it->second;
+        if (!when.empty() && (when.back() == 'Z' || when.back() == 'z'))
+            when.pop_back();
+        if ((!window.since.empty() && when < window.since)
+            || (!window.until.empty() && when > window.until)) {
+            ++counts.outside;
+            continue;
+        }
+        ++counts.kept;
+        kept.push_back(run);
+    }
+    if (cut)
+        *cut = counts;
+    return kept;
+}
+
 namespace {
 
 // DeepSeek V4.1 Flash: a nearest-rank percentile of a small sorted sample
@@ -1023,7 +1146,8 @@ std::vector<QuiescenceCheck> quiescenceChecks(const RunLogContents &contents,
     return checks;
 }
 
-TransitionStatsResult listTransitionStats(const std::string &path)
+TransitionStatsResult listTransitionStats(const std::string &path, const RunLogWindow &window,
+                                          RunLogWindowCut *cut)
 {
     TransitionStatsResult result;
     RunLogUrl url;
@@ -1038,24 +1162,57 @@ TransitionStatsResult listTransitionStats(const std::string &path)
         return result;
     }
 
+    RunLogWindowCut counts;
+    const std::string filter =
+        url.explicitLog ? " WHERE log_name=" + db.literal(url.log) : std::string();
+
+    // The session rows carry the UTC start that the window compares. A
+    // database from before the table has no starts, so an active window then
+    // keeps nothing and the cut reports every run as undated.
+    std::map<std::pair<std::string, unsigned long long>, std::string> started;
+    std::vector<std::vector<std::string>> sessions;
+    if (!db.select("SELECT log_name, attempt, started FROM eggembt_sessions" + filter,
+                   &sessions, &error)) {
+        if (!db.lastErrorWasMissingTable()) {
+            result.error = url.display + ": " + error;
+            return result;
+        }
+    } else {
+        for (const std::vector<std::string> &row : sessions) {
+            if (row.size() < 3)
+                continue;
+            started[{row[0], std::strtoull(row[1].c_str(), nullptr, 10)}] = row[2];
+        }
+    }
+
     // DeepSeek V4.1 Flash: read the runs themselves rather than the per-run
     // aggregates in eggembt_transitions (v0.2.5). The aggregate row keeps only
     // one value per run, so it cannot answer a percentile; the run JSON keeps
     // every certainly credited visit, exactly as the file backend does.
-    std::string sql = "SELECT run_json FROM eggembt_runs";
-    if (url.explicitLog)
-        sql += " WHERE log_name=" + db.literal(url.log);
-    sql += " ORDER BY log_name, seq";
-
+    std::string sql = "SELECT run_json, attempt, log_name FROM eggembt_runs" + filter
+                      + " ORDER BY log_name, seq";
     std::vector<std::vector<std::string>> rows;
+    bool haveAttempt = true;
     if (!db.select(sql, &rows, &error)) {
         if (db.lastErrorWasMissingTable()) {
             result.ok = true;
             result.schemaMissing = true;
             return result;
         }
-        result.error = url.display + ": " + error;
-        return result;
+        // The attempt column arrived with the session table; an old database
+        // still has the run JSON, so fall back to it alone.
+        haveAttempt = false;
+        std::string fallback = "SELECT run_json, log_name FROM eggembt_runs" + filter
+                               + " ORDER BY log_name, seq";
+        if (!db.select(fallback, &rows, &error)) {
+            if (db.lastErrorWasMissingTable()) {
+                result.ok = true;
+                result.schemaMissing = true;
+                return result;
+            }
+            result.error = url.display + ": " + error;
+            return result;
+        }
     }
     std::vector<PersistedRun> runs;
     for (const std::vector<std::string> &row : rows) {
@@ -1073,9 +1230,38 @@ TransitionStatsResult listTransitionStats(const std::string &path)
             result.error = url.display + ": " + runError;
             return result;
         }
+        if (haveAttempt && row.size() > 1) {
+            const unsigned long long attempt = std::strtoull(row[1].c_str(), nullptr, 10);
+            run.attempt = attempt == 0 ? 1 : attempt;
+        } else {
+            run.attempt = 1;
+        }
+        std::string log;
+        if (haveAttempt && row.size() > 2)
+            log = row[2];
+        else if (!haveAttempt && row.size() > 1)
+            log = row[1];
+        if (window.active()) {
+            const auto it = started.find({log, run.attempt});
+            if (it == started.end() || it->second.empty()) {
+                ++counts.undated;
+                continue;
+            }
+            std::string when = it->second;
+            if (!when.empty() && (when.back() == 'Z' || when.back() == 'z'))
+                when.pop_back();
+            if ((!window.since.empty() && when < window.since)
+                || (!window.until.empty() && when > window.until)) {
+                ++counts.outside;
+                continue;
+            }
+        }
+        ++counts.kept;
         runs.push_back(std::move(run));
     }
     result = transitionStatsFromRuns(runs);
+    if (cut)
+        *cut = counts;
     return result;
 }
 

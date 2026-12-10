@@ -149,6 +149,13 @@ target_link_libraries(long-running-agent PRIVATE mbt_agent)
 add_executable(t-suffix-fork-agent contrib/t-suffix-fork-agent.cpp)
 target_link_libraries(t-suffix-fork-agent PRIVATE mbt_agent)
 
+# DeepSeek V4.1 Flash: the readers-writers contribution (v0.2.6, TODO.md item
+# 11): the same lock-contention idea as the file-server model, in a compact
+# six-transition SUT whose agent can run the buggy or the fixed grant rule.
+# The cli test runs both modes and checks the error marking.
+add_executable(rw-readers-writers-agent contrib/rw-readers-writers-agent.cpp)
+target_link_libraries(rw-readers-writers-agent PRIVATE mbt_agent)
+
 # DeepSeek V4.1 Flash: the debugger agent (v0.1.2 item 2). It drives a SUT
 # under gdb, using breakpoints as the instrumentation and gdb's signal stop as
 # the crash detector. The demo SUT is compiled optimised on purpose: the
@@ -281,7 +288,8 @@ set(EGGEMBT_CLI_ENV
     "REF_AGENT=$<TARGET_FILE:ref-agent>"
     "FILE_SERVER_AGENT=$<TARGET_FILE:file-server-agent>"
     "LONG_RUNNING_AGENT=$<TARGET_FILE:long-running-agent>"
-    "T_SUFFIX_FORK_AGENT=$<TARGET_FILE:t-suffix-fork-agent>")
+    "T_SUFFIX_FORK_AGENT=$<TARGET_FILE:t-suffix-fork-agent>"
+    "RW_READERS_WRITERS_AGENT=$<TARGET_FILE:rw-readers-writers-agent>")
 if(TARGET gdb-agent)
     list(APPEND EGGEMBT_CLI_ENV
         "GDB_AGENT=$<TARGET_FILE:gdb-agent>"

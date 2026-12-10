@@ -652,9 +652,10 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             << "    --livelock-min-events N  default 3\n"
             << "    --idle-timeout MS     abort a run if the SUT is silent while it owes output (default 10000)\n"
             << "    --ack-timeout MS      abort if an input is never reported back (default 5000)\n"
-            << "    --poll MS             how long to wait for events per loop (default 20);\n"
-            << "                          lower values react sooner and fit more runs into a\n"
-            << "                          fixed budget, at a higher CPU cost\n"
+            << "    --poll MS             longest idle wait for events per loop (default 20);\n"
+            << "                          an arriving event wakes the wait at once, so a lower\n"
+            << "                          value only rechecks the loop's own timers sooner, at\n"
+            << "                          the cost of more timeout wake-ups\n"
             << "    --threshold N         visits after which a state/edge counts as covered (default 1)\n"
             << "    --initial NAME        start only from this initial marking; repeatable\n"
             // GLM-5.3-Flash: seed for the suggester's tie-breaks.
@@ -770,7 +771,7 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             // DeepSeek V4.1 Flash: the management-facing campaign log (doku section 42).
             << "    --log-file FILE       append a campaign-log entry per run and per campaign to FILE\n"
             << "                          (JSON Lines); overrides the model's \"log_file\"\n"
-            << "    --log-note TEXT       add TEXT to the campaign-log header and campaign entry;\n"
+            << "    --log-note TEXT       add TEXT to the campaign log and the JSON notes array;\n"
             << "                          repeatable, e.g. \"Test Manager: Phase 7 complete\"\n"
             << "    --json FILE           write a machine-readable report\n"
             // DeepSeek V4.1 Flash: the inspection views (doku section 21).
@@ -808,12 +809,16 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             // DeepSeek V4.1 Flash: the file-log counterpart of logs --transitions.
             << "  --transitions        print each transition's visits and firing intervals from the log,\n"
             << "                       without a database (the same table as `logs --transitions`)\n"
+            << "  --since DATE         with --transitions, keep the attempts whose session line\n"
+            << "  --until DATE         started inside the window; DATE is YYYY-MM-DD (the whole\n"
+            << "                       day) or YYYY-MM-DDTHH:MM:SS UTC. A date-only --until\n"
+            << "                       includes that day. Undated runs are left out and counted.\n"
             << "  --dump-pheromone FILE  write the colony's pheromone (per edge and T-suffix pair) as JSON\n"
             << "  --tsuffix N            rebuild the (marking, T-suffix) pairs at length N; give the campaign's --tsuffix\n";
     } else if (command == "logs") {
         // DeepSeek V4.1 Flash: database maintenance (v0.1.3 item 1.2).
         out << "eggembt logs URL [--delete [--dry-run] | --transitions]\n"
-            << "             [--json FILE] [--no-color]\n\n"
+            << "             [--since DATE] [--until DATE] [--json FILE] [--no-color]\n\n"
             << "Lists the named run logs of a MariaDB database without an SQL client: each name,\n"
             << "its number of runs, when it was created and the graph fingerprint it belongs to.\n"
             << "The URL is mariadb://[user[:password]@]host[:port]/database[/log][?socket=PATH];\n"
@@ -822,6 +827,10 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             << "                 must be named explicitly, so \"default\" is never implicit\n"
             << "  --dry-run      with --delete, show the log and its run count and stop before\n"
             << "                 the irreversible call; scripts can check the URL first\n"
+            << "  --since DATE   with --transitions, keep the attempts whose session line\n"
+            << "  --until DATE   started inside the window; DATE is YYYY-MM-DD (the whole\n"
+            << "                 day) or YYYY-MM-DDTHH:MM:SS UTC. A date-only --until\n"
+            << "                 includes that day. Undated runs are left out and counted.\n"
             << "  --transitions  sum each transition's visits and measured firing intervals;\n"
             << "                 a log in the URL limits the sums to that log, otherwise every\n"
             << "                 log in the database contributes (a weekly report is a GROUP BY)\n"
@@ -1364,7 +1373,7 @@ int cmdLogs(const std::vector<std::string> &argv, std::ostream &out, std::ostrea
     ArgSpec spec;
     addCommonSpec(spec);
     spec.flags.insert({"delete", "transitions", "dry-run"});
-    spec.valued.insert("json");
+    spec.valued.insert({"json", "since", "until"});
     Args args;
     std::string error;
     Console plain{out, err};
@@ -1388,6 +1397,13 @@ int cmdLogs(const std::vector<std::string> &argv, std::ostream &out, std::ostrea
         return usageError(con, "--delete and --transitions are mutually exclusive", "logs");
     if (args.has("dry-run") && !args.has("delete"))
         return usageError(con, "--dry-run needs --delete", "logs");
+    if ((args.given("since") || args.given("until")) && !args.has("transitions"))
+        return usageError(con, "--since and --until need --transitions", "logs");
+    RunLogWindow window;
+    if (!parseRunLogWindow(args.given("since") ? args.get("since") : std::string(),
+                           args.given("until") ? args.get("until") : std::string(), &window,
+                           &error))
+        return usageError(con, error, "logs");
 
     if (args.has("delete")) {
         if (!url.explicitLog)
@@ -1440,7 +1456,8 @@ int cmdLogs(const std::vector<std::string> &argv, std::ostream &out, std::ostrea
                 return kExitUsage;
             }
         }
-        const TransitionStatsResult stats = listTransitionStats(location);
+        RunLogWindowCut cut;
+        const TransitionStatsResult stats = listTransitionStats(location, window, &cut);
         if (!stats.ok) {
             err << "eggembt logs: " << stats.error << "\n";
             return kExitInfra;
@@ -1450,6 +1467,9 @@ int cmdLogs(const std::vector<std::string> &argv, std::ostream &out, std::ostrea
             j.set("url", JsonValue::string(url.display));
             j.set("log", JsonValue::string(url.explicitLog ? url.log : std::string()));
             j.set("transitions", transitionStatsJson(stats));
+            if (window.active())
+                j.set("transition_window",
+                      transitionWindowJson(window, cut, cut.kept + cut.outside + cut.undated));
             std::ofstream f(args.get("json"));
             f << j.dump() << "\n";
             if (!f) {
@@ -1457,6 +1477,8 @@ int cmdLogs(const std::vector<std::string> &argv, std::ostream &out, std::ostrea
                 return kExitUsage;
             }
         }
+        if (window.active())
+            printTransitionWindow(con, window, cut, cut.kept + cut.outside + cut.undated);
         printTransitionStats(con, stats,
                              url.display
                                  + (url.explicitLog ? "  log " + url.log : "  all logs"));
@@ -1714,7 +1736,7 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
     // item 1, the file-log statistics suggestion).
     spec.flags.insert({"runs", "coverage-elements", "transitions"});
     spec.valued.insert({"log", "json", "trace", "dot", "net-dot", "dump-pheromone", "tsuffix",
-                        "attempt"});
+                        "attempt", "since", "until"});
     Args args;
     std::string error;
     Console plain{out, err};
@@ -1727,6 +1749,13 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
     }
     if (args.positional.size() != 1 || !args.given("log"))
         return usageError(con, "expected a model file and --log FILE", "report");
+    if ((args.given("since") || args.given("until")) && !args.has("transitions"))
+        return usageError(con, "--since and --until need --transitions", "report");
+    RunLogWindow window;
+    if (!parseRunLogWindow(args.given("since") ? args.get("since") : std::string(),
+                           args.given("until") ? args.get("until") : std::string(), &window,
+                           &error))
+        return usageError(con, error, "report");
 
     const std::optional<Net> net = loadModel(args.positional[0], con, false);
     if (!net)
@@ -1824,8 +1853,14 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
     // (v0.1.5 item 1). The aggregation reads the log's own timings, so it
     // works for a JSON-lines file and for a mariadb:// log alike.
     TransitionStatsResult transitionStats;
+    RunLogWindowCut transitionCut;
     if (args.has("transitions")) {
-        transitionStats = transitionStatsFromRuns(runs);
+        std::vector<PersistedRun> statsRuns = runs;
+        if (window.active()) {
+            statsRuns = filterRunsByWindow(runs, log.contents.attempts, window, &transitionCut);
+            printTransitionWindow(con, window, transitionCut, runs.size());
+        }
+        transitionStats = transitionStatsFromRuns(statsRuns);
         printTransitionStats(con, transitionStats, logName);
     }
 
@@ -1907,8 +1942,12 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
         // (doku section 46), re-derived from the run log's attributions.
         j.set("fixed_disproved", fixedDisproofsJson(*net, session.coverage()));
         // DeepSeek V4.1 Flash: the transition table for scripts (v0.1.5 item 1).
-        if (args.has("transitions"))
+        if (args.has("transitions")) {
             j.set("transitions", transitionStatsJson(transitionStats));
+            if (window.active())
+                j.set("transition_window",
+                      transitionWindowJson(window, transitionCut, runs.size()));
+        }
         std::ofstream f(args.get("json"));
         f << j.dump() << "\n";
         if (!f) {
@@ -3107,7 +3146,8 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
 
     if (args.given("json")) {
         std::ofstream f(args.get("json"));
-        f << campaignJson(net, session, report, args.has("coverage-elements"), reuseInfo).dump()
+        f << campaignJson(net, session, report, args.has("coverage-elements"), reuseInfo,
+                          campaignNotes).dump()
           << "\n";
         if (!f)
             log.err << prefix << "cannot write " << args.get("json") << "\n";

@@ -1228,3 +1228,55 @@ flags remain the coarse tool.
 The remaining suggestions stand. The campaign-log view for `report` and a
 stated policy for `--log-note` in the machine output are still the strongest
 next candidates.
+
+## Follow-up: v0.2.6 closes three suggestions and three TODO items
+
+The `v0.2.6` round selected three suggestions and closed `TODO.md` items 9,
+10, and 11.
+
+- **Event notes in `report --trace`.** The trace view prints each non-empty
+  note under its event, prefixed `note` and indented, so the gdb command
+  output is readable without opening the run log. The console view keeps the
+  first 1000 characters and appends `[truncated]`; the log keeps the full
+  text. The stored-note size limit from the companion suggestion is still
+  open, because the file and database still accept an arbitrarily large
+  note.
+- **`--log-note` in the machine report.** The campaign JSON now has a
+  `notes` array that carries the `--log-note` texts in order, together with
+  the campaign's own reuse and erasure notes. The campaign log keeps its own
+  copy, so a phase or a build identifier reaches both readers.
+- **Windowed transition reports.** `report --transitions` and `logs
+  --transitions` take `--since` and `--until`. A run has no timestamp, so the
+  window selects whole attempts by the UTC start on the session line; a date
+  bound names a whole day, and an undated log is excluded and counted. The
+  console prints a `Transition window` line and the JSON adds
+  `transition_window`. This closes the `--since`/`--until` half of the
+  percentile suggestion.
+
+`TODO.md` item 9 asked whether `--poll` really polls. It does not: the loop
+waits on a condition variable, an arriving event wakes it at once, and the
+option is only the longest idle stretch before the loop rechecks its own
+timers. The help, option table, manual, and publication now say so; the old
+"react sooner" and "busy-waits" wording is gone.
+
+`TODO.md` item 10 asked what the prelude passage explains. The old result
+(three crashes, one long run, 201 edges) was the symptom of a missing
+per-run reset of the trace cascade: the previous run's tail survived into
+the next run's pair key, so the catastrophe lesson could never be looked up.
+With `run_.reset()` at the start of every run, the normal and prelude
+corridors are equal on seeds 1--3: two crashes, two long runs, 394 covered
+edges, and 412 stimuli. The deciding step (`mine` or `safe2`) stays in the
+T-suffix, which is why prelude plus T-suffix 4 works; the marker removes the
+setup from the teaching, not the decision from the context. The v0.2.4
+measurement in this file is superseded by that finding. The publication and
+manual now recommend T-suffix 4 with a prelude only for genuine setup.
+
+`TODO.md` item 11 asked for a readers-writers test in `contrib`. The model
+has 8 places, 6 transitions, 50 states, and 148 edges; its
+`writer-and-reader-overlap` error is reachable only through the agent's
+buggy grant rule, while the fixed mode checks `readerActive_ == 0`. Both
+modes are built and exercised by the CLI test.
+
+The remaining suggestions stand. The campaign-log view for `report`, the
+stored-note size policy, and the MariaDB schema migration story are the
+strongest next candidates.
