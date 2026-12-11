@@ -58,7 +58,7 @@ hasnt() { ! grep -q -- "$1" "$TMP/out" || fail "output unexpectedly has \"$1\"";
 
 begin version
 # DeepSeek V4.1 Flash: the version follows the git branch (doku section 20).
-run 0 "$EGGEMBT" version && has "^eggembt v0[.]2[.]6$"
+run 0 "$EGGEMBT" version && has "^eggembt v0[.]2[.]7$"
 
 # GLM-5.3-Flash: the credits, byte for byte as Egge asked for them.
 begin credits
@@ -293,6 +293,28 @@ grep -q '"tsuffix":4' "$TMP/tl.json" && grep -q '"restored_pheromones":25' "$TMP
 run 2 "$EGGEMBT" run "$DRINKS" --simulate --tsuffix 9 && has "whole number"
 run 2 "$EGGEMBT" run "$DRINKS" --simulate --tsuffix && has "needs a value"
 run 2 "$EGGEMBT" run "$DRINKS" --simulate --restored-pheromones 101 && has "whole number"
+
+# DeepSeek V4.1 Flash: v0.2.7 (TODO.md item 10) -- a T-suffix log and a
+# vanilla log are interchangeable baselines because the pair store is rebuilt
+# from the recorded steps under the current campaign's --tsuffix.
+rm -f "$TMP/mixed-ts.jsonl"
+run 0 "$EGGEMBT" run "$DRINKS" --simulate --quiescence 40 --tsuffix 4 \
+    --log "$TMP/mixed-ts.jsonl" --quiet
+run 0 "$EGGEMBT" run "$DRINKS" --simulate --quiescence 40 \
+    --log "$TMP/mixed-ts.jsonl" --quiet
+run 0 "$EGGEMBT" report "$DRINKS" --log "$TMP/mixed-ts.jsonl" \
+    --json "$TMP/mixed-ts.json" --no-color
+grep -q '"runs_replayed":2' "$TMP/mixed-ts.json" \
+    || fail "a vanilla run did not continue a T-suffix log"
+rm -f "$TMP/mixed-vanilla.jsonl"
+run 0 "$EGGEMBT" run "$DRINKS" --simulate --quiescence 40 \
+    --log "$TMP/mixed-vanilla.jsonl" --quiet
+run 0 "$EGGEMBT" run "$DRINKS" --simulate --quiescence 40 --tsuffix 4 \
+    --log "$TMP/mixed-vanilla.jsonl" --quiet
+run 0 "$EGGEMBT" report "$DRINKS" --log "$TMP/mixed-vanilla.jsonl" \
+    --json "$TMP/mixed-vanilla.json" --no-color
+grep -q '"runs_replayed":2' "$TMP/mixed-vanilla.json" \
+    || fail "a T-suffix run did not continue a vanilla log"
 
 # GLM-5.3-Flash: the catastrophe-pheromone pricing is a guidance switch too,
 # reported the same way; --flat-catastrophe turns it off.
@@ -724,11 +746,11 @@ run 0 "$EGGEMBT" compare "$ELEVATOR" "$TMP/cmp-a.jsonl" "$TMP/cmp-b.jsonl" --no-
     --json "$TMP/cmp.json" \
     && has "Overlap" && has "run against run" && has "transition overlap" \
     && has "Timing split" && has "in-out" && has "e2e" \
-    && has "tool v0.2.6" && has "command eggembt campaign"
+    && has "tool v0.2.7" && has "command eggembt campaign"
 grep -q '^group,i,j,transitions,states,edges' "$TMP/ov.csv" || fail "csv lacks its header"
 grep -q '^cross,0,0,' "$TMP/ov.csv" || fail "csv lacks cross rows"
 grep -q '^within-a,0,1,' "$TMP/ov.csv" || fail "csv lacks within rows"
-grep -q '"tool":"v0.2.6","command":"eggembt campaign' "$TMP/cmp.json" \
+grep -q '"tool":"v0.2.7","command":"eggembt campaign' "$TMP/cmp.json" \
     || fail "compare json lacks the session metadata"
 grep -q '"timing":{"upper":{"measured":[1-9]' "$TMP/cmp.json" \
     || fail "compare json lacks the timing split"
@@ -1327,6 +1349,30 @@ run 0 "$EGGEMBT" campaign-log "$TMP/specs/killed.jsonl" --last 1 --runs --no-col
     && hasnt "truncated" && has "campaign 3" && has "c3 run 1"
 run 2 "$EGGEMBT" campaign-log "$TMP/specs/foreign.jsonl" --no-color \
     && has "not an eggembt campaign log"
+
+begin report-campaign-log-view
+# DeepSeek V4.1 Flash: v0.2.7 (TODO.md item 6) -- report can show the
+# management diary beside its replay, or alone, without replaying it.
+rm -f "$TMP/specs/report-runs.jsonl" "$TMP/specs/report-campaign.jsonl"
+run 0 "$EGGEMBT" run "$TMP/specs/meta.json" --simulate --quiescence 40 --quiet \
+    --log "$TMP/specs/report-runs.jsonl" --log-file "$TMP/specs/report-campaign.jsonl"
+run 0 "$EGGEMBT" report "$TMP/specs/meta.json" --log "$TMP/specs/report-runs.jsonl" \
+    --campaign-log "$TMP/specs/report-campaign.jsonl" --json "$TMP/specs/report-both.json" \
+    --no-color \
+    && has "Run log" && has "Campaign log" && has "campaign 1" && has "c1 run 1"
+grep -q '"campaign_log"' "$TMP/specs/report-both.json" \
+    || fail "the report JSON lacks the campaign log"
+grep -q '"header"' "$TMP/specs/report-both.json" \
+    || fail "the report JSON lacks the campaign-log header"
+run 0 "$EGGEMBT" report "$TMP/specs/meta.json" \
+    --campaign-log "$TMP/specs/report-campaign.jsonl" --no-color \
+    && has "Campaign log" && has "entries 1 campaign(s), 1 run(s)" \
+    && has "c1 run 1" && hasnt "Run log"
+run 2 "$EGGEMBT" report "$TMP/specs/meta.json" \
+    --campaign-log "$TMP/specs/report-campaign.jsonl" --trace 1 --no-color \
+    && has "needs --log"
+run 2 "$EGGEMBT" report "$TMP/specs/meta.json" --no-color \
+    && has "--log FILE or --campaign-log FILE"
 
 begin diff-and-reuse
 # DeepSeek V4.1 Flash: comparing specification versions and reusing the old

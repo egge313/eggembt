@@ -101,6 +101,70 @@ struct TstRunLogIO {
         T_COMPARE(b.dumps[0].stackText, sampleRun("two", RunOutcome::ErrorReached).dumps[0].stackText);
     }
 
+    // DeepSeek V4.1 Flash: the stored-note policy (v0.2.7, TODO.md item 7).
+    // A huge event note is cut at the limit with a marker that names the
+    // original size, and the run JSON says so once.
+    void eventNotesAreBounded()
+    {
+        TempDir dir;
+        const std::string path = dir.filePath("bounded.jsonl");
+
+        PersistedRun run;
+        run.initialMarking = "start";
+        run.outcome = RunOutcome::Completed;
+        SutEvent shortEvent{EventKind::Observed, "short", 1, "fits"};
+        const std::string huge(kMaxStoredNoteBytes + 12345, 'x');
+        SutEvent longEvent{EventKind::Observed, "long", 2, huge};
+        run.events = {shortEvent, longEvent};
+
+        RunLogWriter w;
+        std::string err;
+        T_VERIFY2(w.open(path, "ffff", &err), minitest::cstr(err));
+        T_VERIFY2(w.append(run, &err), minitest::cstr(err));
+        w.close();
+
+        const RunLogReadResult r = readRunLog(path);
+        T_VERIFY2(r.ok, minitest::cstr(r.error));
+        T_COMPARE(r.contents.runs.size(), std::size_t(1));
+        T_COMPARE(r.contents.runs[0].events.size(), std::size_t(2));
+        T_COMPARE(r.contents.runs[0].events[0].note, std::string("fits"));
+        const std::string &bounded = r.contents.runs[0].events[1].note;
+        const std::string marker = "\n[truncated: note was " + std::to_string(huge.size())
+                                   + " bytes; the stored-note limit is "
+                                   + std::to_string(kMaxStoredNoteBytes) + " bytes]";
+        T_VERIFY(bounded.size() <= kMaxStoredNoteBytes);
+        T_VERIFY(bounded.size() >= marker.size());
+        T_COMPARE(bounded.substr(bounded.size() - marker.size()), marker);
+        T_VERIFY(bounded.rfind(std::string(1000, 'x'), 0) == 0);
+        T_VERIFY(readFileText(path).find("\"notes_truncated\":true") != std::string::npos);
+
+        bool truncated = false;
+        T_COMPARE(boundedEventNote(bounded, &truncated), bounded);
+        T_VERIFY(!truncated);
+    }
+
+    // A UTF-8 sequence that straddles the limit is dropped whole, so the
+    // stored text is still valid UTF-8 and the marker follows the last whole
+    // character.
+    void boundedNoteKeepsUtf8Boundary()
+    {
+        const std::string emoji = "\xF0\x9F\x99\x82";
+        const std::string note = std::string(kMaxStoredNoteBytes - 1, 'a') + emoji + "tail";
+        bool truncated = false;
+        const std::string bounded = boundedEventNote(note, &truncated);
+        const std::string marker = "\n[truncated: note was " + std::to_string(note.size())
+                                   + " bytes; the stored-note limit is "
+                                   + std::to_string(kMaxStoredNoteBytes) + " bytes]";
+        T_VERIFY(truncated);
+        T_VERIFY(bounded.size() <= kMaxStoredNoteBytes);
+        T_VERIFY(bounded.find(emoji) == std::string::npos);
+        T_COMPARE(bounded.substr(bounded.size() - marker.size()), marker);
+        const std::string body = bounded.substr(0, bounded.size() - marker.size());
+        T_VERIFY(body.find_first_not_of('a') == std::string::npos);
+        T_COMPARE(boundedEventNote(bounded, &truncated), bounded);
+        T_VERIFY(!truncated);
+    }
+
     // GLM-5.3-Flash: the hook records travel with the run (doku section 18);
     // the commands themselves are not part of the log.
     void hookRunsRoundTrip()
@@ -1066,6 +1130,8 @@ int main()
     T_RUN(TstRunLogIO, roundTrip);
     T_RUN(TstRunLogIO, hookRunsRoundTrip);  // GLM-5.3-Flash
     T_RUN(TstRunLogIO, eventRunsRoundTrip);
+    T_RUN(TstRunLogIO, eventNotesAreBounded);  // DeepSeek V4.1 Flash
+    T_RUN(TstRunLogIO, boundedNoteKeepsUtf8Boundary);  // DeepSeek V4.1 Flash
     T_RUN(TstRunLogIO, timingSplitAndCrashKindRoundTrip);  // DeepSeek V4.1 Flash
     T_RUN(TstRunLogIO, oldLogWithoutSplitFieldsLoads);     // DeepSeek V4.1 Flash
     T_RUN(TstRunLogIO, appendsAcrossSessions);

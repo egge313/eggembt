@@ -132,6 +132,12 @@
 // the T-suffix, the readers-writers contribution, `--log-note` in the campaign
 // JSON, event notes in `report --trace`, and `--since`/`--until` windowed
 // transition statistics (journal §64).
+//
+// v0.2.7 (11 December 2026): the campaign-log view in `report`
+// (`--campaign-log`, alone or beside the replay), the 64 KiB stored-note
+// limit with an explicit truncation marker and a queryable
+// `note_truncated` column, and the explicit MariaDB schema migration ladder
+// with database schema version 2 (journal §65).
 #pragma once
 
-#define EGGEMBT_VERSION "v0.2.6"
+#define EGGEMBT_VERSION "v0.2.7"

@@ -20,11 +20,13 @@ namespace pn {
 namespace {
 
 constexpr int kFormatVersion = 1;
-// The database layout version (v0.2.0). It is separate from the run-log JSON
-// format: this number says which columns and constraints the tables have. A
-// reader refuses a database with a larger number instead of discovering a
-// missing column halfway through.
-constexpr int kSchemaVersion = 1;
+// The database layout version (v0.2.0; the migration ladder is v0.2.7). It is
+// separate from the run-log JSON format: this number says which columns and
+// constraints the tables have. A reader refuses a database with a larger
+// number instead of discovering a missing column halfway through; a writer
+// migrates an older layout forward through the statements below, then stamps
+// every log with the version it has just written.
+constexpr int kSchemaVersion = 2;
 
 std::string headerLine(const std::string &fingerprint)
 {
@@ -53,8 +55,11 @@ std::string sessionLine(unsigned long long attempt, const RunLogSession &session
     return o.dump() + "\n";
 }
 
-std::string runLine(const PersistedRun &r, unsigned long long attempt)
+std::string runLine(const PersistedRun &r, unsigned long long attempt,
+                    bool *notesTruncated = nullptr)
 {
+    if (notesTruncated)
+        *notesTruncated = false;
     JsonValue o = JsonValue::object();
     o.set("type", JsonValue::string("run"));
     o.set("attempt", JsonValue::number(static_cast<double>(attempt)));
@@ -65,6 +70,7 @@ std::string runLine(const PersistedRun &r, unsigned long long attempt)
         steps.push(JsonValue::string(t));
     o.set("steps", steps);
 
+    bool anyTruncated = false;
     if (!r.events.empty()) {
         JsonValue events = JsonValue::array();
         for (const SutEvent &e : r.events) {
@@ -74,9 +80,15 @@ std::string runLine(const PersistedRun &r, unsigned long long attempt)
                 eo.set("label", JsonValue::string(e.label));
             // DeepSeek V4.1 Flash: an agent annotation travels with its event,
             // so a debugger command's output survives in the run log (v0.1.3
-            // item 2). It is free text and never parsed by the tracker.
-            if (!e.note.empty())
-                eo.set("note", JsonValue::string(e.note));
+            // item 2). It is free text and never parsed by the tracker. The
+            // stored form is bounded (v0.2.7, TODO.md item 7) so one hot
+            // breakpoint cannot make the log grow without a limit.
+            if (!e.note.empty()) {
+                bool truncated = false;
+                const std::string note = boundedEventNote(e.note, &truncated);
+                eo.set("note", JsonValue::string(note));
+                anyTruncated = anyTruncated || truncated;
+            }
             // DeepSeek V4.1 Flash: the structured death category travels with
             // the event (v0.1.5 item 3); the label stays the readable text.
             if (!e.crashKind.empty())
@@ -86,6 +98,11 @@ std::string runLine(const PersistedRun &r, unsigned long long attempt)
             events.push(eo);
         }
         o.set("events", events);
+    }
+    if (anyTruncated) {
+        o.set("notes_truncated", JsonValue::boolean(true));
+        if (notesTruncated)
+            *notesTruncated = true;
     }
 
     // DeepSeek V4.1 Flash: every certainly credited transition visit, with
@@ -427,6 +444,11 @@ constexpr const char *kSchema[] = {
     " crash_attribution VARCHAR(255) NOT NULL,"
     // DeepSeek V4.1 Flash: the structured death category (v0.1.5 item 3).
     " crash_kind VARCHAR(64) NOT NULL,"
+    // DeepSeek V4.1 Flash: whether any event note in this run's JSON was cut
+    // by the stored-note limit (v0.2.7, TODO.md items 7 and 8). The marker in
+    // the note says which one and how much; this column makes the question
+    // queryable in SQL.
+    " note_truncated TINYINT(1) NOT NULL DEFAULT 0,"
     " run_json LONGTEXT NOT NULL,"
     " recorded_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,"
     " PRIMARY KEY (log_name, seq),"
@@ -488,6 +510,16 @@ constexpr const char *kSchema[] = {
     "ALTER TABLE eggembt_sessions"
     " ADD COLUMN IF NOT EXISTS quiescence_ms BIGINT UNSIGNED NOT NULL DEFAULT 0"};
 
+// DeepSeek V4.1 Flash: schema version 2 (v0.2.7, TODO.md item 8). Each block
+// is the migration from the previous version; every statement is idempotent,
+// so applying it to a fresh table or to one that already has the column is
+// harmless. A future additive change appends a block and bumps
+// kSchemaVersion; a change that cannot be applied in place is not attempted
+// (see the manual's policy) and needs a new table or an export/recreate step.
+constexpr const char *kSchemaV2[] = {
+    "ALTER TABLE eggembt_runs"
+    " ADD COLUMN IF NOT EXISTS note_truncated TINYINT(1) NOT NULL DEFAULT 0"};
+
 bool connectLog(const std::string &path, RunLogUrl *url, MariaDb *db, std::string *error)
 {
     *url = parseRunLogUrl(path);
@@ -509,12 +541,14 @@ bool connectLog(const std::string &path, RunLogUrl *url, MariaDb *db, std::strin
     return true;
 }
 
-// DeepSeek V4.1 Flash: refuse a database whose layout is newer than this
-// binary understands (v0.2.0). A table without the marker column is the
-// pre-versioning layout and stays readable; a missing table is simply an
-// empty database. The error is already prefixed with the display name.
-bool checkSchemaVersion(MariaDb &db, const RunLogUrl &url, std::string *error)
+// DeepSeek V4.1 Flash: read the layout version this database records
+// (v0.2.7, TODO.md item 8). A table without the marker column is the
+// pre-versioning layout, version 0; a missing table is an empty database,
+// also 0. The per-log marker is a database-wide promise because the tables
+// span the logs, so the highest value wins.
+bool readSchemaVersion(MariaDb &db, const RunLogUrl &url, int *version, std::string *error)
 {
+    *version = 0;
     std::vector<std::vector<std::string>> rows;
     std::string err;
     if (!db.select("SELECT COALESCE(MAX(schema_version), 0) FROM eggembt_logs", &rows, &err)) {
@@ -524,14 +558,78 @@ bool checkSchemaVersion(MariaDb &db, const RunLogUrl &url, std::string *error)
             *error = url.display + ": " + err;
         return false;
     }
-    unsigned long long version = 0;
     if (!rows.empty() && !rows[0].empty())
-        version = std::strtoull(rows[0][0].c_str(), nullptr, 10);
-    if (version > static_cast<unsigned long long>(kSchemaVersion)) {
+        *version = static_cast<int>(std::strtoull(rows[0][0].c_str(), nullptr, 10));
+    return true;
+}
+
+// A reader may read an older layout; it must refuse a newer one instead of
+// discovering a missing column halfway through. Only a writer migrates.
+bool checkSchemaVersion(MariaDb &db, const RunLogUrl &url, std::string *error)
+{
+    int version = 0;
+    if (!readSchemaVersion(db, url, &version, error))
+        return false;
+    if (version > kSchemaVersion) {
         if (error)
             *error = url.display + " uses database schema version " + std::to_string(version)
                      + "; this eggembt supports up to " + std::to_string(kSchemaVersion)
                      + " -- upgrade eggembt before reading it";
+        return false;
+    }
+    return true;
+}
+
+// DeepSeek V4.1 Flash: migrate an older database forward in place (v0.2.7,
+// TODO.md item 8). Version 0 has no marker and receives the base layout and
+// every additive column through version 1; version 1 receives the version-2
+// block. Each block is idempotent. After the last block succeeds, every log
+// is stamped with the version just written, so the next reader sees one
+// consistent promise. The caller has already refused a newer layout.
+bool migrateSchema(MariaDb &db, const RunLogUrl &url, int from, std::string *error)
+{
+    if (from == kSchemaVersion)
+        return true;
+    const auto apply = [&](const char *const *statements, std::size_t count) {
+        for (std::size_t i = 0; i < count; ++i) {
+            std::string err;
+            if (!db.exec(statements[i], &err)) {
+                if (error)
+                    *error = url.display + ": schema migration failed: " + err;
+                return false;
+            }
+        }
+        return true;
+    };
+
+    if (from < 1) {
+        if (!apply(kSchema, sizeof(kSchema) / sizeof(kSchema[0])))
+            return false;
+        from = 1;
+    }
+    if (from < 2) {
+        if (!apply(kSchemaV2, sizeof(kSchemaV2) / sizeof(kSchemaV2[0])))
+            return false;
+        from = 2;
+    }
+    if (from < kSchemaVersion) {
+        if (error)
+            *error = url.display + " uses database schema version " + std::to_string(from)
+                     + ", and this eggembt has no migration step from it";
+        return false;
+    }
+    if (from > kSchemaVersion) {
+        if (error)
+            *error = url.display + " uses database schema version " + std::to_string(from)
+                     + "; this eggembt supports up to " + std::to_string(kSchemaVersion);
+        return false;
+    }
+
+    std::string err;
+    if (!db.exec("UPDATE eggembt_logs SET schema_version = " + std::to_string(kSchemaVersion),
+                 &err)) {
+        if (error)
+            *error = url.display + ": cannot stamp the schema version: " + err;
         return false;
     }
     return true;
@@ -1424,19 +1522,25 @@ bool RunLogWriter::openDatabase(const std::string &path, const std::string &fing
             *error = err;
         return false;
     }
-    // DeepSeek V4.1 Flash: do not run the migration statements on a schema a
-    // newer eggembt wrote (v0.2.0).
-    if (!checkSchemaVersion(*db, url, &err)) {
+    // DeepSeek V4.1 Flash: read the layout before touching it, refuse a newer
+    // one, and migrate an older one forward (v0.2.7, TODO.md item 8).
+    int schemaVersion = 0;
+    if (!readSchemaVersion(*db, url, &schemaVersion, &err)) {
         if (error)
             *error = err;
         return false;
     }
-    for (const char *statement : kSchema) {
-        if (!db->exec(statement, &err)) {
-            if (error)
-                *error = url.display + ": " + err;
-            return false;
-        }
+    if (schemaVersion > kSchemaVersion) {
+        if (error)
+            *error = url.display + " uses database schema version "
+                     + std::to_string(schemaVersion) + "; this eggembt supports up to "
+                     + std::to_string(kSchemaVersion) + " -- upgrade eggembt before writing it";
+        return false;
+    }
+    if (!migrateSchema(*db, url, schemaVersion, &err)) {
+        if (error)
+            *error = err;
+        return false;
     }
 
     const std::string logName = db->literal(url.log);
@@ -1553,7 +1657,8 @@ bool RunLogWriter::append(const PersistedRun &run, std::string *error)
     if (db_) {
         // The whole run goes in as one row; the columns beside run_json make
         // the real-world questions ("which runs crashed?") answerable in SQL.
-        const std::string line = runLine(run, attempt_);
+        bool notesTruncated = false;
+        const std::string line = runLine(run, attempt_, &notesTruncated);
         const std::string payload = line.substr(0, line.size() - 1);  // no line end in a row
         for (const std::string *text : {&run.initialMarking, &run.detail, &run.note,
                                         &run.crashAttribution, &run.crashKind, &payload}) {
@@ -1566,13 +1671,13 @@ bool RunLogWriter::append(const PersistedRun &run, std::string *error)
         const std::string sql =
             "INSERT INTO eggembt_runs"
             " (log_name, seq, attempt, initial_marking, outcome, detail, note,"
-            " crash_attribution, crash_kind, run_json)"
+            " crash_attribution, crash_kind, note_truncated, run_json)"
             " VALUES (" + db_->literal(dbLogName_) + ", " + std::to_string(dbNextSeq_) + ", "
             + std::to_string(attempt_) + ", "
             + db_->literal(run.initialMarking) + ", " + db_->literal(toString(run.outcome)) + ", "
             + db_->literal(run.detail) + ", " + db_->literal(run.note) + ", "
             + db_->literal(run.crashAttribution) + ", " + db_->literal(run.crashKind) + ", "
-            + db_->literal(payload) + ")";
+            + (notesTruncated ? "1" : "0") + ", " + db_->literal(payload) + ")";
         std::string err;
         if (!db_->exec(sql, &err)) {
             if (error)

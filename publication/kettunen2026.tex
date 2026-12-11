@@ -63,11 +63,12 @@
 
 \title{\textbf{Ant Colony Optimization for Coverage in Model-Based Testing}}
 \author{Esa Kettunen \\
-        The \texttt{eggembt} project \\
+        The \texttt{eggembt} Project \\
+        Version v0.2.7 \\
         \texttt{esa.kettunen@gmx.com}
        }
   
-\date{Draft of 9 December 2026}
+\date{Draft of 11 December 2026}
 
 \begin{document}
 
@@ -76,23 +77,24 @@
 \begin{abstract}
 
 We give a mathematical account of the modelling language and
-exploration heuristic used by \texttt{eggembt}, a Petri-net tool for
-model-based testing, optimized for model coverage.  We define the
-class of nets the tool accepts (basically places with bounds, weighted
-arcs, inhibitor arcs), augmented with types and labels for transitions,
-several named initial markings, as well as target and error markings with
-exact, covering, and incomplete match modes, milestones, rare transitions,
-crash predictions, fixed claims, and the per-element change declarations of a
-new specification version. We also define
-the lazy reachability graph---the state space of the net---which the
-tool builds during testing, the coverage and target machinery that
-turns the graph into a testing plan, and the ant-colony optimisation
-(ACO) that steers the plan.  The heuristic is a randomised search over
-walks of the graph, not a single stochastic process ``on the graph'' in
-the loose sense: its probability model is stated explicitly below, and
-the object that carries the randomness is the pheromone field together
-with the walk it modulates.  The field has two learned channels, one
-static \emph{off-target} channel, novelty weighting, back-propagating
+exploration heuristic used by Egge's Model-Based Tester
+(abbr.~\texttt{eggembt}), a Petri-net tool
+optimized for model coverage.  We define the class of nets the tool
+accepts (basically places with bounds, weighted arcs, inhibitor arcs),
+augmented with types and labels for transitions, several named initial
+markings, as well as target and error markings with exact, covering,
+and incomplete match modes, milestones, rare transitions, crash
+predictions, fixed claims, and the per-element change declarations of
+a new specification version. We also define the lazy reachability
+graph---the state space of the net---which the tool builds during
+testing, the coverage and target machinery that turns the graph into a
+testing plan, and the ant-colony optimisation (ACO) that steers the
+plan.  The heuristic is a randomised search over walks of the graph,
+not a single stochastic process ``on the graph'' in the loose sense:
+its probability model is stated explicitly below, and the object that
+carries the randomness is the pheromone field together with the walk
+it modulates.  The field has two learned channels, one static
+\emph{off-target} channel, novelty weighting, back-propagating
 deposits, evaporation, and an optional finer store indexed by a
 marking together with a hash of the recent trace (a \emph{T-suffix}).
 The final section relates the suggester's score to the colony.  The
@@ -101,7 +103,7 @@ movement, pheromone updates, and event selection.  Every definition is
 taken from the implementation, not invented for the paper; the default
 parameters quoted here are the ones in the current implementation.
 
-The tool is intended merely as a proof of concept but it also has some
+The tool is intended as a proof of concept but it also has some
 characteristics that show how model-based testing can be integrated into
 the software process of a real-world organization.
 
@@ -112,9 +114,9 @@ prompting, nudging, hand-waving, and overall project oversight
 responsibility of the author, a human, and so will be any errors to be
 found herein.
 
-A significant role for artificial intelligence as assistant test engineer was recognized.
+A significant role for artificial intelligence as assistant test
+engineer was recognized and outlined.
 
-My wife is a psychotherapist. She asked me, ``Was this work, was this research, worth anything if it was done by an AI? Was this research worth anything for you?''
 
 \end{abstract}
 
@@ -950,7 +952,10 @@ The effect on the choice rule is exactly the $a^{+}$ and $r^{+}$ terms in
 Equation~\eqref{eq:weight}: the pair attraction joins the base of the power,
 the pair repulsion joins the exponent of the decay.  A catastrophe suffered
 through one route therefore no longer condemns the same marking reached
-through another route.
+through another route.  The store itself is not recorded; the steps are.  A
+recorded run with the layer on therefore replays into a campaign with it off,
+and a recorded vanilla run replays with it on: the pair store is rebuilt from
+the steps under the campaign's current length.
 
 \subsection{One iteration}\label{sec:iteration}
 
@@ -2477,7 +2482,14 @@ the campaign log is a management-facing JSON-lines diary with a header, one
 entry per run and one per campaign, the command line, the verdict, and the
 coverage.  Notes attach a phase or a decision to the record.  The campaign log
 is append-only and refuses a file that is not an \texttt{eggembt} campaign log.  Two
-logs, two purposes: replay and audit.
+logs, two purposes: replay and audit.  \texttt{report MODEL -{}-log RUN
+-{}-campaign-log DIARY} shows both in one inspection: the replay reads only
+the run log, and the diary follows it read-only, either below the replay or
+alone.  The run log stores steps, not the graph: the markings, edges, and
+coverage are rebuilt by replay, and the database keeps the same run records
+plus aggregates rather than a second copy.  A changed specification therefore
+reuses the old record through replay and a structural comparison, not by
+inheriting the old graph.
 
 The run log can live in a file or in a named MariaDB log.  The database keeps
 one row per run with the full JSON beside the queryable columns, so the
@@ -2520,13 +2532,16 @@ human-readable label the event carries a structured
 \texttt{floating-point-exception}, \texttt{bad-system-call},
 \texttt{signal}, \texttt{normal-exit}, or \texttt{other}), so a report
 can group deaths without parsing text; an agent that does not classify
-its deaths leaves the field empty.  The event's note keeps the full
+its deaths leaves the field empty.  The event's note keeps the
 stop record, and the run's outcome detail, console report, JSON
 report, and run log all carry the kind of death.  The note is
 evidence, not semantics: it never changes the belief or the verdict.
-A strategy that relies on post-mortems should also set an upper bound
-to the the note size, because in the worst case a debugger command at a hot breakpoint
-can produce more text than the runs themselves.
+The stored note is bounded at 64 KiB (65536 bytes), because a debugger command
+at a hot breakpoint can produce more text than the runs themselves.  A longer
+note is cut at a UTF-8 boundary and ends with a marker that names its original
+size and the limit; the run also records a truncation flag, so a database query
+can find the runs whose evidence was cut.  The console trace view is shorter
+still: it keeps the first 1000 characters and appends \texttt{[truncated]}.
 
 The minimum evidence for a reproducible result is the specification version,
 the SUT version, the tool version, the graph fingerprint, the command line,
@@ -2590,8 +2605,9 @@ expensive instrument; the strategy decides when it is worth using.
   \item \emph{A fixed claim as proof.}  A clean run does not prove a repair;
         it only fails to refute the claim.  Keep the one-sided language.
   \item \emph{An unbounded note.}  A debugger command at a hot breakpoint can
-        grow the log without bound.  Decide a note budget before the campaign,
-        not after the disk fills.
+        produce more text than the runs themselves.  The stored note is
+        bounded at 64 KiB and says when it was cut; decide what evidence must
+        fit before the campaign.
   \item \emph{The wrong command.}  \texttt{run} is one run;
         \texttt{campaign} is the search.  A multi-run question asked with
         \texttt{run} is a usage error, not a small campaign.
@@ -2770,9 +2786,12 @@ the fingerprint cannot see what a label means in the SUT.
 A campaign is constrained with its boundaries.  \texttt{-{}-budget} stops it
 when the wall-clock timer matures, \texttt{-{}-max-runs} and \texttt{-{}-max-events} stop
 it at a count, and \texttt{-{}-max-states} stops the graph from growing past a
-limit.  The stop reason is part of the result: ``run limit reached'' and
-``time budget reached'' are not the same campaign as ``coverage complete'',
-even when the printed coverage numbers look similar.
+limit.  These boundaries are \emph{usage caps}: they describe what the
+experiment was allowed to spend, not what the SUT can do.  A campaign stopped
+by one is incomplete, and its coverage is a lower bound bought by that much
+runtime, markings, or events.  The stop reason is part of the result: ``run
+limit reached'' and ``time budget reached'' are not the same campaign as
+``coverage complete'', even when the printed coverage numbers look similar.
 
 Wall time is the least portable boundary.  The same budget buys fewer runs
 on a loaded machine, and the per-run rate depends on the SUT, the agent,
@@ -2930,7 +2949,7 @@ result means.  \texttt{eggembt} reports outcomes such as \texttt{completed},
 they describe what happened in one run.  They are not, by themselves, a
 conformance relation between a specification and an implementation.  This
 chapter supplies the missing vocabulary, compares the tool with Tretmans's
-\emph{ioco} theory \cite{tretmans1996ioco,tretmans2008model}, and lists what
+{\bf ioco} theory \cite{tretmans1996ioco,tretmans2008model}, and lists what
 the code would need before it could claim to be a conformance checker.
 
 \subsection{Runs, observations, and verdicts}
@@ -3085,7 +3104,7 @@ it is one sampled suspension trace on which no violation was seen.
 A conformance relation between an implementation and a specification. &
 A coverage-guided fault hunt against a Petri-net oracle with test purposes \\
 \addlinespace
-One initial state, inputs and outputs, silent $\tau$. & 
+One initial state, inputs and outputs, silent~$\tau$. &
 Several named initial markings, controllable/observable/internal transitions, and labels. \\
 \addlinespace
 Quantifies over all suspension traces of the specification. &
@@ -3116,8 +3135,8 @@ Untimed, data-free labels too; command hooks are external oracles. \\
 \end{center}
 
 The table is not a scorecard.  The two theories provide answers to different questions.
-{\bf ioco} asks whether every behaviour of the implementation is allowed by the
-specification.  \texttt{eggembt} asks how much of a declared graph can be
+What {\bf ioco} asks is whether every behaviour of the implementation is allowed by the
+specification, whereas  \texttt{eggembt} asks how much of a declared graph can be
 exercised, which hazards can be reached, and what evidence a campaign can
 produce.  A conformance checker with no test selection is impractical on a
 large graph; a coverage-guided tester with no conformance relation cannot
@@ -3268,7 +3287,11 @@ The \texttt{logs} command lists the named logs, and it deletes one only when
 the URL names that log explicitly; a URL that omits the log has the implicit
 name \texttt{default}, and the command refuses that target.  The formal
 content of a run is unchanged by either backend: the database is storage,
-not an oracle.
+not an oracle.  The database records the layout it uses.  A reader accepts an
+older layout, a writer migrates it forward in place with additive column
+changes and then stamps every named log with the version it wrote, and a
+database written by a newer tool is refused before any statement touches it.
+A migration never drops a run.
 
 \subsection{What is not in this document}
 
@@ -3302,17 +3325,17 @@ what the testing kept finding was the rare border cases
 where the system was e.g.~dropping out of or resuming fault tolerance.
 
 For years, the idea of of specification coverage stayed with me. Half
-of the time I thought genetic algorithms might be the silver bullet
-but somehow they did not quite fit the bill. Eventually I came up with the
+of the time I thought genetic algorithms might be the silver bullet,
+yet somehow they did not quite fit the bill. Eventually I came up with the
 idea of employing ant colony optimization instead.
 
 A year ago I became a pensioneer, and wrote up a list of things I
 still wanted to do. This project was the second on the list. I
 estimated the time required to build \texttt{eggembt} as two years; I
 knew I could concentrate on programming for mere two hours a day,
-and that would be on a good day. It felt a wee bit desperate and
+and that would be on a good day. Naturally, it felt a wee bit desperate and
 improbable. As it happens, the idea of using artificial intelligence
-came up. I wrote in a Claude prompt, {\em "Write a program, which uses
+came up, so one day I scribbled in a Claude prompt, {\em "Write a program, which uses
   Petri nets with inhibitors as a specification, and uses its
   reachability graph to run tests against a SUT ..."} Right now, as of
 writing this paragraph, it has taken less than a month, and the
@@ -3320,14 +3343,19 @@ program and its documentation are ``almost'' ready. My cup runneth over.
 
 I wish to heartily thank Leo Ojala, Timo Tuuliniemi, Esa Montonen,
 Markus Lindqvist, Heikki Tuominen, Erkki Ruohtula, Antti Valmari,
-Keijo Heljanko, Juha Viskari, Antti Laine, Antti Huima, Tero Jyrinki,
-Jani Koivulainen, and Vesa Luukkala for their different, yet often
-unintended, contributions to my individual process.
+Keijo Heljanko, Marko Mäkelä, Kimmo Varpaaniemi, Juha Viskari, Antti
+Laine, Antti Huima, Tero Jyrinki, Jani Koivulainen, and Vesa Luukkala
+for their different, yet often unintended, contributions to my
+individual process.
+
+My wife is a psychotherapist. She asked me, ``Was this work, was this
+research, worth anything at all, if it was done by an AI? Was this research
+worth anything for you?''
 
 \section{Having an AI agent as one's assistant test engineer}\label{sec:ai-assistant}
 
-By now it is obvious that any kind of testing will not be run by
-humans only. We somehow feel this section is of more importance than the
+By now it is obvious that any form of testing will not be run by
+humans only any longer. We somehow feel this section is of more importance than the
 relatively technical content in the rest of the report. Artificial
 intelligence is becoming a major factor on the planet, and we need to
 learn to cope with the change. We have to understand what AI can do
@@ -3370,8 +3398,8 @@ but its interpretation was too hasty.  It seems the T-suffix campaign had shared
 machine with another campaign, completed fewer runs, and therefore covered
 less.  When the campaigns were compared at equal run counts, the two were
 identical through 134 runs; the final difference was only where the budget cut
-the last run.  The assistant found this once I asked it to separate guidance
-from throughput.  That question was my contribution, and it changed the
+the last run.  The assistant found this, once I asked it to separate guidance
+from throughput.  Questioning this  was my contribution, and it changed the
 conclusion. The solution to the question was the assistant's idea, and a good one at that.
 
 The same correction happened with the no-ant control.  At the default seed

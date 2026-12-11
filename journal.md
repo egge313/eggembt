@@ -5552,3 +5552,125 @@ sample also carries the new name.
 
 Egge's review, commit, and push. The tracked changes are staged; the untracked
 backup files, the lock file, `publication/svg-inkscape/`, and `temp/` are not.
+
+## 65. Update: 11 December 2026 (DeepSeek V4.1 Flash)
+
+The tasks in `TODO.md` for this round were:
+
+6. The campaign-log view for `report`.
+7. The stored-note size policy.
+8. The MariaDB schema migration story.
+
+Added before the commit:
+
+9. Just checking: In a campaign, are the markings and edges stored?
+Are they in the database, too? Can they be used in the next campaign,
+even if the specification has changed? If the specification has
+changed, some of the markings and edges would not be realizable but
+most of the old RG could be useful. This might be a cause for a
+feature, especially with pruning feature.
+
+10. Can a log created with pairing (T-suffixes) be used as a baseline
+for a vanilla run/campaign (which has no T-suffixes)? How about vice
+versa? Make this a feature?
+
+11. Yet another termination class: Usage cap, meaning runtime, number of markings, etc.
+
+12. Standing order: Below the title of the publication, the current
+version number will be given. No other references to version numbers
+in the publication, though.
+
+### The campaign-log view in `report`
+
+`report MODEL --campaign-log FILE` prints the management diary beside a
+run-log report or alone. The console and JSON printing moved out of
+`cmdCampaignLog` into shared helpers, so `campaign-log` and `report` cannot
+drift. The view is read-only and does not feed the step reconstruction:
+with `--log`, the diary follows the replay; with no `--log`, only the diary
+is shown, and the run-log switches (`--trace`, `--transitions`, `--dot`,
+and the rest) are refused with `--trace needs --log`. The report's JSON adds
+a `campaign_log` object with the file, header, runs, campaigns, and warnings.
+The CLI scenario covers both modes, the JSON key, and the usage errors.
+
+### The stored-note policy
+
+A gdb command at a hot breakpoint can put megabytes into one event note.
+`boundedEventNote()` now caps the stored note at 65536 bytes, backs off to a
+UTF-8 boundary, and appends
+`[truncated: note was N bytes; the stored-note limit is 65536 bytes]`.
+`RunLogIO::runLine()` applies the policy, so the file backend and MariaDB
+inherit the same form. A cut note sets `"notes_truncated":true` in the run
+JSON; MariaDB adds `eggembt_runs.note_truncated` for SQL. A note that already
+carries the marker is not cut again. The event keeps its full note in memory;
+only the stored form is bounded. The unit tests cover the bound, the marker,
+the flag, and a UTF-8 character that straddles the limit. The MariaDB test
+runs an agent that emits a 100000-byte note and checks the marker and the
+column.
+
+### The schema migration ladder
+
+The database schema version is 2. Version 1 was the layout through the
+v0.2.0 columns; version 2 adds `eggembt_runs.note_truncated`. A reader
+accepts version 0 or 1 and falls back to the old shape; a writer migrates an
+older database in place through the idempotent `ALTER TABLE` and
+`CREATE TABLE IF NOT EXISTS` blocks, then stamps every log with the version
+it has just written. A database that records a newer version is refused
+before any statement touches it, with the advice to upgrade eggembt. No
+migration drops data. The MariaDB test covers a version-1 database that the
+reader accepts and the next writer upgrades, a version-3 database that every
+reader and writer refuses, and the new column's default.
+
+### The review items
+
+**Are the markings and edges stored?** The run log stores the steps, events,
+and timing; `report` rebuilds the markings, edges, and coverage by replay,
+and `--coverage-elements` is the export. The campaign log keeps aggregate
+counts. MariaDB keeps the same run JSON plus the per-transition aggregates,
+not a separate graph. A changed specification therefore does not inherit the
+old graph: `diff` names the structural changes, and
+`--previous OLD --reuse-log LOG` replays the old runs that still fit and
+reuses their pheromone only. Storing every marking and edge would duplicate
+the graph and age as soon as the model changes.
+
+**Can a T-suffix log baseline a vanilla campaign?** Yes, in both directions.
+The pair store is not recorded; the steps are, and the pairs are rebuilt
+under the current campaign's `--tsuffix`. A T-suffix log continued without
+the layer restores the coverage and ignores the pairs; a vanilla log
+continued with `--tsuffix N` rebuilds them from the steps. The CLI scenario
+runs both directions and checks that the report replays both runs.
+
+**Is a usage cap a new termination class?** It is the existing family of
+boundaries: `--budget` for runtime and `--max-runs`, `--max-events`, and
+`--max-states` for runs, events, and markings. The manual now names them as
+usage caps and says that a campaign stopped by one is incomplete; the stop
+reason already names the cap. No new switch was needed.
+
+**The publication version.** Item 12 asks for the current version below the
+title and no other version references. The title block carries `v0.2.7`;
+Appendix II remains a literal proof and keeps its historical version
+sentence unchanged.
+
+### Tests and documentation
+
+The unit suite adds the stored-note bound and its UTF-8 boundary. The CLI
+test now has 66 scenarios, adding the combined and diary-only `report`
+views, their usage errors, and the two T-suffix baseline directions. The
+MariaDB test has 19 scenarios, adding the version-1 upgrade, the version-3
+refusal, and the bounded-note row. The full CTest run passed 21 of 21.
+
+The manual gains the campaign-log view, the stored-note policy, the schema
+ladder, the usage-cap wording, and the storage and T-suffix answers. The
+publication's evidence trail, T-suffix section, and boundary section carry
+the same statements. The PDF was rebuilt with TeX Live on 11 December 2026
+for version `v0.2.7` and is 58 pages with no overfull boxes; Appendix II's
+source is byte-for-byte identical to the committed version.
+
+The living version strings in `src/Version.h`, `README.md`, `INSTALL.md`,
+`userdoc.md`, and the publication README now say `v0.2.7`; the campaign-log
+sample also carries the new name.
+
+### What remains
+
+Egge's review, commit, and push. The tracked changes are staged; the
+untracked backup files, the lock file, `publication/svg-inkscape/`, and
+`temp/` are not.

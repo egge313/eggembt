@@ -83,8 +83,10 @@ begin database-schema-and-rows
     || fail "the log header was not stored"
 [ "$(sql "SELECT format_version FROM eggembt_test.eggembt_logs WHERE name='runs'")" = "1" ] \
     || fail "the format version was not stored"
-[ "$(sql "SELECT schema_version FROM eggembt_test.eggembt_logs WHERE name='runs'")" = "1" ] \
+[ "$(sql "SELECT schema_version FROM eggembt_test.eggembt_logs WHERE name='runs'")" = "2" ] \
     || fail "the schema version was not stored"
+[ "$(sql "SELECT note_truncated FROM eggembt_test.eggembt_runs WHERE log_name='runs' LIMIT 1")" = "0" ] \
+    || fail "a run without a truncated note is marked truncated"
 [ "$(sql "SELECT COUNT(*) FROM eggembt_test.eggembt_runs WHERE log_name='runs'")" -ge 1 ] \
     || fail "no run row was stored"
 [ "$(sql "SELECT DISTINCT outcome FROM eggembt_test.eggembt_runs WHERE log_name='runs'")" = "completed" ] \
@@ -108,6 +110,42 @@ begin database-schema-and-rows
 # DeepSeek V4.1 Flash: the timer is stored with the attempt (v0.2.0).
 [ "$(sql "SELECT quiescence_ms FROM eggembt_test.eggembt_sessions WHERE log_name='runs'")" = "40" ] \
     || fail "the session row does not keep the quiescence timer"
+
+begin database-stored-note-limit
+# DeepSeek V4.1 Flash: v0.2.7 (TODO.md item 7) -- the database stores the same
+# bounded event note as the file backend, and the run row says it was cut.
+cat >"$TMP/note-agent.sh" <<'EOF'
+#!/bin/sh
+echo '{"type":"hello","protocol":1,"name":"note-agent","snapshot":false,"crash":false,"restart_ms":0}'
+BIG=$(head -c 100000 /dev/zero | tr '\0' x)
+while IFS= read -r line; do
+    case "$line" in
+        *'"type":"start_run"'*) echo '{"type":"run_started","ok":true}' ;;
+        *'"type":"stimulate"'*button.coffee*)
+            printf '%s\n' '{"type":"event","kind":"stimulated","label":"button.coffee","t":1}'
+            printf '%s\n' '{"type":"event","kind":"observed","label":"coffee.served","t":2,"note":"'"$BIG"'"}'
+            ;;
+        *'"type":"stimulate"'*button.tea*)
+            printf '%s\n' '{"type":"event","kind":"stimulated","label":"button.tea","t":1}'
+            printf '%s\n' '{"type":"event","kind":"observed","label":"tea.served","t":2}'
+            ;;
+        *'"type":"stimulate"'*)
+            label=$(printf '%s' "$line" | sed -n 's/.*"label":"\([^"]*\)".*/\1/p')
+            printf '{"type":"event","kind":"stimulated","label":"%s","t":1}\n' "$label"
+            ;;
+        *'"type":"shutdown"'*) exit 0 ;;
+    esac
+done
+EOF
+NOTEURL="mariadb://root@localhost/eggembt_test/notes?socket=$SOCK"
+run 0 "$EGGEMBT" run "$MODEL" --agent "sh $TMP/note-agent.sh" --quiescence 40 \
+    --max-events 12 --max-runs 1 --log "$NOTEURL" --quiet
+[ "$(sql "SELECT note_truncated FROM eggembt_test.eggembt_runs WHERE log_name='notes'")" = "1" ] \
+    || fail "the truncated note is not flagged in the database"
+[ "$(sql "SELECT run_json LIKE '%[truncated: note was 100000 bytes; the stored-note limit is 65536 bytes]%' FROM eggembt_test.eggembt_runs WHERE log_name='notes'")" = "1" ] \
+    || fail "the database run JSON lacks the truncation marker"
+[ "$(sql "SELECT CHAR_LENGTH(run_json) > 65536 FROM eggembt_test.eggembt_runs WHERE log_name='notes'")" = "1" ] \
+    || fail "the note was not stored at the expected bound"
 
 begin database-transitions
 # DeepSeek V4.1 Flash: transition visit and firing-interval statistics
@@ -218,7 +256,7 @@ run 0 "$EGGEMBT" run "$MODEL" --simulate --seed 4 --quiescence 40 --max-runs 1 \
     --log "$LEGACY" --quiet
 [ "$(sql "SELECT COUNT(*) FROM eggembt_test.eggembt_sessions WHERE log_name='legacy'")" = "1" ] \
     || fail "the old database did not regain the session table"
-[ "$(sql "SELECT schema_version FROM eggembt_test.eggembt_logs WHERE name='legacy'")" = "1" ] \
+[ "$(sql "SELECT schema_version FROM eggembt_test.eggembt_logs WHERE name='legacy'")" = "2" ] \
     || fail "the old database did not regain the schema version"
 [ "$(sql "SELECT attempt FROM eggembt_test.eggembt_runs WHERE log_name='legacy' ORDER BY seq DESC LIMIT 1")" = "2" ] \
     || fail "the old database did not continue at attempt 2"
@@ -230,21 +268,40 @@ awk '/attempt 1   1 run/ {one=NR} /attempt 2   1 run/ {two=NR}
      END {exit !(one && two && one < two)}' "$TMP/out" \
     || fail "the attempt table is not oldest first"
 
+begin database-v1-migration
+# DeepSeek V4.1 Flash: v0.2.7 (TODO.md item 8) -- a reader accepts the old
+# layout, and the next writer migrates it in place. Version 1 lacked the
+# note marker; the migration adds it and stamps the database 2.
+sql 'ALTER TABLE eggembt_test.eggembt_runs DROP COLUMN note_truncated'
+sql "UPDATE eggembt_test.eggembt_logs SET schema_version=1"
+run 0 "$EGGEMBT" report "$MODEL" --log "$URL1" --no-color
+has "runs replayed"
+[ "$(sql "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='eggembt_test' AND table_name='eggembt_runs' AND column_name='note_truncated'")" = "0" ] \
+    || fail "the reader created the version-2 column"
+run 0 "$EGGEMBT" run "$MODEL" --simulate --seed 6 --quiescence 40 --max-runs 1 \
+    --log "$URL1" --quiet
+[ "$(sql "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='eggembt_test' AND table_name='eggembt_runs' AND column_name='note_truncated'")" = "1" ] \
+    || fail "the writer did not add the version-2 column"
+[ "$(sql "SELECT COUNT(*) FROM eggembt_test.eggembt_logs WHERE schema_version<>2")" = "0" ] \
+    || fail "the writer did not stamp every log with schema version 2"
+[ "$(sql "SELECT note_truncated FROM eggembt_test.eggembt_runs WHERE log_name='runs' ORDER BY seq DESC LIMIT 1")" = "0" ] \
+    || fail "the migrated run column defaults to truncated"
+
 begin database-future-schema
 # DeepSeek V4.1 Flash: a database whose layout is newer than this binary
 # knows is refused before a migration or a read touches it (v0.2.0). A reader
 # must not discover an unknown column halfway through.
-sql "UPDATE eggembt_test.eggembt_logs SET schema_version=2 WHERE name='runs'"
+sql "UPDATE eggembt_test.eggembt_logs SET schema_version=3 WHERE name='runs'"
 run 2 "$EGGEMBT" report "$MODEL" --log "$URL1" --no-color
-has "uses database schema version 2; this eggembt supports up to 1 -- upgrade eggembt before reading it"
+has "uses database schema version 3; this eggembt supports up to 2 -- upgrade eggembt before reading it"
 run 2 "$EGGEMBT" run "$MODEL" --simulate --quiescence 40 --max-runs 1 \
     --log "$URL1" --quiet
-has "uses database schema version 2; this eggembt supports up to 1"
+has "uses database schema version 3; this eggembt supports up to 2"
 run 3 "$EGGEMBT" logs "$URL1" --no-color
-has "uses database schema version 2; this eggembt supports up to 1"
+has "uses database schema version 3; this eggembt supports up to 2"
 run 3 "$EGGEMBT" logs "$URL1" --transitions --no-color
-has "uses database schema version 2; this eggembt supports up to 1"
-sql "UPDATE eggembt_test.eggembt_logs SET schema_version=1 WHERE name='runs'"
+has "uses database schema version 3; this eggembt supports up to 2"
+sql "UPDATE eggembt_test.eggembt_logs SET schema_version=2 WHERE name='runs'"
 run 0 "$EGGEMBT" report "$MODEL" --log "$URL1" --no-color
 has "runs replayed"
 

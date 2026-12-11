@@ -1280,3 +1280,76 @@ modes are built and exercised by the CLI test.
 The remaining suggestions stand. The campaign-log view for `report`, the
 stored-note size policy, and the MariaDB schema migration story are the
 strongest next candidates.
+
+## Follow-up: v0.2.7 closes three suggestions and answers the review items
+
+The `v0.2.7` round selected the three suggestions behind `TODO.md` items 6,
+7, and 8, then answered the review items 9, 10, and 11 and the publication
+order 12.
+
+- **Campaign-log view in `report`.** `report MODEL --campaign-log FILE`
+  prints the diary's header, campaigns, and runs, either below a run-log
+  report or alone. The view reuses the `campaign-log` printer, so the two
+  commands cannot drift; `--json` adds a `campaign_log` object to the report,
+  and the step reconstruction still reads only the run log.
+- **Stored-note limit.** A stored event note keeps at most 64 KiB of text,
+  backs off to a UTF-8 boundary, and ends with a marker that names the
+  original size and the limit. The run entry carries
+  `"notes_truncated": true`; MariaDB stores the same JSON and adds
+  `eggembt_runs.note_truncated`. The console trace view keeps its shorter
+  1000-character summary.
+- **Schema migration ladder.** The database schema is version 2. A reader
+  accepts version 0 or 1 and refuses a newer one; a writer migrates an older
+  database in place with additive statements, then stamps every named log
+  with the version it has written. No step drops data. The MariaDB test
+  covers a version-1 upgrade and a version-3 refusal.
+
+### The review items
+
+**Are the markings and edges stored?** The run log stores the steps, events,
+and timings; `report` rebuilds the markings, edges, and coverage by replay,
+and `--coverage-elements` is the export. The campaign log keeps aggregate
+counts. MariaDB keeps the same run JSON plus the per-transition aggregates,
+not a separate graph. A changed specification therefore does not inherit the
+old graph: `diff` names the structural changes, and
+`--previous OLD --reuse-log LOG` replays the old runs that still fit and
+reuses their pheromone only.
+
+**Can a T-suffix log baseline a vanilla campaign?** Yes, in both directions.
+The pair store is not recorded; the steps are, and the pairs are rebuilt
+under the current campaign's `--tsuffix`. A T-suffix log continued without
+the layer restores coverage and ignores the pairs; a vanilla log continued
+with `--tsuffix N` rebuilds them from the steps. The CLI test now exercises
+both directions.
+
+**Is a usage cap a new termination class?** It is the existing family of
+boundaries: `--budget` for runtime and `--max-runs`, `--max-events`, and
+`--max-states` for runs, events, and markings. The manual now names them as
+usage caps and says that a campaign stopped by one is incomplete; the stop
+reason already names the cap. No new switch was needed.
+
+### The publication version
+
+Item 12 asks for the current version below the title and no other version
+references. The title block carries `v0.2.7`; Appendix II remains a literal
+proof and keeps its historical version sentence unchanged.
+
+### Tests and documentation
+
+The unit suite adds the stored-note bound and its UTF-8 boundary. The CLI
+test now has 66 scenarios, adding the combined and diary-only `report` views,
+their usage errors, and the two T-suffix baseline directions. The MariaDB
+test has 19 scenarios, adding the version-1 upgrade, the version-3 refusal,
+and the bounded-note row. The full CTest run passed 21 of 21.
+
+The manual gains the campaign-log view, the stored-note policy, the schema
+ladder, the usage-cap wording, and the storage and T-suffix answers. The
+publication's evidence trail, T-suffix section, and boundary section carry
+the same statements; the PDF was rebuilt on 11 December 2026 for version
+`v0.2.7` and is 58 pages with no overfull boxes. Appendix II's source is
+byte-for-byte identical to the committed version.
+
+### What remains
+
+Egge's review, commit, and push. The tracked changes are staged; the
+untracked backup files, `publication/svg-inkscape/`, and `temp/` are not.

@@ -536,6 +536,118 @@ std::string logSpec(const JsonValue &entry)
     return text;
 }
 
+// DeepSeek V4.1 Flash: the campaign-log view shared by `campaign-log` and
+// `report --campaign-log` (v0.2.7, TODO.md item 6). Keeping one printer means
+// the diary looks the same in both commands and neither can drift.
+JsonValue campaignLogJsonValue(const std::string &path, const CampaignLogContents &contents)
+{
+    JsonValue runs = JsonValue::array();
+    for (const JsonValue &run : contents.runs)
+        runs.push(run);
+    JsonValue campaigns = JsonValue::array();
+    for (const JsonValue &campaign : contents.campaigns)
+        campaigns.push(campaign);
+    JsonValue warnings = JsonValue::array();
+    for (const std::string &warning : contents.warnings)
+        warnings.push(JsonValue::string(warning));
+    JsonValue j = JsonValue::object();
+    j.set("file", JsonValue::string(path));
+    j.set("header", contents.header);
+    j.set("runs", std::move(runs));
+    j.set("campaigns", std::move(campaigns));
+    j.set("warnings", std::move(warnings));
+    return j;
+}
+
+void printCampaignLogBody(const Console &con, std::ostream &out, const std::string &path,
+                          const CampaignLogContents &contents, long long campaignFilter,
+                          long long lastCount, std::size_t campaignCount,
+                          std::size_t selectedCount, bool showRuns)
+{
+    const JsonValue &header = contents.header;
+    out << con.bold("Campaign log") << "  " << path << "\n";
+    out << "  format " << logText(header, "format") << " "
+        << static_cast<long long>(logNumber(header, "version")) << ", tool "
+        << logText(header, "tool") << ", created " << logText(header, "time") << "\n";
+    const std::string loggedSpec = logSpec(header);
+    if (!loggedSpec.empty())
+        out << "  spec " << truncate(loggedSpec, 69) << "\n";
+    const std::string command = logText(header, "command");
+    if (!command.empty())
+        out << "  command " << truncate(command, 67) << "\n";
+    out << "  entries " << contents.campaigns.size() << " campaign(s), "
+        << contents.runs.size() << " run(s)";
+    if (campaignFilter > 0)
+        out << "  (campaign " << campaignFilter << " of " << campaignCount << ")";
+    else if (lastCount > 0)
+        out << "  (last " << selectedCount << " of " << campaignCount << ")";
+    out << "\n";
+
+    if (contents.campaigns.empty() && contents.runs.empty()) {
+        out << "  (no entries yet)\n";
+        return;
+    }
+
+    for (const JsonValue &campaign : contents.campaigns) {
+        const long long id = static_cast<long long>(logNumber(campaign, "campaign"));
+        const std::string verdict = logText(campaign, "verdict");
+        const std::string stop = logText(campaign, "stop_reason");
+        out << "\n  " << con.bold("campaign " + std::to_string(id)) << "  "
+            << logText(campaign, "time") << "  " << (verdict.empty() ? "?" : verdict) << "\n";
+        if (!stop.empty())
+            out << "    stop " << truncate(stop, 67) << "\n";
+        const std::string campaignSpec = logSpec(campaign);
+        if (!campaignSpec.empty() && campaignSpec != loggedSpec)
+            out << "    spec " << truncate(campaignSpec, 68) << "\n";
+        out << "    runs " << static_cast<long long>(logNumber(campaign, "runs"))
+            << " (" << static_cast<long long>(logNumber(campaign, "faults")) << " faults, "
+            << static_cast<long long>(logNumber(campaign, "crashes")) << " crashes), fixed disproved "
+            << static_cast<long long>(logNumber(campaign, "fixed_disproved_count")) << "\n";
+        const JsonValue *coverage = campaign.find("coverage");
+        if (coverage && coverage->isObject()) {
+            const auto part = [&](const char *covered, const char *known) {
+                return std::to_string(static_cast<long long>(logNumber(*coverage, covered))) + "/"
+                       + std::to_string(static_cast<long long>(logNumber(*coverage, known)));
+            };
+            out << "    coverage  states " << part("states_covered", "states_known") << ", edges "
+                << part("edges_covered", "edges_known") << ", transitions "
+                << part("transitions_covered", "transitions_total") << "\n";
+        }
+        out << "    wall " << formatMillis(logNumber(campaign, "wall_ms")) << "\n";
+        const std::string note = logList(campaign, "notes", "; ");
+        if (!note.empty())
+            out << "    note " << truncate(note, 68) << "\n";
+        const std::string campaignCommand = logText(campaign, "command");
+        if (!campaignCommand.empty() && campaignCommand != command)
+            out << "    command " << truncate(campaignCommand, 65) << "\n";
+    }
+
+    if (!showRuns)
+        return;
+    out << "\n  " << con.bold("Runs") << "  (" << contents.runs.size() << ", oldest first)\n";
+    std::size_t runIndex = 0;
+    for (const JsonValue &run : contents.runs) {
+        ++runIndex;
+        const long long number =
+            static_cast<long long>(logNumber(run, "run", static_cast<double>(runIndex)));
+        const long long campaign = static_cast<long long>(logNumber(run, "campaign"));
+        const std::string verdict = logText(run, "verdict");
+        const std::string outcome = logText(run, "outcome");
+        out << "  c" << campaign << " run " << padRight(std::to_string(number), 4)
+            << padRight(verdict, 10) << padRight(outcome, 14)
+            << padRight(std::to_string(static_cast<long long>(logNumber(run, "events"))) + " ev", 8)
+            << "+" << static_cast<long long>(logNumber(run, "new_states")) << " states  +"
+            << static_cast<long long>(logNumber(run, "new_edges")) << " edges  "
+            << formatMillis(logNumber(run, "duration_ms")) << "\n";
+        const std::string detail = logText(run, "detail");
+        if (!detail.empty())
+            out << "    " << truncate(detail, 72) << "\n";
+        const std::string note = logList(run, "notes", "; ");
+        if (!note.empty())
+            out << "    note " << truncate(note, 67) << "\n";
+    }
+}
+
 }  // namespace
 
 // ===========================================================================
@@ -556,7 +668,8 @@ void printUsage(std::ostream &out)
         << "  run MODEL        one test run against a system (an agent, or the built-in simulator)\n"
         << "  campaign MODEL   test runs until everything explored is covered or a limit is hit\n"
         << "  report MODEL     replay a run log, or one attempt, and show the coverage\n"
-        << "                   reached so far\n"
+        << "                   reached so far; --campaign-log adds the diary, or shows it\n"
+        << "                   alone\n"
         << "  logs URL         list the named run logs in a MariaDB database, or delete one\n"  // DeepSeek V4.1 Flash
         << "  campaign-log FILE  read the --log-file campaign diary, attempt by attempt\n"
         << "  diff OLD NEW     compare two specification versions and report what changed\n"  // DeepSeek V4.1 Flash
@@ -782,14 +895,18 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             << kSimHelp;
     } else if (command == "report") {
         out << "eggembt report MODEL --log FILE [--attempt N] [--json FILE]\n"
-            << "              [--runs | --trace N] [--no-color] [--dot FILE] [--net-dot FILE]\n"
-            << "              [--coverage-elements] [--transitions] [--dump-pheromone FILE]\n"
-            << "              [--tsuffix N]\n\n"
+            << "              [--runs | --trace N] [--campaign-log FILE] [--no-color]\n"
+            << "              [--dot FILE] [--net-dot FILE] [--coverage-elements]\n"
+            << "              [--transitions] [--dump-pheromone FILE] [--tsuffix N]\n\n"
             << "Replays the run log into the model and shows the coverage reached, what is still uncovered,\n"
             << "the error markings with their budgets, the crash kinds, and the findings of the recorded\n"
             << "runs. A multi-run log also gets the cumulative equal-run coverage curve.\n"
             // DeepSeek V4.1 Flash: the database backend (v0.1.2 item 3).
             << "The log may also be a mariadb:// URL (see `eggembt help run`).\n\n"
+            // DeepSeek V4.1 Flash: the campaign-log view (v0.2.7, TODO.md item 6).
+            << "The campaign log is the management diary beside the run log. Its view is read-only and\n"
+            << "separate from the step reconstruction: --campaign-log FILE adds the header, the campaign\n"
+            << "entries and the run entries to this report, and with no --log it shows only the diary.\n\n"
             // DeepSeek V4.1 Flash: attempts in one file (v0.1.8 item 1).
             << "A campaign that appends to an existing log starts a new attempt. The log marks\n"
             << "each attempt's start, so a restarted campaign and a concatenated log are one\n"
@@ -814,7 +931,8 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             << "                       day) or YYYY-MM-DDTHH:MM:SS UTC. A date-only --until\n"
             << "                       includes that day. Undated runs are left out and counted.\n"
             << "  --dump-pheromone FILE  write the colony's pheromone (per edge and T-suffix pair) as JSON\n"
-            << "  --tsuffix N            rebuild the (marking, T-suffix) pairs at length N; give the campaign's --tsuffix\n";
+            << "  --tsuffix N            rebuild the (marking, T-suffix) pairs at length N; give the campaign's --tsuffix\n"
+            << "  --campaign-log FILE    add the --log-file diary (header, campaigns, runs); alone, show only it\n";
     } else if (command == "logs") {
         // DeepSeek V4.1 Flash: database maintenance (v0.1.3 item 1.2).
         out << "eggembt logs URL [--delete [--dry-run] | --transitions]\n"
@@ -1616,110 +1734,16 @@ int cmdCampaignLog(const std::vector<std::string> &argv, std::ostream &out, std:
     }
 
     if (args.given("json")) {
-        JsonValue runs = JsonValue::array();
-        for (const JsonValue &run : contents.runs)
-            runs.push(run);
-        JsonValue campaigns = JsonValue::array();
-        for (const JsonValue &campaign : contents.campaigns)
-            campaigns.push(campaign);
-        JsonValue warnings = JsonValue::array();
-        for (const std::string &warning : contents.warnings)
-            warnings.push(JsonValue::string(warning));
-        JsonValue j = JsonValue::object();
-        j.set("file", JsonValue::string(path));
-        j.set("header", contents.header);
-        j.set("runs", std::move(runs));
-        j.set("campaigns", std::move(campaigns));
-        j.set("warnings", std::move(warnings));
         std::ofstream f(args.get("json"));
-        f << j.dump() << "\n";
+        f << campaignLogJsonValue(path, contents).dump() << "\n";
         if (!f) {
             err << "eggembt campaign-log: cannot write " << args.get("json") << "\n";
             return kExitUsage;
         }
     }
 
-    const JsonValue &header = contents.header;
-    out << con.bold("Campaign log") << "  " << path << "\n";
-    out << "  format " << logText(header, "format") << " " << static_cast<long long>(logNumber(header, "version"))
-        << ", tool " << logText(header, "tool") << ", created " << logText(header, "time") << "\n";
-    const std::string loggedSpec = logSpec(header);
-    if (!loggedSpec.empty())
-        out << "  spec " << truncate(loggedSpec, 69) << "\n";
-    const std::string command = logText(header, "command");
-    if (!command.empty())
-        out << "  command " << truncate(command, 67) << "\n";
-    out << "  entries " << contents.campaigns.size() << " campaign(s), " << contents.runs.size()
-        << " run(s)";
-    if (campaignFilter > 0)
-        out << "  (campaign " << campaignFilter << " of " << ids.size() << ")";
-    else if (lastCount > 0)
-        out << "  (last " << selected.size() << " of " << ids.size() << ")";
-    out << "\n";
-
-    if (contents.campaigns.empty() && contents.runs.empty()) {
-        out << "  (no entries yet)\n";
-        return kExitOk;
-    }
-
-    for (const JsonValue &campaign : contents.campaigns) {
-        const long long id = static_cast<long long>(logNumber(campaign, "campaign"));
-        const std::string verdict = logText(campaign, "verdict");
-        const std::string stop = logText(campaign, "stop_reason");
-        out << "\n  " << con.bold("campaign " + std::to_string(id)) << "  "
-            << logText(campaign, "time") << "  " << (verdict.empty() ? "?" : verdict) << "\n";
-        if (!stop.empty())
-            out << "    stop " << truncate(stop, 67) << "\n";
-        const std::string campaignSpec = logSpec(campaign);
-        if (!campaignSpec.empty() && campaignSpec != loggedSpec)
-            out << "    spec " << truncate(campaignSpec, 68) << "\n";
-        out << "    runs " << static_cast<long long>(logNumber(campaign, "runs"))
-            << " (" << static_cast<long long>(logNumber(campaign, "faults")) << " faults, "
-            << static_cast<long long>(logNumber(campaign, "crashes")) << " crashes), fixed disproved "
-            << static_cast<long long>(logNumber(campaign, "fixed_disproved_count")) << "\n";
-        const JsonValue *coverage = campaign.find("coverage");
-        if (coverage && coverage->isObject()) {
-            const auto part = [&](const char *covered, const char *known) {
-                return std::to_string(static_cast<long long>(logNumber(*coverage, covered))) + "/"
-                       + std::to_string(static_cast<long long>(logNumber(*coverage, known)));
-            };
-            out << "    coverage  states " << part("states_covered", "states_known") << ", edges "
-                << part("edges_covered", "edges_known") << ", transitions "
-                << part("transitions_covered", "transitions_total") << "\n";
-        }
-        out << "    wall " << formatMillis(logNumber(campaign, "wall_ms")) << "\n";
-        const std::string note = logList(campaign, "notes", "; ");
-        if (!note.empty())
-            out << "    note " << truncate(note, 68) << "\n";
-        const std::string campaignCommand = logText(campaign, "command");
-        if (!campaignCommand.empty() && campaignCommand != command)
-            out << "    command " << truncate(campaignCommand, 65) << "\n";
-    }
-
-    if (args.has("runs")) {
-        out << "\n  " << con.bold("Runs") << "  (" << contents.runs.size() << ", oldest first)\n";
-        std::size_t runIndex = 0;
-        for (const JsonValue &run : contents.runs) {
-            ++runIndex;
-            const long long number = static_cast<long long>(logNumber(run, "run", static_cast<double>(runIndex)));
-            const long long campaign = static_cast<long long>(logNumber(run, "campaign"));
-            const std::string verdict = logText(run, "verdict");
-            const std::string outcome = logText(run, "outcome");
-            out << "  c" << campaign << " run " << padRight(std::to_string(number), 4)
-                << padRight(verdict, 10)
-                << padRight(outcome, 14)
-                << padRight(std::to_string(static_cast<long long>(logNumber(run, "events"))) + " ev", 8)
-                << "+" << static_cast<long long>(logNumber(run, "new_states")) << " states  +"
-                << static_cast<long long>(logNumber(run, "new_edges")) << " edges  "
-                << formatMillis(logNumber(run, "duration_ms")) << "\n";
-            const std::string detail = logText(run, "detail");
-            if (!detail.empty())
-                out << "    " << truncate(detail, 72) << "\n";
-            const std::string note = logList(run, "notes", "; ");
-            if (!note.empty())
-                out << "    note " << truncate(note, 67) << "\n";
-        }
-    }
+    printCampaignLogBody(con, out, path, contents, campaignFilter, lastCount, ids.size(),
+                         selected.size(), args.has("runs"));
     return kExitOk;
 }
 
@@ -1735,8 +1759,8 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
     // `--transitions` shows the file log's timings without MariaDB (v0.1.5
     // item 1, the file-log statistics suggestion).
     spec.flags.insert({"runs", "coverage-elements", "transitions"});
-    spec.valued.insert({"log", "json", "trace", "dot", "net-dot", "dump-pheromone", "tsuffix",
-                        "attempt", "since", "until"});
+    spec.valued.insert({"log", "campaign-log", "json", "trace", "dot", "net-dot",
+                        "dump-pheromone", "tsuffix", "attempt", "since", "until"});
     Args args;
     std::string error;
     Console plain{out, err};
@@ -1747,8 +1771,21 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
         printCommandHelp(out, "report");
         return kExitOk;
     }
-    if (args.positional.size() != 1 || !args.given("log"))
-        return usageError(con, "expected a model file and --log FILE", "report");
+    const bool haveLog = args.given("log");
+    const bool haveCampaignLog = args.given("campaign-log");
+    if (args.positional.size() != 1 || (!haveLog && !haveCampaignLog))
+        return usageError(con, "expected a model file and --log FILE or --campaign-log FILE",
+                          "report");
+    if (!haveLog) {
+        // The campaign-log view is read-only and needs no replayed steps. The
+        // run-log views still require the log they read.
+        for (const char *option : {"attempt", "since", "until", "transitions", "runs", "trace",
+                                   "coverage-elements", "dot", "net-dot", "dump-pheromone",
+                                   "tsuffix"}) {
+            if (args.given(option))
+                return usageError(con, std::string("--") + option + " needs --log", "report");
+        }
+    }
     if ((args.given("since") || args.given("until")) && !args.has("transitions"))
         return usageError(con, "--since and --until need --transitions", "report");
     RunLogWindow window;
@@ -1760,6 +1797,42 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
     const std::optional<Net> net = loadModel(args.positional[0], con, false);
     if (!net)
         return kExitUsage;
+
+    // DeepSeek V4.1 Flash: the campaign-log view (v0.2.7, TODO.md item 6).
+    // It is read-only, keeps the diary's own entries apart from the replayed
+    // steps, and can stand alone or accompany a run-log report.
+    CampaignLogContents campaignContents;
+    if (haveCampaignLog) {
+        const std::string campaignPath = args.get("campaign-log");
+        if (!readCampaignLog(campaignPath, campaignContents, error)) {
+            err << "eggembt report: " << error << "\n";
+            return kExitUsage;
+        }
+        for (const std::string &warning : campaignContents.warnings)
+            err << con.yellow("warning") << " " << campaignPath << ": " << warning << "\n";
+        const std::string namedSpec = logText(campaignContents.header, "spec");
+        if (!namedSpec.empty() && namedSpec != net->name)
+            err << con.yellow("warning") << " the campaign log names specification \""
+                << namedSpec << "\", not \"" << net->name << "\"\n";
+    }
+
+    if (!haveLog) {
+        printCampaignLogBody(con, out, args.get("campaign-log"), campaignContents, 0, 0, 0, 0,
+                             true);
+        if (args.given("json")) {
+            JsonValue j = JsonValue::object();
+            j.set("model", JsonValue::string(net->name));
+            j.set("campaign_log",
+                  campaignLogJsonValue(args.get("campaign-log"), campaignContents));
+            std::ofstream f(args.get("json"));
+            f << j.dump() << "\n";
+            if (!f) {
+                err << "eggembt report: cannot write " << args.get("json") << "\n";
+                return kExitUsage;
+            }
+        }
+        return kExitOk;
+    }
 
     const std::string logName = runLogDisplayName(args.get("log"));
     const RunLogReadResult log = readRunLog(args.get("log"));
@@ -1874,6 +1947,12 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
     else if (args.has("runs"))
         printTraces(con, *net, runs, 0, false);
 
+    if (haveCampaignLog) {
+        out << "\n";
+        printCampaignLogBody(con, out, args.get("campaign-log"), campaignContents, 0, 0, 0, 0,
+                             true);
+    }
+
     if (args.given("dot")) {
         if (!writeDot(args.get("dot"), *net, session.graph(), &session.coverage(), &error)) {
             err << "eggembt report: " << error << "\n";
@@ -1932,6 +2011,11 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
         if (attempt > 0)
             j.set("attempt", JsonValue::number(static_cast<double>(attempt)));
         j.set("coverage", coverageJson(*net, session.coverage(), args.has("coverage-elements")));
+        // DeepSeek V4.1 Flash: the diary travels beside the replay when the
+        // report was asked for it, without feeding the step reconstruction.
+        if (haveCampaignLog)
+            j.set("campaign_log",
+                  campaignLogJsonValue(args.get("campaign-log"), campaignContents));
         // DeepSeek V4.1 Flash: the same equal-run views as the live campaign
         // report: deaths grouped by structured kind, and the cumulative
         // first-visit curve. A report rebuilt from a log therefore answers

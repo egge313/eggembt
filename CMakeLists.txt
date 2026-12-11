@@ -30,6 +30,7 @@ add_library(mbt_engine STATIC
     src/model/NetDiff.h
     src/model/NetDiff.cpp
     src/engine/Events.h
+    src/engine/Events.cpp
     src/engine/Semantics.h
     src/engine/Semantics.cpp
     src/engine/ReachabilityGraph.h

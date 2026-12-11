@@ -16,6 +16,7 @@
 // and the tracker has to reason about them (see BeliefTracker).
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 
@@ -65,5 +66,21 @@ inline bool parseEventKind(const std::string &s, EventKind &out)
     }
     return false;
 }
+
+// DeepSeek V4.1 Flash: the stored-note policy (v0.2.7, TODO.md item 7). A gdb
+// command such as "bt full" can put megabytes into one event note, and both
+// the file backend and MariaDB keep the note in one JSON record. The stored
+// form is therefore bounded; the marker names the original size and the limit,
+// so a reader can see that evidence was cut. The console trace view is shorter
+// still (1000 characters), but the log keeps these 64 KiB.
+constexpr std::size_t kMaxStoredNoteBytes = 64 * 1024;
+
+// Returns `note` unchanged when it fits. Otherwise returns a note of at most
+// kMaxStoredNoteBytes bytes: as much of the original as fits beside a newline
+// and "[truncated: note was N bytes; the stored-note limit is M bytes]",
+// backed off to a UTF-8 boundary. The marker is part of the limit. An
+// already-bounded note is returned unchanged, so a writer may apply this
+// twice. `truncated`, when given, reports whether this call cut the note.
+std::string boundedEventNote(const std::string &note, bool *truncated = nullptr);
 
 }  // namespace pn
