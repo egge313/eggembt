@@ -133,6 +133,10 @@ std::string runLine(const PersistedRun &r, unsigned long long attempt,
     }
 
     o.set("outcome", JsonValue::string(toString(r.outcome)));
+    // DeepSeek V4.1 Flash: the termination class (v0.2.8, TODO.md item 11).
+    // A capped run keeps outcome "completed"; this key says why it stopped.
+    if (r.usageCap)
+        o.set("termination", JsonValue::string("usage-cap"));
     if (!r.detail.empty())
         o.set("detail", JsonValue::string(r.detail));
     if (!r.note.empty())
@@ -237,6 +241,10 @@ bool runFromJson(const JsonValue &o, PersistedRun &r, std::string *err)
         *err = "missing or unknown \"outcome\"";
         return false;
     }
+    // DeepSeek V4.1 Flash: an absent key is an ordinary run; an unknown
+    // class is ignored so a newer writer can add classes without breaking
+    // older readers (v0.2.8, TODO.md item 11).
+    r.usageCap = stringOf(o, "termination") == "usage-cap";
     // DeepSeek V4.1 Flash: transition visit statistics (v0.1.4 item 5).
     if (const JsonValue *timings = o.find("timings")) {
         for (const JsonValue &tv : timings->items()) {

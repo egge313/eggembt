@@ -338,9 +338,13 @@ arcs, a covers-matched error marking with a snapshot post-mortem), and
 post-mortem — its check prints the error marking's options in one line:
 
 ```
-  error markings:   card-swallowed
+  error markings:   card-swallowed (covers)
     card-swallowed: until_covered, 1 hits, post-mortem crash (at most 1)
 ```
+
+`check` and `explore` append a target's or error marking's match mode when it
+is not `exact`; an exact marking is still printed by name alone, and an
+initial marking never carries a mode.
 
 `examples/pots.json` is the largest asynchronous example: the Plain Old
 Telephone Service split into four processes. The SSI (subscriber signalling,
@@ -679,8 +683,8 @@ while it owes output (`--idle-timeout`, default 10000 ms), or when the agent
 cannot start or faults mid-run. The outcome is `aborted`; a campaign that
 aborts too many runs in a row stops itself ("too many aborted runs in a
 row") and the tool exits with the infrastructure code 3. Reaching
-`--max-events` is not an abort: the run ends normally with the detail "run
-length limit" (§12.10).
+`--max-events` is not an abort: the run keeps the outcome `completed`, is
+shown as `stopped`, and carries the detail "run length limit" (§12.10).
 
 ### 6.9 "Not complete" — a status, not a fault
 
@@ -1388,7 +1392,7 @@ install it — prerequisites, `cmake --install`, platform notes, troubleshooting
 ### 8.1 The commands
 
 ```
-eggembt v0.2.7 - model-based testing with Petri-net specifications
+eggembt v0.2.8 - model-based testing with Petri-net specifications
 
 Usage: eggembt <command> [options]
 
@@ -1556,7 +1560,7 @@ Campaign shape:
 | option | default | meaning |
 |--------|---------|---------|
 | `--max-runs N` | 20 (campaign), 1 (run) | runs per campaign; `eggembt run` accepts only 1 and points to `eggembt campaign` otherwise |
-| `--max-events N` | 10000 | events per run; reaching it ends the run normally ("run length limit", §12.10) |
+| `--max-events N` | 10000 | events per run; reaching it ends the run normally and marks it stopped ("run length limit", §8.5, §12.10) |
 | `--threshold N` | 1 | visits after which a state/edge counts as covered |
 | `--initial NAME` | all | start only from this initial marking; repeatable |
 | `--seed N` | 0 | seed for random tie-breaks; 0 = deterministic order; same seed reproduces a campaign |
@@ -1771,6 +1775,7 @@ Inspection (`report` only; §10.5):
 | `--since DATE`, `--until DATE` | with `--transitions`, keep the attempts whose session line started in the window; DATE is `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SS` in UTC (§10.5) |
 | `--dot FILE` | write the reachability graph for Graphviz, coloured by the coverage reached |
 | `--net-dot FILE` | write the Petri net itself for Graphviz, coloured by which places and transitions the campaign reached |
+| `--net-coverage FILE` | write the same counts as JSON: every place with its visits and every transition with its hits (§10.5) |
 | `--tsuffix N` | rebuild the pair store at the campaign's `--tsuffix`, so `--dump-pheromone` can show it |
 
 `report` also accepts `--coverage-elements` and `--dump-pheromone` from the
@@ -1979,13 +1984,28 @@ default is 0 — no limit — so a campaign still stops on `--max-runs`,
 
 **Usage caps.** `--max-runs`, `--max-events`, `--max-states`, and `--budget`
 are the campaign's usage caps: they bound how much of the experiment is run,
-not what the SUT can do. A campaign that reaches one ends `incomplete` with a
-stop reason that names the cap (`run limit reached`, `time budget reached`).
-`--max-states` bounds the reachability graph, so it caps the markings the
-tool will create before it stops expanding; `--max-events` bounds one run and
-lets the campaign continue while runs remain. A usage cap is a statement
-about the experiment's boundary, and the stop reason belongs in the result
-beside the coverage.
+not what the SUT can do. A run or campaign that reaches one is shown as
+`stopped`, with the cap as the explanation, and the outcome keeps its honest
+value: an ordinary run stays `completed`, while a run that reached an error
+marking at its last event stays `error_reached`. The console says it twice,
+in the run line (which starts `run 1    stopped`) and in the closing line
+(`Run stopped (usage cap: run limit reached)` for one run,
+`Campaign stopped (usage cap: time budget reached)` for a campaign); the
+`Runs` summary separates such runs from completed ones
+(`N stopped (usage cap)`). The run JSON and the run log carry
+`"termination":"usage-cap"`; the campaign JSON and the campaign log add
+`termination_reason`, the short cap name.
+
+A campaign stopped by `--max-runs` or `--budget` normally ends `incomplete`
+with a stop reason that names the cap (`run limit reached`, `time budget
+reached`). `--max-states` bounds the reachability graph, so it caps the
+markings the tool will create before it stops expanding; a campaign whose
+coverage is complete over that truncated graph still says
+`stopped (usage cap: state limit reached); coverage complete`, because its
+completeness is a fact about the explored graph, not the whole model.
+`--max-events` bounds one run and lets the campaign continue while runs
+remain. A usage cap is a statement about the experiment's boundary, and the
+stop reason belongs in the result beside the coverage.
 
 **The polling interval.** `--poll MS` sets the longest time one turn of the
 run loop waits for events when none are queued (default 20 ms). It is an
@@ -2112,7 +2132,7 @@ number that starts again. The run verdict is the manager's word:
 fault, and crash counts, the wall-clock time, and the coverage figures.
 
 ```
-{"type":"header","format":"eggembt-log","version":1,"campaign":1,"tool":"v0.2.7","time":"2026-12-07T06:15:00Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'","notes":["Test Manager: Phase 7 complete."]}
+{"type":"header","format":"eggembt-log","version":1,"campaign":1,"tool":"v0.2.8","time":"2026-12-07T06:15:00Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'","notes":["Test Manager: Phase 7 complete."]}
 {"type":"run","campaign":1,"time":"2026-12-07T06:15:00Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","run":1,"outcome":"completed","verdict":"pass","detail":"good target marking 'done': the campaign ends here","events":1,"inputs":1,"dumps":0,"new_states":2,"new_edges":1,"duration_ms":20.483062,"budget_reached":false,"coverage_done":false,"stuck":false,"errors_reached":[],"milestones_reached":[],"fixed_disproved":[],"good_target":"done","notes":[],"command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'"}
 {"type":"campaign","campaign":1,"time":"2026-12-07T06:15:00Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","complete":true,"verdict":"complete","stop_reason":"the good target marking 'done' was reached","runs":1,"faults":0,"crashes":0,"fixed_disproved_count":0,"wall_ms":20.624148,"coverage":{"states_known":2,"states_covered":2,"edges_known":1,"edges_covered":1,"transitions_total":1,"transitions_covered":1,"places_total":2,"places_covered":2},"warnings":[],"notes":["Test Manager: Phase 7 complete."],"command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'"}
 ```
@@ -2182,7 +2202,13 @@ Specification comparison
 
 Differences are a result, not a failure: the exit code is 0. `--json FILE`
 writes the two sides, the fingerprints, `graph_compatible`, `identical`,
-`semantic_review_required`, the list of changes and per-kind counts.
+`semantic_review_required`, the list of changes and per-kind counts. Each
+changed object also carries every compared aspect as a pair of fields beside
+`detail`: `from_annotation` and `to_annotation`, `from_match` and
+`to_match`, `from_label` and `to_label`, and so on. The field name is the
+console's, with spaces replaced by underscores (`from_crash_prediction`,
+`to_pheromone_role`). An addition or a removal has no two sides, so it
+carries only `detail`; a crash/fixed swap still carries both sides.
 `--strict` treats loader warnings as
 errors, as everywhere else. `--require-identical` turns a difference into
 exit code 1, which is what a CI job wants when an unreviewed specification
@@ -2423,7 +2449,9 @@ Time  campaign 25.5 ms, mean run 25.4 ms (longest 25.4 ms), 313.7 events/s
   limit reached" (the `--max-runs` default 20 hit — §6.4's sample campaign
   ended this way), "the good target marking 'X' was reached" (an
   intentional target, §5), "too many aborted runs in a row" (§6.8), or an
-  external stop request.
+  external stop request. When a usage cap ended it, the line starts with
+  `stopped (usage cap: ...)` and names the short cap (§8.5); `eggembt run`
+  prints the same form on a `Run` line.
 - **Coverage** counts transitions/places exactly, and states/edges as
   *known* (the graph may still be growing, §3.3). Uncovered transitions are
   listed under "Transitions not definitely covered". With at least two runs,
@@ -2468,7 +2496,8 @@ Time  campaign 25.5 ms, mean run 25.4 ms (longest 25.4 ms), 313.7 events/s
 
 `--json FILE` writes the same campaign for machines. The top-level keys:
 `model`, `spec_name`, `spec_version`, `sut_version`, `complete`,
-`stop_reason`, `runs`, `coverage`, `warnings`, `seed`,
+`stop_reason`, `termination`, `termination_reason`, `runs`, `coverage`,
+`warnings`, `seed`,
 `ant_seed`, `ants`, `ant_walks`, `ant_iterations`,
 `catastrophe_time_pricing`, `coverage_threshold`, `deadlock_policy`,
 `livelock_policy`, `satisfied_target_policy`, `dump_on_deviation`, `dump_on_quiescence`,
@@ -2496,7 +2525,10 @@ between the restored runs and spared matured targets (§7.3);
 `time_budget_ms` is the configured budget (0 = none);
 `satisfied_target_policy` names the phase policy (§8.5); and every run
 carries `"budget_reached"` — true for the run the wall-clock budget cut
-short (§8.5). `hunt_rare` is the boolean campaign switch and
+short (§8.5). `termination` is `"usage-cap"` when a usage cap ended the
+campaign, with `termination_reason` naming it; both keys are absent
+otherwise. A run cut by its own cap carries `"termination":"usage-cap"` and
+keeps its `outcome` (normally `completed`) (§8.5). `hunt_rare` is the boolean campaign switch and
 `rare_transitions` is always present (possibly empty), one object per marked
 transition: `{transition, label?, p, attempts, wait_for_ms, seen,
 attempts_used}`. `seen` is definite transition coverage, so an ambiguous
@@ -2643,6 +2675,17 @@ the same drawing before any campaign, with all nodes white. This answers
 visited?” without reading the state graph. The change declarations of §2.3
 appear in the labels, so a reviewer can see them in the picture as well.
 
+**The same counts as JSON.** `report --net-coverage FILE` writes the numbers
+behind that colouring, so another tool can draw the picture and a test can
+assert the counts without parsing DOT. The object has `model` and
+`threshold`, then a `places` array of `{"id":"idle","visits":4}` and a
+`transitions` array of
+`{"id":"insert_coin","label":"coin.insert","kind":"input","hits":3}`. A
+transition's `label` is present only when the model declares one; `kind` is
+the same `input`/`output`/`internal` word as elsewhere. `visits` counts the
+reached markings that place a token on the place; `hits` counts the
+transition's definite steps, the same number the drawing colours by.
+
 **The pheromone.** `--dump-pheromone FILE` (on `run`, or on `report`) writes
 what steered the ants:
 
@@ -2786,7 +2829,8 @@ rebuilt. From it:
   firing intervals without a database; `--since`/`--until` keep only the
   attempts that started in the window.
 - `report --dot FILE` and `--net-dot FILE` draw the reachability graph and
-  the Petri net itself, coloured by what the campaign covered.
+  the Petri net itself, coloured by what the campaign covered;
+  `--net-coverage FILE` writes those per-element counts as JSON.
 - `report --dump-pheromone FILE --tsuffix N` writes the rebuilt colony: the
   per-edge values and the (marking, T-suffix) pairs.
 - `compare MODEL --log A --log B` gives the Jaccard overlap (§10.6).
@@ -2871,7 +2915,7 @@ any time; a campaign-log entry cannot, because the diary also carries
 | **run / campaign / round** | one encounter with the SUT / all runs of one invocation / one invocation (§4) |
 | **attempt (of a log)** | one campaign invocation's span in a run log, marked by a `session` line and named `campaign` in the campaign log; `report --attempt N` and `campaign-log --campaign N` select one (§8.3, §8.8, §10.7) |
 | **run log** | the record every run is appended to — a file or a named log in a MariaDB database; a session line opens each attempt, continued runs replay, and `report`, `compare`, and `logs` read it (§4, §7.3, §8.3, §10.7) |
-| **usage cap** | a campaign boundary (`--max-runs`, `--max-events`, `--max-states`, or `--budget`) that ends the experiment before coverage is complete; the stop reason names it (§8.5) |
+| **usage cap** | a campaign boundary (`--max-runs`, `--max-events`, `--max-states`, or `--budget`) that ends the experiment before coverage is complete; a capped run or campaign is shown as `stopped` with the cap as its explanation, and the JSON/log carry `termination` (§8.5) |
 | **MariaDB run log** | the optional database backend: `mariadb://` URL, one `eggembt_logs` row per named log with the schema version, one `eggembt_sessions` row per attempt with its quiescence timer, one `eggembt_runs` row per run with its attempt, note-truncation flag, and full run JSON, and one `eggembt_transitions` row per run and transition for visit and duration statistics (§8.3) |
 | **firing interval (upper bound)** | the event-to-event time that carried a visit; includes transport and timer grain, so it bounds the firing time rather than sampling it (§8.3) |
 | **input-to-output interval** | the agent's capture of an input acknowledgement to its capture of the identifying output; excludes the transport to and from the tester (§8.3) |
@@ -3162,7 +3206,9 @@ has not done what it was asked to do yet.
 
 ### 12.10 How long a run should be
 
-`--max-events` bounds one run, not the campaign. A campaign with a
+`--max-events` bounds one run, not the campaign. A run that reaches it keeps
+the outcome `completed`, is shown as `stopped`, and carries
+`"termination":"usage-cap"`; it is not an abort (§8.5). A campaign with a
 `--budget` can therefore spend the same time on many short runs or on a few
 long ones, and every run starts again at the model's initial marking while
 the coverage and the pheromone stay with the campaign. The natural question

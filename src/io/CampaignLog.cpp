@@ -198,7 +198,11 @@ bool CampaignLog::appendRun(const RunReport &run, std::string *error)
     entry.set("sut_version", JsonValue::string(sutVersion_));
     entry.set("run", JsonValue::number(static_cast<double>(run.id == kNoRun ? 0 : run.id + 1)));
     entry.set("outcome", JsonValue::string(toString(run.outcome)));
-    entry.set("verdict", JsonValue::string(runVerdict(run.outcome)));
+    // DeepSeek V4.1 Flash: a usage-cap run is the manager's "stopped", not a
+    // pass (v0.2.8, TODO.md item 11).
+    entry.set("verdict", JsonValue::string(run.usageCap ? "stopped" : runVerdict(run.outcome)));
+    if (run.usageCap)
+        entry.set("termination", JsonValue::string("usage-cap"));
     entry.set("detail", JsonValue::string(run.detail));
     entry.set("events", JsonValue::number(static_cast<double>(run.events)));
     entry.set("inputs", JsonValue::number(static_cast<double>(run.stimuli)));
@@ -258,6 +262,11 @@ bool CampaignLog::appendCampaign(const CampaignReport &campaign, std::string *er
     entry.set("complete", JsonValue::boolean(campaign.complete));
     entry.set("verdict", JsonValue::string(campaign.complete ? "complete" : "incomplete"));
     entry.set("stop_reason", JsonValue::string(campaign.stopReason));
+    // DeepSeek V4.1 Flash: the termination class (v0.2.8, TODO.md item 11).
+    if (campaign.usageCap) {
+        entry.set("termination", JsonValue::string("usage-cap"));
+        entry.set("termination_reason", JsonValue::string(campaign.usageCapReason));
+    }
     entry.set("runs", JsonValue::number(static_cast<double>(campaign.runs.size())));
     entry.set("faults", JsonValue::number(static_cast<double>(faults)));
     entry.set("crashes", JsonValue::number(static_cast<double>(crashes)));

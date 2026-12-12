@@ -55,6 +55,20 @@ bool hasChange(const NetDiff &diff, NetChange::Kind kind, const std::string &nam
     return false;
 }
 
+// DeepSeek V4.1 Flash: the structured sides (v0.2.8, TODO.md item 12).
+bool hasField(const NetDiff &diff, NetChange::Kind kind, const std::string &name,
+              const std::string &field, const std::string &from, const std::string &to)
+{
+    for (const NetChange &change : diff.changes) {
+        if (change.kind != kind || change.name != name)
+            continue;
+        for (const NetChangeField &f : change.fields)
+            if (f.field == field && f.from == from && f.to == to)
+                return true;
+    }
+    return false;
+}
+
 }  // namespace
 
 struct TstNetDiff {
@@ -79,6 +93,8 @@ struct TstNetDiff {
         T_VERIFY(diff.graphCompatible());
         T_COMPARE(diff.count(NetChange::Kind::TransitionChanged), std::size_t(1));
         T_VERIFY(hasChange(diff, NetChange::Kind::TransitionChanged, "t", "label"));
+        T_VERIFY(hasField(diff, NetChange::Kind::TransitionChanged, "t", "label",
+                          "\"go\"", "\"go-renamed\""));
         // DeepSeek V4.1 Flash: a label change is structurally compatible but
         // semantically needs review (v0.2.5).
         T_VERIFY(diff.hasSemanticAnnotationChange());
@@ -189,6 +205,9 @@ struct TstNetDiff {
         T_COMPARE(diff.count(NetChange::Kind::TransitionChanged), std::size_t(0));
         T_VERIFY(hasChange(diff, NetChange::Kind::CrashFixedSwap, "t", "#pots-42"));
         T_VERIFY(hasChange(diff, NetChange::Kind::CrashFixedSwap, "t", "crash"));
+        T_VERIFY(hasField(diff, NetChange::Kind::CrashFixedSwap, "t", "crash prediction",
+                          "class always, dump none", "none"));
+        T_VERIFY(hasField(diff, NetChange::Kind::CrashFixedSwap, "t", "fixed", "none", "#pots-42"));
     }
 
     void fixedToCrashSwapIsReported()
@@ -267,6 +286,9 @@ struct TstNetDiff {
         T_VERIFY(hasChange(diff, NetChange::Kind::PlaceChanged, "p", "annotation none -> modified"));
         T_VERIFY(hasChange(diff, NetChange::Kind::TransitionChanged, "t", "annotation none -> added"));
         T_VERIFY(hasChange(diff, NetChange::Kind::MarkingChanged, "f", "annotation none -> added"));
+        T_VERIFY(hasField(diff, NetChange::Kind::PlaceChanged, "p", "annotation", "none", "modified"));
+        T_VERIFY(hasField(diff, NetChange::Kind::TransitionChanged, "t", "annotation", "none", "added"));
+        T_VERIFY(hasField(diff, NetChange::Kind::MarkingChanged, "f", "annotation", "none", "added"));
     }
 
     // DeepSeek V4.1 Flash: an incomplete marking is a target/error match mode
@@ -282,6 +304,7 @@ struct TstNetDiff {
         T_VERIFY(diff.graphCompatible());
         T_COMPARE(diff.count(NetChange::Kind::MarkingChanged), std::size_t(1));
         T_VERIFY(hasChange(diff, NetChange::Kind::MarkingChanged, "f", "match exact -> incomplete"));
+        T_VERIFY(hasField(diff, NetChange::Kind::MarkingChanged, "f", "match", "exact", "incomplete"));
     }
 
     void strategyChangeIsReportedAndCompatible()

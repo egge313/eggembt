@@ -1073,6 +1073,10 @@ static void testAStateLimitTruncatesTheGraphWithoutFalseFindings()
     FakeSut sut(net);
     const CampaignReport rep = session.runCampaign(sut);
     CHECK(rep.complete && rep.stopReason == "coverage complete");
+    // DeepSeek V4.1 Flash: "complete" truthfully describes the explored
+    // graph, but the campaign is still stopped by its state cap (v0.2.8).
+    CHECK(rep.usageCap);
+    CHECK(rep.usageCapReason == "state limit reached");
     for (const RunReport &r : rep.runs)
         CHECK(r.outcome == RunOutcome::Completed);
     CHECK(rep.summary.transitionsCovered == 1);
@@ -2878,10 +2882,16 @@ static void testTheWallClockBudgetEndsTheCampaign()
     const CampaignReport rep = session.runCampaign(sut);
     CHECK(rep.stopReason == "time budget reached");
     CHECK(!rep.complete);
+    // DeepSeek V4.1 Flash: the termination class is a usage cap, and the
+    // capped run is marked so the console and the log can say "stopped"
+    // (v0.2.8, TODO.md item 11).
+    CHECK(rep.usageCap);
+    CHECK(rep.usageCapReason == "time budget reached");
     CHECK(rep.runs.size() <= 1);  // the budget may run out before the first run
     if (!rep.runs.empty()) {
         CHECK(rep.runs[0].budgetReached);
         CHECK(rep.runs[0].outcome == RunOutcome::Completed);
+        CHECK(rep.runs[0].usageCap);
         CHECK(contains(rep.runs[0].detail, "time budget"));
     }
     CHECK(rep.wallMs < 5000);  // the tiny budget was honoured
@@ -2891,6 +2901,28 @@ static void testTheWallClockBudgetEndsTheCampaign()
     FakeSut sut2(net);
     const CampaignReport rep2 = second.runCampaign(sut2);
     CHECK(rep2.stopReason != "time budget reached");
+}
+
+// DeepSeek V4.1 Flash: the per-run event cap (v0.2.8, TODO.md item 11). The
+// run ends Completed -- a cap is not a SUT fault -- but it carries the
+// usage-cap marker, and the detail names the cap.
+static void testARunLengthCapMarksTheRunStopped()
+{
+    const Net net = makeThreeBranchNet();
+    SessionConfig cfg = quick();
+    cfg.maxEventsPerRun = 1;
+    cfg.maxRuns = 1;
+    Session session(net, cfg);
+    FakeSut sut(net);
+    const CampaignReport rep = session.runCampaign(sut);
+    CHECK(rep.runs.size() == 1);
+    if (!rep.runs.empty()) {
+        CHECK(rep.runs[0].usageCap);
+        CHECK(rep.runs[0].outcome == RunOutcome::Completed);
+        CHECK(rep.runs[0].detail == "run length limit");
+    }
+    CHECK(rep.usageCap);
+    CHECK(rep.usageCapReason == "run limit reached");
 }
 
 // DeepSeek V4.1 Flash: the rare hunt (doku section 30). An enabled rare SUT
@@ -3300,6 +3332,7 @@ int main()
         {"thePluginChoosesWhichInitialMarkingsAreTried", testThePluginChoosesWhichInitialMarkingsAreTried},  // DeepSeek V4.1 Flash
         {"theTestingStrategyLandsInTheWeights", testStrategyProfiles},  // DeepSeek V4.1 Flash
         {"theWallClockBudgetEndsTheCampaign", testTheWallClockBudgetEndsTheCampaign},  // DeepSeek V4.1 Flash
+        {"aRunLengthCapMarksTheRunStopped", testARunLengthCapMarksTheRunStopped},  // DeepSeek V4.1 Flash
         {"aRareDwellSuspendsTheIdleTimeout", testARareDwellSuspendsTheIdleTimeout},  // DeepSeek V4.1 Flash
         {"aControllableRareInputIsSentAfterItsDwell", testAControllableRareInputIsSentAfterItsDwell},  // DeepSeek V4.1 Flash
         {"aRareHuntKeepsTheCampaignAlivePastCoverage", testARareHuntKeepsTheCampaignAlivePastCoverage},  // DeepSeek V4.1 Flash

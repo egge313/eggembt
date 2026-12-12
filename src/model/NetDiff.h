@@ -23,6 +23,16 @@
 
 namespace pn {
 
+// DeepSeek V4.1 Flash: one changed aspect of an element (v0.2.8, TODO.md
+// item 12). `detail` is the human sentence; the fields are its two sides, so
+// `netDiffJson` can emit `from_annotation`, `to_match`, and so on without a
+// review tool parsing prose.
+struct NetChangeField {
+    std::string field;  // "annotation", "match", "label", ...
+    std::string from;
+    std::string to;
+};
+
 struct NetChange {
     enum class Kind {
         PlaceAdded,
@@ -46,6 +56,9 @@ struct NetChange {
     Kind kind;
     std::string name;    // the place, transition, marking or metadata key
     std::string detail;  // human-readable description of what differs
+    // DeepSeek V4.1 Flash: the same differences in structured form (v0.2.8).
+    // Empty for an addition or removal, whose detail has no two sides.
+    std::vector<NetChangeField> fields;
 };
 
 // "place_added", "transition_changed", ... for machine-readable output.

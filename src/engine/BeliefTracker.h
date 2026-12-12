@@ -142,7 +142,9 @@ public:
     // Credits whatever is still pending and closes the CoverageDb run.
     // DeepSeek V4.1 Flash: `crashKind` is the structured death category of a
     // spontaneous crash (v0.1.5 item 3), empty for every other outcome.
-    void endRun(RunOutcome outcome, std::string detail = {}, std::string crashKind = {});
+    // `usageCap` marks a run the experiment's own limit ended (v0.2.8).
+    void endRun(RunOutcome outcome, std::string detail = {}, std::string crashKind = {},
+                bool usageCap = false);
 
     bool runActive() const { return active_; }
     std::size_t eventCount() const { return eventCount_; }

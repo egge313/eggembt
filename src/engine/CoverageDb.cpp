@@ -128,12 +128,14 @@ bool CoverageDb::step(EdgeId e, std::uint64_t durationMs, bool measured)
     return true;
 }
 
-void CoverageDb::endRun(RunOutcome outcome, std::string detail, std::string crashKind)
+void CoverageDb::endRun(RunOutcome outcome, std::string detail, std::string crashKind,
+                        bool usageCap)
 {
     if (!open_)
         return;
     RunRecord &run = runs_.back();
     run.outcome = outcome;
+    run.usageCap = usageCap;  // DeepSeek V4.1 Flash: v0.2.8, TODO.md item 11
     run.detail = std::move(detail);
     run.crashKind = std::move(crashKind);  // DeepSeek V4.1 Flash: v0.1.5 item 3
     open_ = false;

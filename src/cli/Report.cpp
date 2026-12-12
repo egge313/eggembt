@@ -164,6 +164,16 @@ JsonValue netDiffJson(const NetDiff &diff)
         c.set("kind", JsonValue::string(toString(change.kind)));
         c.set("name", JsonValue::string(change.name));
         c.set("detail", JsonValue::string(change.detail));
+        // DeepSeek V4.1 Flash: the structured sides of the change (v0.2.8,
+        // TODO.md item 12), so a review tool does not parse `detail`.
+        for (const NetChangeField &field : change.fields) {
+            std::string key = field.field;
+            for (char &ch : key)
+                if (ch == ' ')
+                    ch = '_';
+            c.set("from_" + key, JsonValue::string(field.from));
+            c.set("to_" + key, JsonValue::string(field.to));
+        }
         changes.push(c);
     }
     o.set("changes", std::move(changes));
@@ -375,8 +385,16 @@ void printCoverage(const Console &con, const Net &net, const CoverageDb &db)
 void printRunsAndFindings(const Console &con, const CoverageDb &db)
 {
     std::size_t counts[8] = {};
-    for (RunId i = 0; i < db.numRuns(); ++i)
-        ++counts[static_cast<int>(db.run(i).outcome)];
+    std::size_t stopped = 0;
+    for (RunId i = 0; i < db.numRuns(); ++i) {
+        const RunRecord &run = db.run(i);
+        // DeepSeek V4.1 Flash: a usage-cap run is counted as stopped, not as
+        // completed, in the summary (v0.2.8, TODO.md item 11).
+        if (run.usageCap)
+            ++stopped;
+        else
+            ++counts[static_cast<int>(run.outcome)];
+    }
     con.out << "\n" << con.bold("Runs") << "  " << db.numRuns() << " recorded";
     const RunOutcome all[] = {RunOutcome::Completed, RunOutcome::ErrorReached, RunOutcome::Deviation, RunOutcome::Quiescence,
                               RunOutcome::Livelock, RunOutcome::SutCrashed, RunOutcome::Aborted};
@@ -384,6 +402,8 @@ void printRunsAndFindings(const Console &con, const CoverageDb &db)
     for (RunOutcome o : all)
         if (counts[static_cast<int>(o)] > 0)
             parts += (parts.empty() ? "" : ", ") + std::to_string(counts[static_cast<int>(o)]) + " " + toString(o);
+    if (stopped > 0)
+        parts += (parts.empty() ? "" : ", ") + std::to_string(stopped) + " stopped (usage cap)";
     if (!parts.empty())
         con.out << "  (" << parts << ")";
     con.out << "\n";
@@ -883,6 +903,34 @@ JsonValue overlapJson(const OverlapMatrix &m)
     return o;
 }
 
+JsonValue netCoverageJson(const Net &net, const CoverageDb &db)
+{
+    JsonValue o = JsonValue::object();
+    o.set("model", JsonValue::string(net.name));
+    o.set("threshold", JsonValue::number(db.config().threshold));
+    JsonValue places = JsonValue::array();
+    for (std::size_t i = 0; i < net.places.size(); ++i) {
+        JsonValue p = JsonValue::object();
+        p.set("id", JsonValue::string(net.places[i].id));
+        p.set("visits", JsonValue::number(static_cast<double>(db.placeVisits(static_cast<PlaceIndex>(i)))));
+        places.push(std::move(p));
+    }
+    o.set("places", std::move(places));
+    JsonValue transitions = JsonValue::array();
+    for (std::size_t i = 0; i < net.transitions.size(); ++i) {
+        const Transition &t = net.transitions[i];
+        JsonValue tr = JsonValue::object();
+        tr.set("id", JsonValue::string(t.id));
+        if (!t.label.empty())
+            tr.set("label", JsonValue::string(t.label));
+        tr.set("kind", JsonValue::string(kindName(t.kind)));
+        tr.set("hits", JsonValue::number(static_cast<double>(db.transitionHits(static_cast<TransitionIndex>(i)))));
+        transitions.push(std::move(tr));
+    }
+    o.set("transitions", std::move(transitions));
+    return o;
+}
+
 JsonValue coverageJson(const Net &net, const CoverageDb &db, bool elements)
 {
     const CoverageSummary s = db.summary();
@@ -1017,6 +1065,14 @@ JsonValue campaignJson(const Net &net, const Session &session, const CampaignRep
     o.set("sut_version", JsonValue::string(net.sutVersion));
     o.set("complete", JsonValue::boolean(report.complete));
     o.set("stop_reason", JsonValue::string(report.stopReason));
+    // DeepSeek V4.1 Flash: the termination class (v0.2.8, TODO.md item 11).
+    // A campaign stopped by one of its own usage caps says so beside the
+    // complete/incomplete verdict; the stop reason and this reason differ
+    // only when a rarer hunt keeps the longer wording.
+    if (report.usageCap) {
+        o.set("termination", JsonValue::string("usage-cap"));
+        o.set("termination_reason", JsonValue::string(report.usageCapReason));
+    }
     // DeepSeek V4.1 Flash: the effective testing strategy (doku section 27).
     if (const auto goals = session.config().goalPriority) {
         JsonValue strategy = JsonValue::object();
@@ -1089,6 +1145,10 @@ JsonValue campaignJson(const Net &net, const Session &session, const CampaignRep
     for (const RunReport &r : report.runs) {
         JsonValue j = JsonValue::object();
         j.set("outcome", JsonValue::string(toString(r.outcome)));
+        // DeepSeek V4.1 Flash: the run ended at a usage cap (v0.2.8, TODO.md
+        // item 11). The outcome stays completed; the detail names the cap.
+        if (r.usageCap)
+            j.set("termination", JsonValue::string("usage-cap"));
         j.set("detail", JsonValue::string(r.detail));
         // DeepSeek V4.1 Flash: the structured death category (v0.1.5 item 3);
         // always emitted, empty when the run did not die or was not classified.
@@ -1378,7 +1438,10 @@ void printTraces(const Console &con, const Net &net, const std::vector<Persisted
         if (full && !r.detail.empty())
             chain += "  (" + truncate(r.detail, 60) + ")";
 
-        con.out << "  run " << padRight(std::to_string(i + 1), 4) << padRight(std::string(toString(r.outcome)), 14)
+        // DeepSeek V4.1 Flash: a capped run is shown as stopped here too
+        // (v0.2.8, TODO.md item 11); the detail follows in the full view.
+        const std::string word = r.usageCap ? "stopped" : toString(r.outcome);
+        con.out << "  run " << padRight(std::to_string(i + 1), 4) << padRight(word, 14)
                 << chain;
         if (elided)
             con.out << "  [" << steps.size() << " steps]";

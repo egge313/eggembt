@@ -101,6 +101,60 @@ struct TstRunLogIO {
         T_COMPARE(b.dumps[0].stackText, sampleRun("two", RunOutcome::ErrorReached).dumps[0].stackText);
     }
 
+    // DeepSeek V4.1 Flash: the termination class (v0.2.8, TODO.md item 11).
+    // A capped run stays completed, carries the usage-cap marker, and the
+    // campaign log gives it the manager's word "stopped".
+    void usageCapRoundTrip()
+    {
+        TempDir dir;
+        const std::string path = dir.filePath("usage-cap.jsonl");
+        PersistedRun run = sampleRun("cap", RunOutcome::Completed);
+        run.usageCap = true;
+        run.detail = "run length limit";
+
+        RunLogWriter w;
+        std::string err;
+        T_VERIFY2(w.open(path, "0123456789abcdef", &err), minitest::cstr(err));
+        T_VERIFY2(w.append(run, &err), minitest::cstr(err));
+        w.close();
+
+        const RunLogReadResult r = readRunLog(path);
+        T_VERIFY2(r.ok, minitest::cstr(r.error));
+        T_COMPARE(r.contents.runs.size(), std::size_t(1));
+        T_VERIFY(r.contents.runs[0].usageCap);
+        T_COMPARE(r.contents.runs[0].outcome, RunOutcome::Completed);
+        T_COMPARE(r.contents.runs[0].detail, std::string("run length limit"));
+        T_VERIFY(readFileText(path).find("\"termination\":\"usage-cap\"") != std::string::npos);
+
+        // The campaign log carries the same class and the stopped verdict.
+        const std::string diary = dir.filePath("usage-cap-log.jsonl");
+        Net net;
+        net.name = "n";
+        CampaignLog log;
+        T_VERIFY2(log.open(diary, net, "eggembt run a", {}, &err), minitest::cstr(err));
+        RunReport report;
+        report.outcome = RunOutcome::Completed;
+        report.usageCap = true;
+        report.detail = "run length limit";
+        T_VERIFY2(log.appendRun(report, &err), minitest::cstr(err));
+        CampaignReport campaign;
+        campaign.runs.push_back(report);
+        campaign.usageCap = true;
+        campaign.usageCapReason = "time budget reached";
+        campaign.stopReason = "time budget reached";
+        T_VERIFY2(log.appendCampaign(campaign, &err), minitest::cstr(err));
+        log.close();
+
+        const std::vector<JsonValue> lines = readCampaignLog(diary);
+        T_COMPARE(lines.size(), std::size_t(3));
+        if (lines.size() == 3) {
+            T_COMPARE(lines[1].find("verdict")->asString(), std::string("stopped"));
+            T_COMPARE(lines[1].find("termination")->asString(), std::string("usage-cap"));
+            T_COMPARE(lines[2].find("termination")->asString(), std::string("usage-cap"));
+            T_COMPARE(lines[2].find("termination_reason")->asString(), std::string("time budget reached"));
+        }
+    }
+
     // DeepSeek V4.1 Flash: the stored-note policy (v0.2.7, TODO.md item 7).
     // A huge event note is cut at the limit with a marker that names the
     // original size, and the run JSON says so once.
@@ -1128,6 +1182,7 @@ struct TstRunLogIO {
 int main()
 {
     T_RUN(TstRunLogIO, roundTrip);
+    T_RUN(TstRunLogIO, usageCapRoundTrip);  // DeepSeek V4.1 Flash
     T_RUN(TstRunLogIO, hookRunsRoundTrip);  // GLM-5.3-Flash
     T_RUN(TstRunLogIO, eventRunsRoundTrip);
     T_RUN(TstRunLogIO, eventNotesAreBounded);  // DeepSeek V4.1 Flash

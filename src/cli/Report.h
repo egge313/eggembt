@@ -100,6 +100,11 @@ pn::JsonValue coverageJson(const pn::Net &net, const pn::CoverageDb &db, bool el
 // states, edges, and transitions at the same run counts for every report.
 pn::JsonValue crashKindsJson(const pn::CoverageDb &db);
 pn::JsonValue coverageCurveJson(const pn::CoverageDb &db);
+// DeepSeek V4.1 Flash: the per-element counts behind the coloured net
+// drawing (v0.2.8, TODO.md item 12): every place with its visit count and
+// every transition with its hit count, so another tool can draw the same
+// picture without parsing DOT.
+pn::JsonValue netCoverageJson(const pn::Net &net, const pn::CoverageDb &db);
 pn::JsonValue campaignJson(const pn::Net &net, const pn::Session &session, const pn::CampaignReport &report,
                            bool coverageElements = false,
                            const std::optional<pn::SessionConfig::ReuseInfo> &reuse = std::nullopt,

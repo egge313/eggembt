@@ -138,6 +138,13 @@
 // limit with an explicit truncation marker and a queryable
 // `note_truncated` column, and the explicit MariaDB schema migration ladder
 // with database schema version 2 (journal §65).
+//
+// v0.2.8 (11 December 2026): the usage-cap termination class, shown as
+// `stopped` with the cap as its explanation and carried as
+// `termination: usage-cap` through the report, the run log and the campaign
+// log; structured `from_*`/`to_*` fields in the diff JSON; the
+// `--net-coverage` JSON behind the coloured net drawing; and the non-exact
+// match mode in `check` and `explore` (journal §66).
 #pragma once
 
-#define EGGEMBT_VERSION "v0.2.7"
+#define EGGEMBT_VERSION "v0.2.8"

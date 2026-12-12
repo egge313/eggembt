@@ -51,6 +51,9 @@ struct PersistedRun {
     // session does not need to set it.
     std::uint64_t attempt = 0;
     RunOutcome outcome = RunOutcome::Completed;
+    // DeepSeek V4.1 Flash: the run ended at a usage cap (v0.2.8, TODO.md item
+    // 11). An old log has no such key and reads as an ordinary run.
+    bool usageCap = false;
     std::string detail;
     std::string note;
     std::vector<DumpRecord> dumps;          // ascending stepIndex (steps of a path run, events of an event run)

@@ -128,6 +128,10 @@ struct RunRecord {
     std::vector<RunStep> steps;      // definite steps credited so far (may skip ambiguous gaps)
     std::vector<SutEvent> events;    // live events, for runs driven by the BeliefTracker
     RunOutcome outcome = RunOutcome::Open;
+    // DeepSeek V4.1 Flash: the run ended at a usage cap (v0.2.8, TODO.md item
+    // 11). Kept beside the outcome because the outcome of a capped run is
+    // Completed: the cap is the experiment's boundary, not a SUT fault.
+    bool usageCap = false;
     std::string detail;  // e.g. the error marking name or a deviation message
     std::vector<DumpRecord> dumps;
     std::uint32_t newStates = 0;  // states/edges this run covered for the first time
@@ -230,7 +234,8 @@ public:
     // replays pass nothing, live callers pass the event interval.
     bool step(EdgeId edge, std::uint64_t durationMs = 0, bool measured = false);
 
-    void endRun(RunOutcome outcome, std::string detail = {}, std::string crashKind = {});
+    void endRun(RunOutcome outcome, std::string detail = {}, std::string crashKind = {},
+                bool usageCap = false);
 
     // Attaches a post-mortem to the open run at the current step. If the
     // current state is an error marking it also counts toward that marking's

@@ -542,6 +542,9 @@ RunReport Session::runOnce(ISutPlugin &plugin)
     std::string detail;
     bool ended = false;
     bool pluginStarted = false;
+    // DeepSeek V4.1 Flash: set when one of the experiment's usage caps ends
+    // this run (v0.2.8, TODO.md item 11). The outcome stays Completed.
+    bool usageCapEnded = false;
 
     const auto finish = [&](RunOutcome o, std::string d, StopReason why) {
         if (ended)
@@ -885,6 +888,7 @@ RunReport Session::runOnce(ISutPlugin &plugin)
         // normal Completed run -- the budget is a planning limit, not a fault.
         if (deadline_ && Clock::now() >= *deadline_) {
             rep.budgetReached = true;
+            usageCapEnded = true;
             finish(RunOutcome::Completed, "campaign time budget reached", StopReason::Finished);
             break;
         }
@@ -1386,6 +1390,7 @@ RunReport Session::runOnce(ISutPlugin &plugin)
         }
 
         if (tracker_.eventCount() >= cfg_.maxEventsPerRun) {
+            usageCapEnded = true;
             finish(RunOutcome::Completed, "run length limit", StopReason::Finished);
             break;
         }
@@ -1584,7 +1589,11 @@ RunReport Session::runOnce(ISutPlugin &plugin)
     // tracker clears its belief in endRun, so the hooks fired afterwards read
     // this copy: a credit is a fact about the run, not about the tracker).
     const std::vector<StateId> finalBelief = tracker_.belief();
-    tracker_.endRun(outcome, detail, diedSpontaneously ? deathKind : std::string());
+    // DeepSeek V4.1 Flash: a cap is the termination class only when the run
+    // did not also end in a finding. A run that reached an error marking at
+    // its last event is `error_reached`, not merely "stopped" (v0.2.8).
+    const bool capped = usageCapEnded && outcome == RunOutcome::Completed;
+    tracker_.endRun(outcome, detail, diedSpontaneously ? deathKind : std::string(), capped);
 
     // GLM-5.3-Flash: the run's final settle (inside endRun) may still have
     // credited the last segment's definite steps, so the cascade is brought
@@ -1635,6 +1644,7 @@ RunReport Session::runOnce(ISutPlugin &plugin)
         ants_.age();
 
     rep.outcome = outcome;
+    rep.usageCap = capped;
     rep.detail = detail;
     rep.events = rec.events.size();
     rep.dumps = rec.dumps.size();
@@ -1721,6 +1731,18 @@ CampaignReport Session::runCampaign(ISutPlugin &plugin)
             report.stopReason = "run limit reached; rare transitions still unseen";
         else if (report.stopReason == "time budget reached")
             report.stopReason = "time budget reached; rare transitions still unseen";
+    }
+    // DeepSeek V4.1 Flash: the termination class (v0.2.8, TODO.md item 11).
+    // A run/time limit is a usage cap by definition. A truncated graph is the
+    // third cap: the campaign can be "complete" over what it explored while
+    // the state limit made the exploration smaller than the model.
+    if (report.stopReason.rfind("run limit reached", 0) == 0
+        || report.stopReason.rfind("time budget reached", 0) == 0) {
+        report.usageCap = true;
+        report.usageCapReason = report.stopReason;
+    } else if (report.complete && rg_.truncated()) {
+        report.usageCap = true;
+        report.usageCapReason = "state limit reached";
     }
     report.summary = db_.summary();
     // GLM-5.3-Flash: wall-clock time of the whole campaign, so campaigns (e.g.

@@ -64,7 +64,7 @@
 \title{\textbf{Ant Colony Optimization for Coverage in Model-Based Testing}}
 \author{Esa Kettunen \\
         The \texttt{eggembt} Project \\
-        Version v0.2.7 \\
+        Version v0.2.8 \\
         \texttt{esa.kettunen@gmx.com}
        }
   
@@ -125,17 +125,19 @@ engineer was recognized and outlined.
 graph; state space; coverage; ant colony optimization; test generation;
 input-output conformance; ioco; quiescence; AI; artificial intelligence; AI agent; software process; software testing.
 
+\newpage
+
 \tableofcontents
 
 \section{Introduction}
 
 \subsection{Scope}
 
-\texttt{eggembt} tests a system under test (SUT) against a Petri-net
-specification.  Petri nets, introduced by Petri
-\cite{petri1962kommunikation}, are a classical model of concurrent and
-distributed systems \cite{murata1989petri}, and deriving tests from a
-model is the subject of model-based testing
+Egge's Model-Based Tester, \texttt{eggembt}, tests a system under test
+(SUT) against a Petri-net specification.  Petri nets, introduced by
+Petri \cite{petri1962kommunikation}, are a classical model of
+concurrent and distributed systems \cite{murata1989petri}, and
+deriving tests from a model is the subject of model-based testing
 \cite{utting2007practical,utting2012taxonomy}.  The net supplies an
 oracle: a step of the SUT that the net cannot explain is either a bug
 candidate or a specification error, and the part of the net that no
@@ -144,9 +146,9 @@ run has visited is untested.  The tool explores the reachability graph
 called its state space---while it drives the SUT, records coverage,
 and suggests the next input.  The suggestion (which can be considered
 as the selection of the next test step) is the place where the ant
-colony enters: virtual ants walk the \emph{model}, never the SUT, and
+colony enters: virtual ants walk the \emph{model}, never the SUT, and while doing so
 leave traces of pheromone making productive or promising routes more
-likely in later walks.  The heuristic is an ant-colony optimisation
+likely in later walks.  The heuristic we have adopted is an ant-colony optimisation
 \cite{dorigo1996ants,dorigo2004aco} over the reachability graph.
 
 It should be emphasized that the state space (in our case: the
@@ -156,26 +158,28 @@ usually upper bounds for available wall-time, CPU cycles, computer
 memory (RAM, SSD, or hard disk), etc. Most often model based testing
 is not the only testing that needs to be done.
 
-This document formalises exactly that pipeline.  It is deliberately close to
-the code.  Where the implementation makes a choice that a textbook definition
-would leave open---for example what happens when a firing would exceed a place
-bound, or how a target marking differs from a target transition---the choice
-is stated as part of the definition.  Sections~\ref{sec:nets} and
-\ref{sec:rg} define the net and the graph, Sections~\ref{sec:targets}
+This document is an attempt to formalise exactly that pipeline.  It is
+deliberately close to the code.  Where the implementation makes a
+choice that a textbook definition would leave open---for example what
+happens when a firing would exceed a place bound, or how a target
+marking differs from a target transition---the choice is stated as
+part of the definition.  Sections~\ref{sec:nets} and \ref{sec:rg}
+define the net and the graph, Sections~\ref{sec:targets}
 and~\ref{sec:offtarget} define targets and the off-target region,
-Section~\ref{sec:aco} defines the colony, Section~\ref{sec:suggester} defines
-the suggester's score, Section~\ref{sec:algorithms} restates the procedures as
-pseudo-code, Section~\ref{sec:application} revisits the campaigns recorded in
-the engineering record, Section~\ref{sec:strategy} collects the decisions that
-remain with the test architect, Section~\ref{sec:semantics} compares the
-tool with the {\bf ioco} theory of conformance testing and names what a
-conformance mode would still need, and Section~\ref{sec:implementation} maps
-symbols to the implementation.  Section~\ref{sec:ai-assistant} reflects on the
-collaboration between the human test manager and the AI assistant that
-produced the tool and its evidence.
-The engineering record contains the history and the reasons behind the
-choices.  The implementation, the record, and this document are available in
-the public repository~\cite{eggembt2026}.
+Section~\ref{sec:aco} defines the colony, Section~\ref{sec:suggester}
+defines the suggester's score, Section~\ref{sec:algorithms} restates
+the procedures as pseudo-code, Section~\ref{sec:application} revisits
+the campaigns recorded in the engineering record,
+Section~\ref{sec:strategy} collects the decisions that remain with the
+test architect, Section~\ref{sec:semantics} compares the tool with the
+{\bf ioco} theory of conformance testing and names what a conformance
+mode would still need, and Section~\ref{sec:implementation} maps
+symbols to the implementation.  Section~\ref{sec:ai-assistant}
+reflects on the collaboration between the human test manager and the
+AI assistant that produced the tool and its evidence.  There is an engineering
+record contains the history and the reasons behind the choices.  The
+implementation, the record, and this document are available in a
+public repository~\cite{eggembt2026}.
 
 \subsection{Notation}
 
@@ -391,7 +395,7 @@ guard and an execution budget are part of the annotation. \\
 $\mathsf{lifecycle}(t)$ &
 A controllable transition whose label is one of the reserved words
 \textsf{start}, \textsf{restart}, \textsf{stop}, \textsf{pause},
-\textsf{resume}.  The tester still sends the label; with no output arcs the
+\textsf{resume}.  The tester still send the label; with no output arcs the
 engine, not the token game, supplies the landing marking.  Such a transition
 counts as enabled but creates no ordinary RG edge. \\
 $\mathsf{quiescence}(t)=\delta$ &
@@ -424,7 +428,11 @@ the element it annotates, including a change from nothing to
 $\mathsf{added}$ or $\mathsf{modified}$, and the same holds for the match mode
 of a named marking.  Their purpose is review: a reader of a diff can see which
 elements the new specification version claims to have introduced or changed
-without inferring it from the structural difference alone.
+without inferring it from the structural difference alone.  The first console
+view names the mode too: \texttt{check} and \texttt{explore} append a
+target's or error marking's non-exact match mode, so a reader need not run a
+comparison to learn that a marking is \texttt{covers} or
+\texttt{incomplete}.
 
 \subsection{Belief sets}\label{sec:belief}
 
@@ -525,24 +533,28 @@ an edge $e$ the \emph{novelty} is
 \]
 \end{definition}
 
-Novelty is the colony's ``unexplored smells interesting'' term.  The value
+Novelty is the colony's term for ``unexplored smells interesting''.  The value
 $0.01$ is deliberately tiny but nonzero: a saturated edge is not absolutely
 forbidden, it merely stops competing with unexplored ones.  At the coverage
 level, saturation also wipes an edge's attractive pheromone during
 evaporation.
 
 \paragraph{Drawings.}
-Two Graphviz renderings expose the same database.  The reachability-graph
-view maps a state $s$ or edge $e$ to dark green and width three when its
-definite count reaches $\theta$, light green when it is positive below
-$\theta$, orange when only the ambiguous count is positive, and grey when it
-is zero.  The Petri-net view instead colours the net's own elements: a place
-$p$ is green when at least one visited marking puts a token on it, a
-transition $t$ is green when $d(t)>0$, and both are grey otherwise; arcs
-follow the colour of their transition.  In the implementation the first is
-\texttt{report -{}-dot} and the second \texttt{report -{}-net-dot}, while
-\texttt{explore} writes the same two drawings uncoloured because it runs
-before any campaign.
+We provide two Graphviz \cite{gansner2000open} renderings as views to the
+same database. \emph{ The reachability graph view} maps a state $s$ or
+edge $e$ to dark green and width three when its definite count reaches
+$\theta$, light green when it is positive below $\theta$, orange when
+only the ambiguous count is positive, and grey when it is zero. Instead, \emph{The
+Petri net view} colours the net's own elements: a place $p$ is
+green when at least one visited marking puts a token on it, a
+transition $t$ is green when $d(t)>0$, and both are grey otherwise;
+arcs follow the colour of their transition.  In the implementation the
+first is \texttt{report -{}-dot} and the second \texttt{report
+  -{}-net-dot}, while \texttt{explore} writes the same two drawings
+uncoloured because it runs before any campaign.  The counts behind the
+second drawing are naturally also written as a JSON log by \texttt{report
+  -{}-net-coverage}, tallying every place with its visit count and
+every transition with its definite hits.
 
 \subsection{Target phases and board classes}\label{sec:targets}
 
@@ -877,7 +889,7 @@ Equation~\eqref{eq:evaporation} touches.
 
 \subsection{The T-suffix layer}\label{sec:tsuffix}
 
-The edge channels say ``this way is good''.  They do not distinguish two
+The edge channels say ``this way is good''.  They do not see the difference  between two
 routes that reach the same marking.  The optional T-suffix layer adds that
 distinction with a bounded memory of the recent trace.
 
@@ -948,14 +960,16 @@ channels, and an entry whose two channels both fall below $10^{-4}$ is
 pruned.  With $N=0$ every pair operation is a no-op.
 \end{definition}
 
-The effect on the choice rule is exactly the $a^{+}$ and $r^{+}$ terms in
-Equation~\eqref{eq:weight}: the pair attraction joins the base of the power,
-the pair repulsion joins the exponent of the decay.  A catastrophe suffered
-through one route therefore no longer condemns the same marking reached
-through another route.  The store itself is not recorded; the steps are.  A
-recorded run with the layer on therefore replays into a campaign with it off,
-and a recorded vanilla run replays with it on: the pair store is rebuilt from
-the steps under the campaign's current length.
+The effect on the choice rule is exactly the $a^{+}$ and $r^{+}$ terms
+in Equation~\eqref{eq:weight}: the pair attraction joins the base of
+the power, the pair repulsion joins the exponent of the decay.  A
+catastrophe suffered through one route therefore no longer condemns
+the same marking reached through another route.  The store itself is
+not recorded, but the steps are.  A recorded run with the pair layer
+on can therefore be replayed in a campaign where the setting is off,
+and a recorded vanilla run can be replayed with he feature on: the
+pair store will be rebuilt from the steps under the campaign's current
+length.
 
 \subsection{One iteration}\label{sec:iteration}
 
@@ -2777,7 +2791,11 @@ cannot tell whether the new SUT still behaves as the fix claims.
 The structural fingerprint is not a semantic judgement.  When the graph is
 unchanged but a label, kind, or annotation moved, \texttt{diff} prints a
 semantic-review caution and the JSON carries
-\texttt{semantic\_review\_required}.  It should be read before a merge: the replay
+\texttt{semantic\_review\_required}.  Each changed object in that JSON also
+carries every compared aspect as a \texttt{from\_*} and \texttt{to\_*} pair
+(for example \texttt{from\_annotation}, \texttt{to\_match}), so a review tool
+reads the two sides instead of parsing the prose.  It should be read before
+a merge: the replay
 guard notices only the moved labels that an old run actually observed, and
 the fingerprint cannot see what a label means in the SUT.
 
@@ -2788,9 +2806,15 @@ when the wall-clock timer matures, \texttt{-{}-max-runs} and \texttt{-{}-max-eve
 it at a count, and \texttt{-{}-max-states} stops the graph from growing past a
 limit.  These boundaries are \emph{usage caps}: they describe what the
 experiment was allowed to spend, not what the SUT can do.  A campaign stopped
-by one is incomplete, and its coverage is a lower bound bought by that much
-runtime, markings, or events.  The stop reason is part of the result: ``run
-limit reached'' and ``time budget reached'' are not the same campaign as
+by a run or time cap is incomplete, and its coverage is a lower bound bought
+by that much runtime or that many events.  A state limit truncates the graph
+instead; when the explored part is then complete, the result says so beside
+the cap, because completion is a fact about the explored graph and not a
+claim about the whole model.  The console shows a capped run or campaign as
+\emph{stopped}, with the cap as the explanation, and the machine report and
+the logs carry the same \texttt{usage-cap} termination class beside the
+honest outcome.  The stop reason is part of the result: ``run limit
+reached'' and ``time budget reached'' are not the same campaign as
 ``coverage complete'', even when the printed coverage numbers look similar.
 
 Wall time is the least portable boundary.  The same budget buys fewer runs
@@ -3305,52 +3329,6 @@ edge cases quoted here are the ones in the current implementation.
 If a definition here and the code ever disagree, the code is the ground truth
 and this document should be corrected.
 
-\section{A personal comment}
-
-As early as 1983 I joined the notorious Digital Systems Lab at
-Helsinki University of Technology. I learned the secrets of Petri
-nets, especially those related with reachability graph generation.
-
-In 2001-2002, I spent a year as chief technology officer and architect
-at Conformiq, a startup, where we started to build a model-based
-tester based on UML state charts. In 2002-2013, I acted as a software
-tester at Solid (an acquisition by IBM in 2006). I hardcoded a crude
-predecessor of \texttt{eggembt} in C language as a test of a fault
-tolerant commit protocol in a database engine. That particular test,
-inventively called \texttt{tnormal}, managed to help find tens of
-bugs, especially when being run as the core of an integration test,
-where the application was being "bombed" by other, more traditional,
-tests. The system under test was relatively polished at the time, but
-what the testing kept finding was the rare border cases
-where the system was e.g.~dropping out of or resuming fault tolerance.
-
-For years, the idea of of specification coverage stayed with me. Half
-of the time I thought genetic algorithms might be the silver bullet,
-yet somehow they did not quite fit the bill. Eventually I came up with the
-idea of employing ant colony optimization instead.
-
-A year ago I became a pensioneer, and wrote up a list of things I
-still wanted to do. This project was the second on the list. I
-estimated the time required to build \texttt{eggembt} as two years; I
-knew I could concentrate on programming for mere two hours a day,
-and that would be on a good day. Naturally, it felt a wee bit desperate and
-improbable. As it happens, the idea of using artificial intelligence
-came up, so one day I scribbled in a Claude prompt, {\em "Write a program, which uses
-  Petri nets with inhibitors as a specification, and uses its
-  reachability graph to run tests against a SUT ..."} Right now, as of
-writing this paragraph, it has taken less than a month, and the
-program and its documentation are ``almost'' ready. My cup runneth over.
-
-I wish to heartily thank Leo Ojala, Timo Tuuliniemi, Esa Montonen,
-Markus Lindqvist, Heikki Tuominen, Erkki Ruohtula, Antti Valmari,
-Keijo Heljanko, Marko Mäkelä, Kimmo Varpaaniemi, Juha Viskari, Antti
-Laine, Antti Huima, Tero Jyrinki, Jani Koivulainen, and Vesa Luukkala
-for their different, yet often unintended, contributions to my
-individual process.
-
-My wife is a psychotherapist. She asked me, ``Was this work, was this
-research, worth anything at all, if it was done by an AI? Was this research
-worth anything for you?''
 
 \section{Having an AI agent as one's assistant test engineer}\label{sec:ai-assistant}
 
@@ -3522,6 +3500,54 @@ and assimilating the data to the model. Here we emphasize the word
 locally because of data protection. A generally useful dataset could also be achieved
 by providing the historical data in a public, open source, or academic
 context.
+
+\section{A personal comment}
+
+As early as 1983 I joined the notorious Digital Systems Lab at
+Helsinki University of Technology. I learned the secrets of Petri
+nets, especially those related with reachability graph generation.
+
+In 2001-2002, I spent a year as chief technology officer and architect
+at Conformiq, a startup, where we started to build a model-based
+tester based on UML state charts. In 2002-2013, I acted as a software
+tester at Solid (an acquisition by IBM in 2006). I hardcoded a crude
+predecessor of \texttt{eggembt} in C language as a test of a fault
+tolerant commit protocol in a database engine. That particular test,
+inventively called \texttt{tnormal}, managed to help find tens of
+bugs, especially when being run as the core of an integration test,
+where the application was being "bombed" by other, more traditional,
+tests. The system under test was relatively polished at the time, but
+what the testing kept finding was the rare border cases
+where the system was e.g.~dropping out of or resuming fault tolerance.
+
+For years, the idea of of specification coverage stayed with me. Half
+of the time I thought genetic algorithms might be the silver bullet,
+yet somehow they did not quite fit the bill. Eventually I came up with the
+idea of employing ant colony optimization instead.
+
+One year ago I became a pensioneer, and wrote up a list of things I
+still wanted to do. This project was the second on the list. I
+estimated the time required to build \texttt{eggembt} as two years; I
+knew I could concentrate on programming for mere two hours a day,
+and that would be on a good day. Naturally, it felt a wee bit desperate and
+improbable. As it happens, the idea of using artificial intelligence
+came up, so one day I scribbled in a Claude prompt, {\em "Write a program, which uses
+  Petri nets with inhibitors as a specification, and uses its
+  reachability graph to run tests against a SUT ..."} Right now, as of
+writing this paragraph, it has taken less than a month, and the
+program and its documentation are ``almost'' ready. My cup runneth over.
+
+I wish to heartily thank Leo Ojala, Timo Tuuliniemi, Esa Montonen,
+Markus Lindqvist, Heikki Tuominen, Erkki Ruohtula, Antti Valmari,
+Keijo Heljanko, Marko Mäkelä, Kimmo Varpaaniemi, Juha Viskari, Antti
+Laine, Antti Huima, Tero Jyrinki, Jani Koivulainen, and Vesa Luukkala
+for their different, yet often unintended, contributions to my
+individual process.
+
+My wife is a psychotherapist. She asked me, ``Was this work, was this
+research, worth anything at all, if it was done by an AI? Was this research
+worth anything for you?''
+
 
 \section{Conclusion}
 

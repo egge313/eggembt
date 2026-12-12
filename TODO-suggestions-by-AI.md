@@ -1353,3 +1353,55 @@ byte-for-byte identical to the committed version.
 
 Egge's review, commit, and push. The tracked changes are staged; the
 untracked backup files, `publication/svg-inkscape/`, and `temp/` are not.
+
+## Follow-up: v0.2.8 closes three suggestions and the usage-cap task
+
+The `v0.2.8` round selected the first three suggestions in the list above --
+structured diff details, a coverage JSON for the net view, and the match mode
+in `check` and `explore` -- and answered `TODO.md` items 11 and 12.
+
+- **Structured diff details.** Every changed element in the diff JSON now
+  carries its compared aspects as `from_*`/`to_*` pairs beside `detail`, with
+  spaces in the field name turned into underscores. A review tool no longer
+  parses the console sentence to learn that an annotation or a match mode
+  moved.
+- **Net-coverage JSON.** `report --net-coverage FILE` writes the per-place
+  visits and per-transition hits that colour the `--net-dot` drawing, with
+  the model name and threshold. Other tools can redraw the picture, and the
+  suite asserts the numbers without parsing DOT.
+- **Match modes in the first view.** `check` and `explore` append a target's
+  or error marking's non-exact mode, so `done (incomplete)` and
+  `card-swallowed (covers)` are visible at once. Exact markings stay bare.
+
+### The usage-cap termination class
+
+`TODO.md` item 11 asked whether a usage-capped run can be shown as stopped
+with an explanation. It now is: the outcome stays honest (`completed`, or
+`error_reached` when a finding coincided with the cap) while the console
+prints `stopped` and the cap, the `Runs` summary counts the capped runs, and
+the run JSON, campaign JSON, run log and campaign log carry
+`"termination":"usage-cap"` (the campaign side adds `termination_reason`).
+The recognised caps are `run limit reached`, `time budget reached`, and
+`state limit reached` for a complete campaign over a truncated graph.
+
+### Tests and documentation
+
+The unit suite adds the event cap, the state-limit cap, the termination
+round trip and the campaign-log verdict, and the structured diff fields. The
+CLI test now has 67 scenarios, including the stopped console forms, the JSON
+termination keys, the new diff fields, the net-coverage arrays, and the match
+modes. The full CTest run passed 21 of 21.
+
+The manual and the publication carry the stopped wording, the structured
+diff fields, the net-coverage JSON and the first-view modes. The publication
+PDF was rebuilt on 11 December 2026 for version `v0.2.8` and is 59 pages with
+no overfull boxes; Appendix II is byte-for-byte identical to the committed
+version.
+
+### What remains
+
+The next suggestions in the list above -- arc change declarations, the PNML
+round trip, the slow-test label, and the TeX command note -- remain open.
+Egge's review, commit, and push are the only steps left for this round; the
+tracked changes are staged, and the untracked backup files, the lock file,
+`publication/svg-inkscape/`, and `temp/` are not.

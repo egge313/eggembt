@@ -3,7 +3,7 @@
 `kettunen2026.tex` is a self-contained LaTeX article that defines, in mathematical
 terms, the Petri nets, reachability graph, coverage and target machinery, the
 off-target region, the ant-colony equations (including the T-suffix layer) and
-the suggester score used by `eggembt` at version `v0.2.7`.  The definitions
+the suggester score used by `eggembt` at version `v0.2.8`.  The definitions
 follow the implementation; the final correspondence section maps every symbol
 to its implementation component.
 
@@ -29,7 +29,7 @@ PATH=/usr/local/texlive/2025/bin/x86_64-linux:$PATH \
 ```
 
 The checked-in PDF was built this way on 11 December 2026 for version
-`v0.2.7` (58 pages).
+`v0.2.8` (59 pages).
 
 The result is `kettunen2026.pdf`.  With `latexmk` installed, one command does the same:
 
@@ -51,9 +51,10 @@ tracked.
   `added`/`modified` change declarations;
 - the firing and bound-violation rules, and the full and lazily explored
   reachability graph, which is the state space of the net;
-- coverage, saturation and novelty, and the colouring rules of the two
+- coverage, saturation and novelty, the colouring rules of the two
   Graphviz drawings (`--dot` for the reachability graph and `--net-dot` for
-  the Petri net itself);
+  the Petri net itself), and the per-element counts behind the net drawing
+  (`--net-coverage`);
 - target phases, board classes, and the off-target region, including the proof
   that the region is reward-inaccessible and closed under successors;
 - the ant colony: attract, repel, and off-target channels, the choice weight,

@@ -58,7 +58,7 @@ hasnt() { ! grep -q -- "$1" "$TMP/out" || fail "output unexpectedly has \"$1\"";
 
 begin version
 # DeepSeek V4.1 Flash: the version follows the git branch (doku section 20).
-run 0 "$EGGEMBT" version && has "^eggembt v0[.]2[.]7$"
+run 0 "$EGGEMBT" version && has "^eggembt v0[.]2[.]8$"
 
 # GLM-5.3-Flash: the credits, byte for byte as Egge asked for them.
 begin credits
@@ -141,7 +141,7 @@ begin pots
 # reachable, and the one transition marked fixed carries a bug reference.
 run 0 "$EGGEMBT" check "$POTS" --no-color \
     && has "34 places" && has "22 transitions" && has "deadlocks: 0" \
-    && has "talking, busy" && has "pots_error, pots_no_answer"
+    && has "talking, busy" && has "pots_error (covers), pots_no_answer (covers)"
 run 0 "$EGGEMBT" campaign "$POTS" --simulate --sim-seed 5 --max-runs 80 --quiescence 40 --no-color \
     && has "coverage complete" && has "transitions  22 of 22" \
     && has "pots_error" && has "pots_no_answer"
@@ -399,11 +399,13 @@ begin budget
 # report says why. A generous one changes nothing. Bad durations are usage
 # errors.
 run 0 "$EGGEMBT" campaign "$DRINKS" --simulate --quiescence 40 --max-runs 50 --budget 1ms --no-color \
-    && has "time budget reached"
+    && has "stopped (usage cap: time budget reached)"
 run 0 "$EGGEMBT" campaign "$DRINKS" --simulate --quiescence 40 --max-runs 50 --budget 1ms --quiet \
     --json "$TMP/budget.json"
 grep -qF '"stop_reason":"time budget reached"' "$TMP/budget.json" \
     || fail "json does not report the budget stop"
+grep -qF '"termination":"usage-cap"' "$TMP/budget.json" \
+    || fail "json does not report the usage-cap termination"
 grep -qF '"time_budget_ms":1' "$TMP/budget.json" || fail "json does not report the budget"
 grep -qF '"budget_reached":' "$TMP/budget.json" || fail "json lacks per-run budget_reached"
 run 0 "$EGGEMBT" campaign "$DRINKS" --simulate --quiescence 40 --max-runs 2 --budget 5s --no-color \
@@ -412,6 +414,31 @@ run 0 "$EGGEMBT" run "$DRINKS" --simulate --quiescence 40 --max-runs 1 --budget 
 run 2 "$EGGEMBT" run "$DRINKS" --simulate --budget 0 && has "positive duration"
 run 2 "$EGGEMBT" run "$DRINKS" --simulate --budget banana && has "positive duration"
 run 2 "$EGGEMBT" run "$DRINKS" --simulate --budget 2d && has "positive duration"
+
+begin usage-cap
+# DeepSeek V4.1 Flash: v0.2.8 TODO.md item 11 -- a run cut by its event cap is
+# shown as stopped, with the cap as the explanation, and the JSON/log carry
+# the same termination class while the outcome stays completed.
+rm -f "$TMP/usage-cap.jsonl" "$TMP/usage-cap-runs.jsonl"
+run 0 "$EGGEMBT" run "$DRINKS" --simulate --quiescence 40 --max-events 1 \
+    --log "$TMP/usage-cap-runs.jsonl" --log-file "$TMP/usage-cap.jsonl" \
+    --json "$TMP/usage-cap.json" --no-color \
+    && has "run 1    stopped" && has "run length limit"
+grep -qF '"outcome":"completed"' "$TMP/usage-cap.json" \
+    || fail "a capped run is no longer completed"
+grep -qF '"termination":"usage-cap"' "$TMP/usage-cap.json" \
+    || fail "the report lacks the usage-cap termination"
+grep -qF '"verdict":"stopped"' "$TMP/usage-cap.jsonl" \
+    || fail "the campaign log does not call a capped run stopped"
+grep -qF '"termination":"usage-cap"' "$TMP/usage-cap.jsonl" \
+    || fail "the campaign log lacks the usage-cap termination"
+grep -qF '"termination":"usage-cap"' "$TMP/usage-cap-runs.jsonl" \
+    || fail "the run log lacks the usage-cap termination"
+run 0 "$EGGEMBT" campaign-log "$TMP/usage-cap.jsonl" --runs --no-color \
+    && has "incomplete, stopped" && has "usage cap" && has "run length limit"
+# The replay path keeps the class too: the record in the run log says stopped.
+run 0 "$EGGEMBT" report "$DRINKS" --log "$TMP/usage-cap-runs.jsonl" --no-color \
+    && has "1 stopped (usage cap)"
 
 begin evaporation-between-runs
 # DeepSeek V4.1 Flash: aging at run boundaries instead of every suggestion
@@ -664,7 +691,8 @@ begin atm-visit
 # step, and an intentional good target that needs a real withdrawal and ends
 # the campaign. With --sim-seed 5 the story is deterministic: 37 runs.
 run 0 "$EGGEMBT" check "$EXAMPLES/atm.json" && has "atm" && has "initial markings: atm-lobby, atm-drivein, atm-branch" \
-    && has "target markings:  visit-done, visit-aborted" && has "error markings:   card-swallowed"
+    && has "target markings:  visit-done (covers), visit-aborted (covers)" \
+    && has "error markings:   card-swallowed (covers)"
 rm -f "$TMP/atm.jsonl"
 run 0 "$EGGEMBT" campaign "$EXAMPLES/atm.json" --simulate --sim-seed 5 --max-runs 45 --quiescence 40 \
     --log "$TMP/atm.jsonl" --quiet --json "$TMP/atm.json" \
@@ -746,11 +774,11 @@ run 0 "$EGGEMBT" compare "$ELEVATOR" "$TMP/cmp-a.jsonl" "$TMP/cmp-b.jsonl" --no-
     --json "$TMP/cmp.json" \
     && has "Overlap" && has "run against run" && has "transition overlap" \
     && has "Timing split" && has "in-out" && has "e2e" \
-    && has "tool v0.2.7" && has "command eggembt campaign"
+    && has "tool v0.2.8" && has "command eggembt campaign"
 grep -q '^group,i,j,transitions,states,edges' "$TMP/ov.csv" || fail "csv lacks its header"
 grep -q '^cross,0,0,' "$TMP/ov.csv" || fail "csv lacks cross rows"
 grep -q '^within-a,0,1,' "$TMP/ov.csv" || fail "csv lacks within rows"
-grep -q '"tool":"v0.2.7","command":"eggembt campaign' "$TMP/cmp.json" \
+grep -q '"tool":"v0.2.8","command":"eggembt campaign' "$TMP/cmp.json" \
     || fail "compare json lacks the session metadata"
 grep -q '"timing":{"upper":{"measured":[1-9]' "$TMP/cmp.json" \
     || fail "compare json lacks the timing split"
@@ -947,7 +975,7 @@ if [ -n "$RW_READERS_WRITERS_AGENT" ] && [ -x "$RW_READERS_WRITERS_AGENT" ]; the
         --agent "$RW_READERS_WRITERS_AGENT fixed" \
         --quiescence 20 --poll 1 --max-runs 12 --max-events 100 \
         --goal-priority coverage --seed 1 --ant-seed 1 --quiet --no-color \
-        && has "writer-and-reader-overlap  0 / 1" && has "12 completed"
+        && has "writer-and-reader-overlap  0 / 1" && has "12 stopped (usage cap)"
 else
     echo "skipped: RW_READERS_WRITERS_AGENT not set"
 fi
@@ -1217,10 +1245,11 @@ run 2 "$EGGEMBT" report "$ATM" --log "$TMP/inspect.log" --since 2020-01-01 \
 # The same log drawn and dumped again: the graph coloured by the coverage and
 # the pair store rebuilt at the campaign's --tsuffix.
 run 0 "$EGGEMBT" report "$ATM" --log "$TMP/inspect.log" --dot "$TMP/inspect.dot" \
-    --net-dot "$TMP/inspect-net.dot" \
+    --net-dot "$TMP/inspect-net.dot" --net-coverage "$TMP/inspect-net-coverage.json" \
     --coverage-elements --tsuffix 4 --dump-pheromone "$TMP/inspect-pheromone2.json" \
     --json "$TMP/inspect-report.json" \
-    && has "Graph written" && has "Petri net written" && has "Pheromone written"
+    && has "Graph written" && has "Petri net written" && has "Net coverage written" \
+    && has "Pheromone written"
 grep -q 'penwidth=3' "$TMP/inspect.dot" || fail "the coverage drawing has no threshold-reached element"
 grep -q 'color="#2e7d32"' "$TMP/inspect.dot" || fail "the coverage drawing has no green element"
 grep -q 'coverage: green = visited' "$TMP/inspect.dot" || fail "the coverage drawing lacks its legend"
@@ -1233,6 +1262,12 @@ grep -q 'fillcolor="#2e7d32"' "$TMP/inspect-net.dot" \
 grep -q 'fillcolor="#9e9e9e"' "$TMP/inspect-net.dot" \
     || fail "the net coverage drawing has no never-visited element"
 grep -q '"states":\[' "$TMP/inspect-report.json" || fail "report --coverage-elements lacks the states"
+grep -q '"places":\[{"id":"idle","visits":' "$TMP/inspect-net-coverage.json" \
+    || fail "the net-coverage JSON lacks the place visits"
+grep -q '"transitions":\[{"id":"' "$TMP/inspect-net-coverage.json" \
+    || fail "the net-coverage JSON lacks the transition hits"
+grep -q '"hits":' "$TMP/inspect-net-coverage.json" \
+    || fail "the net-coverage JSON lacks a hit count"
 grep -q '"pairs":\[{' "$TMP/inspect-pheromone2.json" || fail "the rebuilt pair store is empty"
 
 begin specification-metadata
@@ -1478,6 +1513,16 @@ run 0 "$EGGEMBT" diff "$TMP/specs/marks-old.json" "$TMP/specs/marks-new.json" --
     && has "declared added" \
     && has "~ marking start: initial; annotation none -> modified" \
     && has "~ marking done: target; match exact -> incomplete"
+# DeepSeek V4.1 Flash: the same differences as structured JSON fields, so a
+# review tool does not parse the prose (v0.2.8, TODO.md item 12).
+run 0 "$EGGEMBT" diff "$TMP/specs/marks-old.json" "$TMP/specs/marks-new.json" \
+    --json "$TMP/specs/marks-diff.json" --quiet
+grep -qF '"from_annotation":"none"' "$TMP/specs/marks-diff.json" \
+    || fail "the diff JSON lacks the structured annotation side"
+grep -qF '"to_annotation":"modified"' "$TMP/specs/marks-diff.json" \
+    || fail "the diff JSON lacks the changed annotation"
+grep -qF '"from_match":"exact","to_match":"incomplete"' "$TMP/specs/marks-diff.json" \
+    || fail "the diff JSON lacks the structured match mode"
 # An incomplete target matches although the spare place still holds a token.
 cat >"$TMP/specs/incomplete.json" <<'EOF'
 {"version":1,"name":"incomplete","places":[{"id":"s0"},{"id":"s1"},{"id":"spare"}],
@@ -1486,7 +1531,10 @@ cat >"$TMP/specs/incomplete.json" <<'EOF'
  "markings":{"initial":[{"name":"start","tokens":{"s0":1,"spare":1}}],
              "target":[{"name":"done","tokens":{"s1":1},"match":"incomplete"}]}}
 EOF
-run 0 "$EGGEMBT" explore "$TMP/specs/incomplete.json" --no-color && has "1 target, 0 error states"
+run 0 "$EGGEMBT" explore "$TMP/specs/incomplete.json" --no-color \
+    && has "1 target, 0 error states" && has "target markings: done (incomplete)"
+run 0 "$EGGEMBT" check "$TMP/specs/incomplete.json" --no-explore --no-color \
+    && has "target markings:  done (incomplete)"
 # The two declarations contradict each other on one element.
 cat >"$TMP/specs/marks-both.json" <<'EOF'
 {"version":1,"name":"both","places":[{"id":"s0","added":true,"modified":true}],

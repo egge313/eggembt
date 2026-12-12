@@ -70,6 +70,7 @@ PersistedRun toPersisted(const ReachabilityGraph &rg, const RunRecord &run)
     const Net &net = rg.net();
     PersistedRun pr;
     pr.outcome = run.outcome == RunOutcome::Open ? RunOutcome::Aborted : run.outcome;
+    pr.usageCap = run.usageCap;  // DeepSeek V4.1 Flash: v0.2.8, TODO.md item 11
     pr.detail = run.detail;
     pr.note = run.note;
     pr.dumps = run.dumps;
@@ -158,7 +159,7 @@ ReplayResult replayEvents(CoverageDb &db, ReachabilityGraph &rg, const Persisted
         tracker.onEvent(pr.events[k]);
         flushDumps(k + 1);
     }
-    tracker.endRun(pr.outcome, pr.detail, pr.crashKind);
+    tracker.endRun(pr.outcome, pr.detail, pr.crashKind, pr.usageCap);
     db.adoptHookRuns(result.run, pr.hooks);  // GLM-5.3-Flash: records travel, commands do not re-run
     // DeepSeek V4.1 Flash: the attribution travels too, so a report reads the
     // same crash site from the log as the live run did (doku section 46).
@@ -230,7 +231,7 @@ ReplayResult replay(CoverageDb &db, ReachabilityGraph &rg, const PersistedRun &p
         db.step(edges[k]);
         flushDumps(k + 1);
     }
-    db.endRun(pr.outcome, pr.detail, pr.crashKind);
+    db.endRun(pr.outcome, pr.detail, pr.crashKind, pr.usageCap);
     db.adoptHookRuns(result.run, pr.hooks);  // GLM-5.3-Flash: records travel, commands do not re-run
     result.ok = true;
     return result;

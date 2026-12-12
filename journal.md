@@ -5674,3 +5674,92 @@ sample also carries the new name.
 Egge's review, commit, and push. The tracked changes are staged; the
 untracked backup files, the lock file, `publication/svg-inkscape/`, and
 `temp/` are not.
+
+## 66. Update: 11 December 2026 (DeepSeek V4.1 Flash)
+
+The tasks in `TODO.md` for this round were:
+
+11. Regarding termination class "usage cap", does such a run show as
+"stopped" with explanation? This would be good enough for me as a
+termination category.
+
+12. From previous TODO-suggestions-by-AI.md, select three new
+suggestions and implement them.
+
+### The usage-cap termination class
+
+A capped run keeps the outcome it earned -- normally `completed`, because a
+cap is the experiment's boundary and not a SUT fault -- and carries a second
+fact beside it: it was stopped by a usage cap. `RunReport` and
+`CampaignReport` now hold that flag, the campaign also holds the short cap
+name, and the flag travels through `RunRecord`, `PersistedRun`,
+`CoverageDb::endRun`, `BeliefTracker::endRun`, the run log, the campaign log
+and the JSON writers. The console uses the manager's word: the run line
+starts `run 1    stopped`, a lone run closes with
+`Run stopped (usage cap: run limit reached)`, a campaign with
+`Campaign stopped (usage cap: time budget reached)`, and the `Runs` summary
+counts `N stopped (usage cap)` beside the findings. The campaign-log view
+prints the same verdict, and `campaign-log` lines carry
+`"verdict":"stopped"`.
+
+Three caps are recognised. `run limit reached` and `time budget reached` are
+read straight from the campaign stop reason. `state limit reached` is the
+third: a campaign can honestly say `coverage complete` over a graph that
+`--max-states` truncated, and it is still stopped by its own boundary. The
+detail keeps the original wording (`run length limit`,
+`campaign time budget reached`), so old readers and logs stay meaningful. A
+run that reaches an error marking on its last allowed event stays
+`error_reached`, not `stopped`: a finding outranks the cap that happened to
+coincide with it. The run JSON and run log carry
+`"termination":"usage-cap"`; the campaign JSON and campaign log add
+`termination_reason`.
+
+### The three selected suggestions
+
+- **Structured diff details.** `NetChange` carries a list of
+  `{field, from, to}` triples beside its prose `detail`, and `netDiffJson`
+  writes each as `from_FIELD` and `to_FIELD` (spaces become underscores).
+  Places, transitions, markings, the strategy and metadata all fill the
+  pairs; additions and removals have no two sides and keep only `detail`.
+  The crash/fixed swap keeps both sides even though its generic detail lines
+  are folded into the swap sentence.
+- **Coverage JSON for the net view.** `report --net-coverage FILE` writes
+  `model`, `threshold`, a `places` array of `{id, visits}` and a
+  `transitions` array of `{id, label?, kind, hits}`. `visits` is the number of
+  reached markings that put a token on the place, and `hits` is the definite
+  step count the coloured `--net-dot` drawing uses. The numbers no longer
+  have to be recovered from DOT.
+- **Match modes in the first view.** `check` and `explore` append a target's
+  or error marking's mode when it is not `exact`, so `done (incomplete)` and
+  `card-swallowed (covers)` are visible before any diff or campaign. Initial
+  markings stay bare because they are always complete.
+
+### Tests and documentation
+
+The unit suite adds the event cap and the state-limit cap in `tst_session`,
+the usage-cap round trip and campaign-log verdict in `tst_runlogio`, and the
+structured `from_*`/`to_*` fields in `tst_netdiff`. The CLI test now has 67
+scenarios: the stopped console forms, the JSON and campaign-log termination
+fields, the structured diff JSON, the net-coverage arrays, and the match
+modes in both `check` and `explore`. The full CTest run passed 21 of 21.
+
+The manual gains the stopped wording and the `termination` keys in the
+usage-cap and JSON sections, the structured diff fields, the
+`--net-coverage` row and JSON shape, and the match-mode sentence. The
+publication's drawings paragraph carries the net-coverage JSON, its review
+paragraph carries the structured diff fields and the first-view modes, and
+its boundary paragraph says that a capped run or campaign is shown as
+stopped with the cap as the explanation. The PDF was rebuilt with TeX Live
+2025 on 11 December 2026 for version `v0.2.8`; it is 59 pages with no
+overfull boxes and no undefined references. Appendix II's source is
+byte-for-byte identical to the committed version.
+
+The living version strings in `src/Version.h`, `README.md`, `INSTALL.md`,
+`userdoc.md`, and the publication README now say `v0.2.8`; the campaign-log
+sample also carries the new name.
+
+### What remains
+
+Egge's review, commit, and push. The tracked changes are staged; the
+untracked backup files, the lock file, `publication/svg-inkscape/`, and
+`temp/` are not.

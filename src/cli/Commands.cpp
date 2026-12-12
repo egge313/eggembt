@@ -592,8 +592,12 @@ void printCampaignLogBody(const Console &con, std::ostream &out, const std::stri
         const long long id = static_cast<long long>(logNumber(campaign, "campaign"));
         const std::string verdict = logText(campaign, "verdict");
         const std::string stop = logText(campaign, "stop_reason");
+        // DeepSeek V4.1 Flash: the termination class the diary recorded
+        // (v0.2.8, TODO.md item 11); the stop line names the cap.
+        const bool usageCap = logText(campaign, "termination") == "usage-cap";
         out << "\n  " << con.bold("campaign " + std::to_string(id)) << "  "
-            << logText(campaign, "time") << "  " << (verdict.empty() ? "?" : verdict) << "\n";
+            << logText(campaign, "time") << "  " << (verdict.empty() ? "?" : verdict)
+            << (usageCap ? ", stopped" : "") << "\n";
         if (!stop.empty())
             out << "    stop " << truncate(stop, 67) << "\n";
         const std::string campaignSpec = logSpec(campaign);
@@ -633,8 +637,11 @@ void printCampaignLogBody(const Console &con, std::ostream &out, const std::stri
         const long long campaign = static_cast<long long>(logNumber(run, "campaign"));
         const std::string verdict = logText(run, "verdict");
         const std::string outcome = logText(run, "outcome");
+        // DeepSeek V4.1 Flash: a usage-cap run shows as stopped, with "usage
+        // cap" in the outcome column (v0.2.8, TODO.md item 11).
+        const bool usageCap = logText(run, "termination") == "usage-cap";
         out << "  c" << campaign << " run " << padRight(std::to_string(number), 4)
-            << padRight(verdict, 10) << padRight(outcome, 14)
+            << padRight(verdict, 10) << padRight(usageCap ? "usage cap" : outcome, 14)
             << padRight(std::to_string(static_cast<long long>(logNumber(run, "events"))) + " ev", 8)
             << "+" << static_cast<long long>(logNumber(run, "new_states")) << " states  +"
             << static_cast<long long>(logNumber(run, "new_edges")) << " edges  "
@@ -896,7 +903,8 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
     } else if (command == "report") {
         out << "eggembt report MODEL --log FILE [--attempt N] [--json FILE]\n"
             << "              [--runs | --trace N] [--campaign-log FILE] [--no-color]\n"
-            << "              [--dot FILE] [--net-dot FILE] [--coverage-elements]\n"
+            << "              [--dot FILE] [--net-dot FILE] [--net-coverage FILE]\n"
+            << "              [--coverage-elements]\n"
             << "              [--transitions] [--dump-pheromone FILE] [--tsuffix N]\n\n"
             << "Replays the run log into the model and shows the coverage reached, what is still uncovered,\n"
             << "the error markings with their budgets, the crash kinds, and the findings of the recorded\n"
@@ -922,6 +930,9 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             // DeepSeek V4.1 Flash: the Petri net itself (doku section 50).
             << "  --net-dot FILE       write the Petri net itself for Graphviz, coloured by which places\n"
             << "                       and transitions the campaign reached\n"
+            // DeepSeek V4.1 Flash: the numbers behind that picture (v0.2.8).
+            << "  --net-coverage FILE  write every place's visit count and every transition's hit\n"
+            << "                       count as JSON, for other drawing tools and for tests\n"
             << "  --coverage-elements  add every known state and edge with its hits to --json FILE\n"
             // DeepSeek V4.1 Flash: the file-log counterpart of logs --transitions.
             << "  --transitions        print each transition's visits and firing intervals from the log,\n"
@@ -1012,6 +1023,20 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
     }
 }
 
+// DeepSeek V4.1 Flash: the named-marking list with the non-default match
+// mode (v0.2.8, TODO.md item 12), so a reader sees that `done` is
+// `incomplete` and not silently assumed exact.
+static std::string namedMarkingList(const std::vector<NamedMarking> &markings, bool withMatch)
+{
+    std::string text;
+    for (const NamedMarking &m : markings) {
+        text += (text.empty() ? "" : ", ") + m.name;
+        if (withMatch && m.match != MatchMode::Exact)
+            text += std::string(" (") + toString(m.match) + ")";
+    }
+    return text.empty() ? std::string("none") : text;
+}
+
 // ===========================================================================
 // check
 // ===========================================================================
@@ -1046,15 +1071,9 @@ int cmdCheck(const std::vector<std::string> &argv, std::ostream &out, std::ostre
         << modelVersionSuffix(*net) << "\n";
     out << "  " << net->places.size() << " places, " << net->transitions.size() << " transitions (" << kindCounts(*net)
         << ")\n";
-    const auto names = [](const std::vector<NamedMarking> &v) {
-        std::string s;
-        for (const NamedMarking &m : v)
-            s += (s.empty() ? "" : ", ") + m.name;
-        return s.empty() ? std::string("none") : s;
-    };
-    out << "  initial markings: " << names(net->initialMarkings) << "\n";
-    out << "  target markings:  " << names(net->targetMarkings) << "\n";
-    out << "  error markings:   " << names(net->errorMarkings) << "\n";
+    out << "  initial markings: " << namedMarkingList(net->initialMarkings, false) << "\n";
+    out << "  target markings:  " << namedMarkingList(net->targetMarkings, true) << "\n";
+    out << "  error markings:   " << namedMarkingList(net->errorMarkings, true) << "\n";
     for (const NamedMarking &m : net->errorMarkings) {
         out << "    " << m.name << ": " << policyName(m.policy);
         if (m.policy == TargetPolicy::UntilCovered && m.targetHits)
@@ -1339,6 +1358,10 @@ int cmdExplore(const std::vector<std::string> &argv, std::ostream &out, std::ost
     out << "  " << g.statesOfKind(StateKind::Target).size() << " target, " << g.statesOfKind(StateKind::Error).size()
         << " error states; " << report.components << " strongly connected components, " << report.cyclicComponents
         << " with a cycle\n";
+    // DeepSeek V4.1 Flash: the names and their match modes accompany the
+    // state counts (v0.2.8, TODO.md item 12).
+    out << "  target markings: " << namedMarkingList(net->targetMarkings, true) << "\n";
+    out << "  error markings:  " << namedMarkingList(net->errorMarkings, true) << "\n";
 
     const auto showStates = [&](const std::vector<StateId> &states) {
         std::size_t shown = 0;
@@ -1759,7 +1782,7 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
     // `--transitions` shows the file log's timings without MariaDB (v0.1.5
     // item 1, the file-log statistics suggestion).
     spec.flags.insert({"runs", "coverage-elements", "transitions"});
-    spec.valued.insert({"log", "campaign-log", "json", "trace", "dot", "net-dot",
+    spec.valued.insert({"log", "campaign-log", "json", "trace", "dot", "net-dot", "net-coverage",
                         "dump-pheromone", "tsuffix", "attempt", "since", "until"});
     Args args;
     std::string error;
@@ -1780,8 +1803,8 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
         // The campaign-log view is read-only and needs no replayed steps. The
         // run-log views still require the log they read.
         for (const char *option : {"attempt", "since", "until", "transitions", "runs", "trace",
-                                   "coverage-elements", "dot", "net-dot", "dump-pheromone",
-                                   "tsuffix"}) {
+                                   "coverage-elements", "dot", "net-dot", "net-coverage",
+                                   "dump-pheromone", "tsuffix"}) {
             if (args.given(option))
                 return usageError(con, std::string("--") + option + " needs --log", "report");
         }
@@ -1966,6 +1989,17 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
             return kExitUsage;
         }
         out << "\nPetri net written to " << args.get("net-dot") << "\n";
+    }
+    if (args.given("net-coverage")) {
+        // DeepSeek V4.1 Flash: the numbers the net drawing colours by
+        // (v0.2.8, TODO.md item 12).
+        std::ofstream f(args.get("net-coverage"));
+        f << netCoverageJson(*net, session.coverage()).dump() << "\n";
+        if (!f) {
+            err << "eggembt report: cannot write " << args.get("net-coverage") << "\n";
+            return kExitUsage;
+        }
+        out << "\nNet coverage written to " << args.get("net-coverage") << "\n";
     }
     if (args.given("dump-pheromone")) {
         std::ofstream f(args.get("dump-pheromone"));
@@ -2512,6 +2546,13 @@ std::string outcomeWord(const Console &con, RunOutcome o)
     return con.green(word);
 }
 
+// DeepSeek V4.1 Flash: a usage-cap run is displayed as "stopped" (v0.2.8,
+// TODO.md item 11). Its outcome stays completed; the detail names the cap.
+std::string runWord(const Console &con, const RunReport &run)
+{
+    return run.usageCap ? con.yellow("stopped") : outcomeWord(con, run.outcome);
+}
+
 }  // namespace
 
 namespace {
@@ -2831,7 +2872,8 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
         if (log.quiet)
             return;
         std::string line = "  run " + padRight(std::to_string(r.id + 1), 4) + " " + padRight("", 0);
-        log.out << line << outcomeWord(log, r.outcome) << std::string(r.outcome == RunOutcome::Completed ? 5 : 0, ' ');
+        log.out << line << runWord(log, r)
+                << std::string(r.usageCap ? 7 : (r.outcome == RunOutcome::Completed ? 5 : 0), ' ');
         log.out << "  " << r.events << " events, " << r.stimuli << " inputs, "
                 << formatMillis(r.durationMs);  // DeepSeek V4.1 Flash: v0.1.2 item 1
         if (r.newStates || r.newEdges)
@@ -3082,8 +3124,17 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
     // --- the report -----------------------------------------------------------------------------
     for (const std::string &w : report.warnings)
         log.out << log.yellow("warning") << " " << w << "\n";
-    log.out << "\n" << log.bold(singleRun ? "Run" : "Campaign") << "  " << report.stopReason
-            << "; " << report.runs.size() << " run(s) this session\n\n";
+    log.out << "\n" << log.bold(singleRun ? "Run" : "Campaign") << "  ";
+    if (report.usageCap) {
+        // DeepSeek V4.1 Flash: the termination class is visible, with the cap
+        // that ended the experiment (v0.2.8, TODO.md item 11).
+        log.out << log.yellow("stopped") << " (usage cap: " << report.usageCapReason << ")";
+        if (report.usageCapReason != report.stopReason)
+            log.out << "; " << report.stopReason;
+    } else {
+        log.out << report.stopReason;
+    }
+    log.out << "; " << report.runs.size() << " run(s) this session\n\n";
     printCoverage(log, net, session.coverage());
     printRunsAndFindings(log, session.coverage());
     printFixedDisproofs(log, net, session.coverage());  // DeepSeek V4.1 Flash: doku section 46

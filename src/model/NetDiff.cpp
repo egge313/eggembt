@@ -153,98 +153,104 @@ std::string arcsText(const Net &net, const std::vector<WeightedArc> &arcs)
     return join(parts, ", ");
 }
 
+// DeepSeek V4.1 Flash: every compared aspect is added in both forms -- the
+// human sentence and the field pair the JSON writer emits (v0.2.8).
+void addField(std::vector<std::string> &details, std::vector<NetChangeField> &fields,
+              const std::string &field, const std::string &from, const std::string &to)
+{
+    details.push_back(field + " " + from + " -> " + to);
+    fields.push_back({field, from, to});
+}
+
+std::string boolText(bool value)
+{
+    return value ? "true" : "false";
+}
+
 void compareTransition(const Net &oldNet, const Net &newNet, const Transition &a, const Transition &b,
-                       std::vector<std::string> &details)
+                       std::vector<std::string> &details, std::vector<NetChangeField> &fields)
 {
     // DeepSeek V4.1 Flash: the "added"/"modified" declaration is metadata,
     // but a change of it is still a difference (doku section 49).
     if (a.changeMark != b.changeMark)
-        details.push_back(std::string("annotation ") + toString(a.changeMark) + " -> "
-                          + toString(b.changeMark));
+        addField(details, fields, "annotation", toString(a.changeMark), toString(b.changeMark));
     if (a.kind != b.kind)
-        details.push_back(std::string("kind ") + kindName(a.kind) + " -> " + kindName(b.kind));
+        addField(details, fields, "kind", kindName(a.kind), kindName(b.kind));
     if (a.label != b.label)
-        details.push_back("label " + quoted(a.label) + " -> " + quoted(b.label));
+        addField(details, fields, "label", quoted(a.label), quoted(b.label));
     if (a.traced != b.traced)
-        details.push_back(std::string("traced ") + (a.traced ? "true" : "false") + " -> "
-                          + (b.traced ? "true" : "false"));
+        addField(details, fields, "traced", boolText(a.traced), boolText(b.traced));
     if (a.synchronized != b.synchronized)
-        details.push_back(std::string("synchronized ") + (a.synchronized ? "true" : "false") + " -> "
-                          + (b.synchronized ? "true" : "false"));
+        addField(details, fields, "synchronized", boolText(a.synchronized), boolText(b.synchronized));
     if (a.unpredictable != b.unpredictable)
-        details.push_back(std::string("unpredictable ") + (a.unpredictable ? "true" : "false") + " -> "
-                          + (b.unpredictable ? "true" : "false"));
+        addField(details, fields, "unpredictable", boolText(a.unpredictable), boolText(b.unpredictable));
     // DeepSeek V4.1 Flash: the local quiescence wait is a tuning difference,
     // not a structural one (v0.2.5).
     if (a.quiescenceMs != b.quiescenceMs) {
         const auto wait = [](std::uint32_t ms) {
             return ms == 0 ? std::string("global") : std::to_string(ms) + " ms";
         };
-        details.push_back("quiescence " + wait(a.quiescenceMs) + " -> " + wait(b.quiescenceMs));
+        addField(details, fields, "quiescence", wait(a.quiescenceMs), wait(b.quiescenceMs));
     }
     if (a.pheromoneRole != b.pheromoneRole)
-        details.push_back(std::string("pheromone role ") + toString(a.pheromoneRole) + " -> "
-                          + toString(b.pheromoneRole));
+        addField(details, fields, "pheromone role", toString(a.pheromoneRole), toString(b.pheromoneRole));
     if (a.error != b.error)
-        details.push_back(std::string("error ") + (a.error ? "true" : "false") + " -> "
-                          + (b.error ? "true" : "false"));
+        addField(details, fields, "error", boolText(a.error), boolText(b.error));
     if (a.crashDump != b.crashDump)
-        details.push_back(std::string("crash dump ") + dumpName(a.crashDump) + " -> " + dumpName(b.crashDump));
+        addField(details, fields, "crash dump", dumpName(a.crashDump), dumpName(b.crashDump));
     if (a.maxDumps != b.maxDumps)
-        details.push_back("max dumps " + std::to_string(a.maxDumps) + " -> " + std::to_string(b.maxDumps));
+        addField(details, fields, "max dumps", std::to_string(a.maxDumps), std::to_string(b.maxDumps));
     if (a.milestone != b.milestone)
-        details.push_back(std::string("milestone ") + (a.milestone ? "true" : "false") + " -> "
-                          + (b.milestone ? "true" : "false"));
+        addField(details, fields, "milestone", boolText(a.milestone), boolText(b.milestone));
     if (a.milestoneRank != b.milestoneRank)
-        details.push_back("milestone rank " + std::to_string(a.milestoneRank) + " -> "
-                          + std::to_string(b.milestoneRank));
+        addField(details, fields, "milestone rank", std::to_string(a.milestoneRank),
+                 std::to_string(b.milestoneRank));
     if (crashText(a.crashPrediction) != crashText(b.crashPrediction))
-        details.push_back("crash prediction " + crashText(a.crashPrediction) + " -> "
-                          + crashText(b.crashPrediction));
+        addField(details, fields, "crash prediction", crashText(a.crashPrediction),
+                 crashText(b.crashPrediction));
     if ((a.fixed ? fixedText(*a.fixed) : std::string("none"))
         != (b.fixed ? fixedText(*b.fixed) : std::string("none")))
-        details.push_back("fixed " + (a.fixed ? fixedText(*a.fixed) : std::string("none")) + " -> "
-                          + (b.fixed ? fixedText(*b.fixed) : std::string("none")));
+        addField(details, fields, "fixed", a.fixed ? fixedText(*a.fixed) : std::string("none"),
+                 b.fixed ? fixedText(*b.fixed) : std::string("none"));
     if (commandText(oldNet, a.command) != commandText(newNet, b.command))
-        details.push_back("command " + commandText(oldNet, a.command) + " -> " + commandText(newNet, b.command));
+        addField(details, fields, "command", commandText(oldNet, a.command), commandText(newNet, b.command));
     if (rareText(a.rare) != rareText(b.rare))
-        details.push_back("rare " + rareText(a.rare) + " -> " + rareText(b.rare));
+        addField(details, fields, "rare", rareText(a.rare), rareText(b.rare));
 
     if (canonicalArcs(oldNet, a.pre) != canonicalArcs(newNet, b.pre))
-        details.push_back("pre " + arcsText(oldNet, a.pre) + " -> " + arcsText(newNet, b.pre));
+        addField(details, fields, "pre", arcsText(oldNet, a.pre), arcsText(newNet, b.pre));
     if (canonicalArcs(oldNet, a.post) != canonicalArcs(newNet, b.post))
-        details.push_back("post " + arcsText(oldNet, a.post) + " -> " + arcsText(newNet, b.post));
+        addField(details, fields, "post", arcsText(oldNet, a.post), arcsText(newNet, b.post));
     if (canonicalArcs(oldNet, a.inhibit) != canonicalArcs(newNet, b.inhibit))
-        details.push_back("inhibit " + arcsText(oldNet, a.inhibit) + " -> " + arcsText(newNet, b.inhibit));
+        addField(details, fields, "inhibit", arcsText(oldNet, a.inhibit), arcsText(newNet, b.inhibit));
 }
 
 void compareMarking(const Net &oldNet, const Net &newNet, const NamedMarking &a, const NamedMarking &b,
-                    bool errorMarking, bool targetMarking, std::vector<std::string> &details)
+                    bool errorMarking, bool targetMarking, std::vector<std::string> &details,
+                    std::vector<NetChangeField> &fields)
 {
     if (a.changeMark != b.changeMark)
-        details.push_back(std::string("annotation ") + toString(a.changeMark) + " -> "
-                          + toString(b.changeMark));
+        addField(details, fields, "annotation", toString(a.changeMark), toString(b.changeMark));
     if (tokensText(oldNet, a.tokens) != tokensText(newNet, b.tokens))
-        details.push_back("tokens " + tokensText(oldNet, a.tokens) + " -> " + tokensText(newNet, b.tokens));
+        addField(details, fields, "tokens", tokensText(oldNet, a.tokens), tokensText(newNet, b.tokens));
     if (errorMarking || targetMarking) {
         if (a.match != b.match)
-            details.push_back(std::string("match ") + toString(a.match) + " -> " + toString(b.match));
+            addField(details, fields, "match", toString(a.match), toString(b.match));
     }
     if (targetMarking && a.intentional != b.intentional)
-        details.push_back(std::string("intentional ") + (a.intentional ? "true" : "false") + " -> "
-                          + (b.intentional ? "true" : "false"));
+        addField(details, fields, "intentional", boolText(a.intentional), boolText(b.intentional));
     if (errorMarking) {
         if (a.policy != b.policy)
-            details.push_back(std::string("policy ") + toString(a.policy) + " -> " + toString(b.policy));
+            addField(details, fields, "policy", toString(a.policy), toString(b.policy));
         if (a.targetHits != b.targetHits)
-            details.push_back("target hits " + optionalUInt(a.targetHits) + " -> " + optionalUInt(b.targetHits));
+            addField(details, fields, "target hits", optionalUInt(a.targetHits), optionalUInt(b.targetHits));
         if (a.crashDump != b.crashDump)
-            details.push_back(std::string("crash dump ") + dumpName(a.crashDump) + " -> " + dumpName(b.crashDump));
+            addField(details, fields, "crash dump", dumpName(a.crashDump), dumpName(b.crashDump));
         if (a.maxDumps != b.maxDumps)
-            details.push_back("max dumps " + std::to_string(a.maxDumps) + " -> " + std::to_string(b.maxDumps));
+            addField(details, fields, "max dumps", std::to_string(a.maxDumps), std::to_string(b.maxDumps));
     }
     if (crashText(a.crash) != crashText(b.crash))
-        details.push_back("crash prediction " + crashText(a.crash) + " -> " + crashText(b.crash));
+        addField(details, fields, "crash prediction", crashText(a.crash), crashText(b.crash));
 }
 
 std::map<std::string, const Place *> placesById(const std::vector<Place> &places)
@@ -283,21 +289,23 @@ void compareMarkingList(const Net &oldNet, const Net &newNet, const std::vector<
             std::string detail = std::string(role) + "; was " + tokensText(oldNet, entry.second->tokens);
             if (entry.second->changeMark != ChangeMark::None)
                 detail += std::string("; declared ") + toString(entry.second->changeMark);
-            changes.push_back({NetChange::Kind::MarkingRemoved, entry.first, detail});
+            changes.push_back({NetChange::Kind::MarkingRemoved, entry.first, detail, {}});
             continue;
         }
         std::vector<std::string> details;
-        compareMarking(oldNet, newNet, *entry.second, *it->second, errorMarking, targetMarking, details);
+        std::vector<NetChangeField> fields;
+        compareMarking(oldNet, newNet, *entry.second, *it->second, errorMarking, targetMarking, details,
+                       fields);
         if (!details.empty())
             changes.push_back({NetChange::Kind::MarkingChanged, entry.first,
-                               std::string(role) + "; " + join(details, "; ")});
+                               std::string(role) + "; " + join(details, "; "), std::move(fields)});
     }
     for (const auto &entry : after) {
         if (before.find(entry.first) == before.end()) {
             std::string detail = std::string(role) + "; " + tokensText(newNet, entry.second->tokens);
             if (entry.second->changeMark != ChangeMark::None)
                 detail += std::string("; declared ") + toString(entry.second->changeMark);
-            changes.push_back({NetChange::Kind::MarkingAdded, entry.first, detail});
+            changes.push_back({NetChange::Kind::MarkingAdded, entry.first, detail, {}});
         }
     }
 }
@@ -350,29 +358,31 @@ NetDiff diffNets(const Net &oldNet, const Net &newNet)
     for (const auto &entry : oldPlaces) {
         const auto it = newPlaces.find(entry.first);
         if (it == newPlaces.end()) {
-            diff.changes.push_back({NetChange::Kind::PlaceRemoved, entry.first, ""});
+            diff.changes.push_back({NetChange::Kind::PlaceRemoved, entry.first, "", {}});
             continue;
         }
         const std::optional<TokenCount> &a = entry.second->bound;
         const std::optional<TokenCount> &b = it->second->bound;
         std::vector<std::string> details;
+        std::vector<NetChangeField> fields;
         if (a != b) {
             const std::string from = a ? std::to_string(*a) : "unbounded";
             const std::string to = b ? std::to_string(*b) : "unbounded";
-            details.push_back("bound " + from + " -> " + to);
+            addField(details, fields, "bound", from, to);
         }
         if (entry.second->changeMark != it->second->changeMark)
-            details.push_back(std::string("annotation ") + toString(entry.second->changeMark) + " -> "
-                              + toString(it->second->changeMark));
+            addField(details, fields, "annotation", toString(entry.second->changeMark),
+                     toString(it->second->changeMark));
         if (!details.empty())
-            diff.changes.push_back({NetChange::Kind::PlaceChanged, entry.first, join(details, "; ")});
+            diff.changes.push_back({NetChange::Kind::PlaceChanged, entry.first, join(details, "; "),
+                                    std::move(fields)});
     }
     for (const auto &entry : newPlaces) {
         if (oldPlaces.find(entry.first) == oldPlaces.end()) {
             std::string detail;
             if (entry.second->changeMark != ChangeMark::None)
                 detail = std::string("declared ") + toString(entry.second->changeMark);
-            diff.changes.push_back({NetChange::Kind::PlaceAdded, entry.first, detail});
+            diff.changes.push_back({NetChange::Kind::PlaceAdded, entry.first, detail, {}});
         }
     }
 
@@ -385,25 +395,44 @@ NetDiff diffNets(const Net &oldNet, const Net &newNet)
             std::string detail = kindName(entry.second->kind);
             if (entry.second->changeMark != ChangeMark::None)
                 detail += std::string(", declared ") + toString(entry.second->changeMark);
-            diff.changes.push_back({NetChange::Kind::TransitionRemoved, entry.first, detail});
+            diff.changes.push_back({NetChange::Kind::TransitionRemoved, entry.first, detail, {}});
             continue;
         }
         std::vector<std::string> details;
-        compareTransition(oldNet, newNet, *entry.second, *it->second, details);
+        std::vector<NetChangeField> fields;
+        compareTransition(oldNet, newNet, *entry.second, *it->second, details, fields);
         if (crashFixedSwap(*entry.second, *it->second)) {
             // State the swap once, as its own kind; the generic crash/fixed
-            // detail strings would only repeat it.
+            // detail strings would only repeat it. The structured fields keep
+            // both sides, so a script can see what became what.
             details.erase(std::remove_if(details.begin(), details.end(),
                                          [](const std::string &d) {
                                              return d.rfind("crash prediction ", 0) == 0
                                                     || d.rfind("fixed ", 0) == 0;
                                          }),
                           details.end());
+            fields.erase(std::remove_if(fields.begin(), fields.end(),
+                                        [](const NetChangeField &f) {
+                                            return f.field == "crash prediction" || f.field == "fixed";
+                                        }),
+                         fields.end());
+            const Transition &a = *entry.second;
+            const Transition &b = *it->second;
+            // The swap change owns the two sides; the remaining fields stay
+            // with the ordinary TransitionChanged change, so neither repeats
+            // the other's pairs.
+            std::vector<NetChangeField> swapFields;
+            swapFields.push_back({"crash prediction",
+                                  a.crashPrediction ? crashText(a.crashPrediction) : std::string("none"),
+                                  b.crashPrediction ? crashText(b.crashPrediction) : std::string("none")});
+            swapFields.push_back({"fixed", a.fixed ? fixedText(*a.fixed) : std::string("none"),
+                                  b.fixed ? fixedText(*b.fixed) : std::string("none")});
             diff.changes.push_back({NetChange::Kind::CrashFixedSwap, entry.first,
-                                    crashFixedSwapText(*entry.second, *it->second)});
+                                    crashFixedSwapText(a, b), std::move(swapFields)});
         }
         if (!details.empty())
-            diff.changes.push_back({NetChange::Kind::TransitionChanged, entry.first, join(details, "; ")});
+            diff.changes.push_back({NetChange::Kind::TransitionChanged, entry.first, join(details, "; "),
+                                    std::move(fields)});
     }
     for (const auto &entry : newTransitions) {
         if (oldTransitions.find(entry.first) == oldTransitions.end()) {
@@ -413,7 +442,7 @@ NetDiff diffNets(const Net &oldNet, const Net &newNet)
                 detail += " " + quoted(t.label);
             if (t.changeMark != ChangeMark::None)
                 detail += std::string(", declared ") + toString(t.changeMark);
-            diff.changes.push_back({NetChange::Kind::TransitionAdded, entry.first, detail});
+            diff.changes.push_back({NetChange::Kind::TransitionAdded, entry.first, detail, {}});
         }
     }
 
@@ -435,18 +464,28 @@ NetDiff diffNets(const Net &oldNet, const Net &newNet)
             text << *value;
             return text.str();
         };
-        std::string detail = std::string("goals ") + toString(oldNet.strategy.goals) + " -> "
-                             + toString(newNet.strategy.goals) + "; errors "
-                             + toString(oldNet.strategy.errors) + " -> "
-                             + toString(newNet.strategy.errors);
+        std::vector<std::string> details;
+        std::vector<NetChangeField> fields;
+        if (oldNet.strategy.goals != newNet.strategy.goals)
+            addField(details, fields, "goals", toString(oldNet.strategy.goals),
+                     toString(newNet.strategy.goals));
+        if (oldNet.strategy.errors != newNet.strategy.errors)
+            addField(details, fields, "errors", toString(oldNet.strategy.errors),
+                     toString(newNet.strategy.errors));
         if (oldNet.strategy.frontierDeposit != newNet.strategy.frontierDeposit)
-            detail += "; frontier deposit " + deposit(oldNet.strategy.frontierDeposit) + " -> "
-                      + deposit(newNet.strategy.frontierDeposit);
-        diff.changes.push_back({NetChange::Kind::StrategyChanged, "strategy", std::move(detail)});
+            addField(details, fields, "frontier deposit", deposit(oldNet.strategy.frontierDeposit),
+                     deposit(newNet.strategy.frontierDeposit));
+        diff.changes.push_back({NetChange::Kind::StrategyChanged, "strategy", join(details, "; "),
+                                std::move(fields)});
     }
     const auto metadata = [&](const char *key, const std::string &a, const std::string &b) {
-        if (a != b)
-            diff.changes.push_back({NetChange::Kind::MetadataChanged, key, quoted(a) + " -> " + quoted(b)});
+        if (a != b) {
+            std::vector<std::string> details;
+            std::vector<NetChangeField> fields;
+            addField(details, fields, key, quoted(a), quoted(b));
+            diff.changes.push_back({NetChange::Kind::MetadataChanged, key, join(details, "; "),
+                                    std::move(fields)});
+        }
     };
     metadata("name", oldNet.name, newNet.name);
     metadata("spec_version", oldNet.specVersion, newNet.specVersion);

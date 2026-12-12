@@ -197,13 +197,14 @@ void BeliefTracker::beginRun(std::size_t initialMarkingIndex, std::string note)
     maybeSettle();
 }
 
-void BeliefTracker::endRun(RunOutcome outcome, std::string detail, std::string crashKind)
+void BeliefTracker::endRun(RunOutcome outcome, std::string detail, std::string crashKind,
+                           bool usageCap)
 {
     if (!active_)
         return;
     settle(true);
     if (db_)
-        db_->endRun(outcome, std::move(detail), std::move(crashKind));
+        db_->endRun(outcome, std::move(detail), std::move(crashKind), usageCap);
     active_ = false;
     silenceExpected_ = false;  // DeepSeek V4.1 Flash: the dwell dies with the run
     belief_.clear();

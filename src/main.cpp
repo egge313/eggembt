@@ -98,7 +98,7 @@ int main(int argc, char **argv)
                          "    Software written by artificial intelligence: DeepSeek V4.1 Flash\n"
                          "    Test specifications written by artificial intelligence: Kimi\n"
                          "    Tests written by artificial intelligence: Copilot\n"
-                         "    Documentation written by artificial intelligence: Google Gemini\n";
+                         "    Some documentation written by artificial intelligence: Google Gemini\n";
             return cli::kExitOk;
         }
         if (command == "check") return cli::cmdCheck(args, std::cout, std::cerr);

@@ -269,6 +269,12 @@ struct RunReport {
     // DeepSeek V4.1 Flash: the campaign's wall-clock budget ended this run
     // (the outcome is Completed; the campaign stops after it).
     bool budgetReached = false;
+    // DeepSeek V4.1 Flash: the run ended at one of the experiment's own usage
+    // caps (v0.2.8, TODO.md item 11) -- the event limit, or the campaign's
+    // wall-clock budget. The console says "stopped" and the JSON records
+    // `"termination": "usage-cap"`; the outcome stays Completed because a cap
+    // is a boundary of the experiment, not a fault of the SUT.
+    bool usageCap = false;
 };
 
 struct CampaignReport {
@@ -276,6 +282,13 @@ struct CampaignReport {
     std::vector<std::string> warnings;  // problems with the model found by the static analysis
     bool complete = false;  // everything explored is covered and all targets are satisfied
     std::string stopReason;
+    // DeepSeek V4.1 Flash: the campaign stopped at a usage cap (v0.2.8,
+    // TODO.md item 11). `usageCapReason` is the short explanation used by the
+    // console and JSON: "run limit reached", "time budget reached" or
+    // "state limit reached". A state-limit cap can coexist with an otherwise
+    // complete campaign, because it truncates the graph rather than a run.
+    bool usageCap = false;
+    std::string usageCapReason;
     CoverageSummary summary;
     // DeepSeek V4.1 Flash: wall-clock time of the whole campaign in
     // milliseconds, with sub-millisecond precision (v0.1.2 item 1).
