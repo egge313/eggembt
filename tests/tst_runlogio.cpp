@@ -155,6 +155,53 @@ struct TstRunLogIO {
         }
     }
 
+    // DeepSeek V4.1 Flash: the first-error site travels through the log
+    // (v0.2.9, TODO.md item 7). A run that continued after the error keeps
+    // the site, so a trace-to-error view can cut there after a replay.
+    void firstErrorRoundTrip()
+    {
+        TempDir dir;
+        const std::string path = dir.filePath("first-error.jsonl");
+        PersistedRun marking = sampleRun("marking", RunOutcome::Completed);
+        marking.firstError.kind = ErrorSiteKind::Marking;
+        marking.firstError.name = "warned";
+        marking.firstError.stepIndex = 3;
+        PersistedRun transition = sampleRun("transition", RunOutcome::Completed);
+        transition.firstError.kind = ErrorSiteKind::Transition;
+        transition.firstError.name = "jam";
+        transition.firstError.stepIndex = 0;
+
+        RunLogWriter w;
+        std::string err;
+        T_VERIFY2(w.open(path, "0123456789abcdef", &err), minitest::cstr(err));
+        T_VERIFY2(w.append(marking, &err), minitest::cstr(err));
+        T_VERIFY2(w.append(transition, &err), minitest::cstr(err));
+        w.close();
+
+        const std::string text = readFileText(path);
+        T_VERIFY(minitest::contains(
+            text, "\"first_error\":{\"kind\":\"marking\",\"name\":\"warned\",\"step\":3}"));
+
+        const RunLogReadResult r = readRunLog(path);
+        T_VERIFY2(r.ok, minitest::cstr(r.error));
+        T_COMPARE(r.contents.runs.size(), std::size_t(2));
+        if (r.contents.runs.size() != 2)
+            return;
+        T_COMPARE(r.contents.runs[0].firstError.kind, ErrorSiteKind::Marking);
+        T_COMPARE(r.contents.runs[0].firstError.name, std::string("warned"));
+        T_COMPARE(r.contents.runs[0].firstError.stepIndex, std::uint32_t(3));
+        T_COMPARE(r.contents.runs[1].firstError.kind, ErrorSiteKind::Transition);
+        T_COMPARE(r.contents.runs[1].firstError.name, std::string("jam"));
+        T_COMPARE(r.contents.runs[1].firstError.stepIndex, std::uint32_t(0));
+
+        // An old log has no key and reads as a run without an error site.
+        T_COMPARE(toString(ErrorSiteKind::None), std::string("none"));
+        ErrorSiteKind kind = ErrorSiteKind::Marking;
+        T_VERIFY(parseErrorSiteKind("transition", kind));
+        T_COMPARE(kind, ErrorSiteKind::Transition);
+        T_VERIFY(!parseErrorSiteKind("crash", kind));
+    }
+
     // DeepSeek V4.1 Flash: the stored-note policy (v0.2.7, TODO.md item 7).
     // A huge event note is cut at the limit with a marker that names the
     // original size, and the run JSON says so once.
@@ -1183,6 +1230,7 @@ int main()
 {
     T_RUN(TstRunLogIO, roundTrip);
     T_RUN(TstRunLogIO, usageCapRoundTrip);  // DeepSeek V4.1 Flash
+    T_RUN(TstRunLogIO, firstErrorRoundTrip);  // DeepSeek V4.1 Flash
     T_RUN(TstRunLogIO, hookRunsRoundTrip);  // GLM-5.3-Flash
     T_RUN(TstRunLogIO, eventRunsRoundTrip);
     T_RUN(TstRunLogIO, eventNotesAreBounded);  // DeepSeek V4.1 Flash

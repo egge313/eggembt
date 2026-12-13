@@ -3,13 +3,30 @@
 `kettunen2026.tex` is a self-contained LaTeX article that defines, in mathematical
 terms, the Petri nets, reachability graph, coverage and target machinery, the
 off-target region, the ant-colony equations (including the T-suffix layer) and
-the suggester score used by `eggembt` at version `v0.2.8`.  The definitions
+the suggester score used by `eggembt` at version `v0.2.9`.  The definitions
 follow the implementation; the final correspondence section maps every symbol
 to its implementation component.
 
 ## Build
 
-A TeX distribution with `pdflatex` and `bibtex` is enough:
+`build.sh` is the reproducible entry point.  It finds `pdflatex` and `bibtex`
+on `PATH` or under TeX Live 2025, runs them in the required order, and fails
+on an overfull box:
+
+```sh
+cd publication
+sh build.sh            # write kettunen2026.pdf here
+sh build.sh --check    # build in a temporary directory and verify the PDF
+```
+
+`--check` also refuses a PDF whose title block does not carry the version in
+`src/Version.h`, and refuses a source whose title block disagrees before the
+build starts.  On a machine without TeX Live it exits 77, so CTest skips it
+like the MariaDB and gdb tests.  `PDFLATEX`, `BIBTEX`, and `PDFTOTEXT` may
+name alternative binaries; an override that is not executable is an error,
+not a silent fallback.
+
+The equivalent manual sequence is:
 
 ```sh
 cd publication
@@ -28,8 +45,8 @@ PATH=/usr/local/texlive/2025/bin/x86_64-linux:$PATH \
     pdflatex kettunen2026.tex
 ```
 
-The checked-in PDF was built this way on 11 December 2026 for version
-`v0.2.8` (59 pages).
+The checked-in PDF was built with `build.sh` on 13 December 2026 for version
+`v0.2.9` (60 pages).
 
 The result is `kettunen2026.pdf`.  With `latexmk` installed, one command does the same:
 

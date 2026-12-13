@@ -62,7 +62,8 @@ bool sameArcs(const std::vector<pn::WeightedArc> &a, const std::vector<pn::Weigh
     if (a.size() != b.size())
         return false;
     for (std::size_t i = 0; i < a.size(); ++i)
-        if (a[i].place != b[i].place || a[i].weight != b[i].weight)
+        if (a[i].place != b[i].place || a[i].weight != b[i].weight
+            || a[i].changeMark != b[i].changeMark)
             return false;
     return true;
 }
@@ -495,6 +496,37 @@ struct TstJsonNetLoader {
             const LoadResult bad = JsonNetLoader::loadJson(makeDoc(kPlaces, badTransition));
             T_VERIFY(!bad.ok());
             T_VERIFY(hasIssue(bad, LoadIssue::Severity::Error, "$.transitions[0].modified",
+                              "must be true or false"));
+        }
+    }
+
+    // DeepSeek V4.1 Flash: an arc carries the same two review declarations
+    // as the other elements (v0.2.9, TODO.md item 11).
+    void arcChangeMarksAreParsedAndValidated()
+    {
+        const char *arcs =
+            R"([{"from":"p","to":"t","added":true},{"from":"t","to":"q","modified":true},)"
+            R"({"from":"q","to":"u"},{"from":"u","to":"p"}])";
+        const LoadResult r = JsonNetLoader::loadJson(makeDoc(kPlaces, kTransitions, arcs));
+        T_VERIFY2(r.ok(), minitest::cstr(r.report()));
+        const pn::Transition &t = r.net->transitions[*r.net->findTransition("t")];
+        T_COMPARE(t.pre.size(), std::size_t(1));
+        T_COMPARE(t.pre[0].changeMark, pn::ChangeMark::Added);
+        T_COMPARE(t.post.size(), std::size_t(1));
+        T_COMPARE(t.post[0].changeMark, pn::ChangeMark::Modified);
+
+        {
+            const char *both =
+                R"([{"from":"p","to":"t","added":true,"modified":true}])";
+            const LoadResult bad = JsonNetLoader::loadJson(makeDoc(kPlaces, kTransitions, both));
+            T_VERIFY(!bad.ok());
+            T_VERIFY(hasIssue(bad, LoadIssue::Severity::Error, "$.arcs[0]", "mutually exclusive"));
+        }
+        {
+            const char *badType = R"([{"from":"p","to":"t","added":"yes"}])";
+            const LoadResult bad = JsonNetLoader::loadJson(makeDoc(kPlaces, kTransitions, badType));
+            T_VERIFY(!bad.ok());
+            T_VERIFY(hasIssue(bad, LoadIssue::Severity::Error, "$.arcs[0].added",
                               "must be true or false"));
         }
     }
@@ -1278,7 +1310,7 @@ struct TstJsonNetLoader {
      "fixed": true, "fixed": "#4711", "fixed": "#4712"}
   ],
   "arcs": [
-    {"from": "p", "to": "in"}, {"from": "in", "to": "q"},
+    {"from": "p", "to": "in", "added": true}, {"from": "in", "to": "q", "modified": true},
     {"from": "q", "to": "out"}, {"from": "out", "to": "p"},
     {"from": "q", "to": "work"}, {"from": "work", "to": "r"},
     {"from": "r", "to": "bad"}, {"from": "bad", "to": "p"},
@@ -1419,6 +1451,7 @@ int main()
     T_RUN(TstJsonNetLoader, errorMarkingAboveBoundIsOnlyAWarning);
     T_RUN(TstJsonNetLoader, markingMatchModes);
     T_RUN(TstJsonNetLoader, changeMarksAreParsedAndValidated);  // DeepSeek V4.1 Flash
+    T_RUN(TstJsonNetLoader, arcChangeMarksAreParsedAndValidated);  // DeepSeek V4.1 Flash
     T_RUN(TstJsonNetLoader, initialMarkingIsRequired);
     T_RUN(TstJsonNetLoader, missingTargetMarkingsWarns);
     T_RUN(TstJsonNetLoader, strategyIsParsed);  // DeepSeek V4.1 Flash

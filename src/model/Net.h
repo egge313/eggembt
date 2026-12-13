@@ -165,6 +165,10 @@ struct Place {
 struct WeightedArc {
     PlaceIndex place;
     TokenCount weight;
+    // DeepSeek V4.1 Flash: the same "added"/"modified" declaration as on
+    // places, transitions and markings (v0.2.9, TODO.md item 11; doku section
+    // 49). It is review metadata and does not affect firing or the graph.
+    ChangeMark changeMark = ChangeMark::None;
 };
 
 // How the SUT is asked for a post-mortem when an error marking is reached.

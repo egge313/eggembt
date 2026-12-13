@@ -5763,3 +5763,173 @@ sample also carries the new name.
 Egge's review, commit, and push. The tracked changes are staged; the
 untracked backup files, the lock file, `publication/svg-inkscape/`, and
 `temp/` are not.
+
+
+## 67. Update: 13 December 2026 (DeepSeek V4.1 Flash)
+
+The tasks in `TODO.md` for this round were:
+
+7. Upon reaching an error (transition or marking), is it possible to
+continue testing? It should be. However, we need to be able to print
+the trace to the error afterwards. Perhaps a new feature.
+
+8. In reports, also show the percentage of the RG covered, if the RG
+has been completely generated. Also show the percentage of the partial
+RG (and naturally the number of unresolved/open markings).
+
+9. What happens in the following? There is a deadlock in the
+specification but it does not occur in the SUT. Is this reported and
+how? Equally well, there is a strongly connected component but it is
+never traversed in the SUT. Is it reported and how?
+
+10. In the publication, "phase policy veto" is mentioned but is it
+defined or explained anywhere? At least it comes out of the blue the
+first time. "Hard veto", too, needs some explaining. In some cases, it is
+stylistically better to
+
+11. Select three new tasks from your own favourite suggestions.
+
+Item 10 stops at "better to" in the file; the intended direction was
+taken as defining the terms where they first appear and pointing the
+later suggester remark back to them.
+
+### Error continuation and the trace to the first error
+
+A run may now pass through an error marking or an error transition and
+continue. The first certain arrival is recorded as the run's first
+error: `ErrorSiteKind` and `FirstError` carry the kind (marking or
+transition), the name, and the step. `CoverageDb::recordFirstError`
+keeps the first site only, and `adoptFirstError` carries it through a
+replay. `RunRecord`, `RunReport`, and `PersistedRun` transport it, the
+run log writes `first_error` on the run line, and the per-run JSON
+carries the same object (`null` when there was none). The console names
+every run that found one under **First errors**, even when the run ended
+`completed`; a later ending decides the outcome, not the earlier error.
+
+`report --trace N` inserts `[error: marking 'bad']` or
+`[error: transition 'x']` between the steps at the recorded moment, so
+the full trace shows both the find and the continuation.
+`report --trace-to-error` cuts the chain after that marker, or prints
+the whole run when it reached none; with `--trace N` it applies to that
+run alone. The replayed report lists the same sites as a top-level
+`first_errors` array with a 1-based run number. The run log and the
+engine detect the site without changing the error policies or the dump
+handling, so a `crash_dump` still ends the run when it crashes the SUT.
+
+### Coverage of the graph and its known part
+
+The coverage block now says which graph its percentages describe.
+`CoverageSummary` carries `statesOpen`, `statesIncomplete`,
+`boundViolations`, and `graphComplete`; the graph is complete only when
+every known state was expanded, no successor was cut by the state limit,
+and no bound violation dropped a firing. The console prints either
+`graph        complete: the percentages describe the full reachability graph`
+or a three-line partial form with the open, incomplete, and
+bound-violation counts. The percentages stay the familiar
+covered/known ratios; the new line tells the reader whether "known" is
+the whole model.
+
+The JSON `coverage.graph` carries `complete`, `states_open`,
+`states_incomplete`, and `bound_violations` in every run and campaign
+report. `report` now analyzes the model before replaying, so a finite
+model's percentages describe the full reachability graph; a truncated
+one says `partial` and warns that the percentages are of the known part.
+This is the distinction Egge asked for: coverage can be complete over a
+graph that the state limit truncated, because the two statements answer
+different questions.
+
+### Specification findings
+
+A campaign report now has a **Specification findings** block after the
+runs. For the deadlock target and every certain terminal cycle it gives
+the number of graph states, the definite SUT hits, the required visits,
+and the target phase. The numbers come from a `TargetBoard` refreshed
+from the replayed coverage; a deadlock with zero hits is still a
+specification deadlock and stays `seeking`, and a certain terminal cycle
+the SUT never traversed is listed the same way. The JSON key
+`specification_findings` carries `analyzed`, `graph_complete`,
+`deadlocks` (`null` or `{states, hits, target, phase}`), and `livelocks`
+(an array with the marking as well). A model that was not analyzed or a
+graph that is incomplete says so instead of implying that no finding
+exists.
+
+The run log does not record `--deadlock-policy` or `--livelock-policy`,
+so a replayed report uses the current defaults for the phase; the hit
+counts are recorded facts and do not depend on the policy. This is
+stated in the manual and the publication rather than hidden in the
+implementation.
+
+### Phase policy, phase veto, and hard veto
+
+The publication now defines the terms where the target classes are
+introduced. A *phase policy* is one of `veto`, `penalise`, or `ignore`,
+chosen with `--satisfied-target-policy`; the default, `veto`, imposes
+the *phase veto*, also called the *hard veto*: an input is refused when
+every edge it can take from the current belief leads into a
+`Forbidden` marking, and the plan search never routes through one. A
+partial hazard is not a veto; it is the hazard term of the suggester.
+The later suggester remark now says "the phase veto of
+Section~
+ef{sec:targets}" instead of introducing the term a second
+time.
+
+### The three selected suggestions
+
+- **Arc change declarations.** `WeightedArc` carries the same
+  `ChangeMark` as places, transitions, and markings. The JSON loader
+  accepts and validates `"added"`/`"modified"` on an arc, the writer
+  emits it, and the PNML writer keeps it as an XML comment because
+  standard PNML has no place for it. The diff reports it as
+  `arc go -> s1 (post): annotation none -> added` and keeps the
+  declaration in its structured `from_annotation`/`to_annotation`
+  fields.
+- **Declaration validation.** When the new specification uses a
+  declaration at all, `diff` checks every place, transition, arc, and
+  named marking against the structural comparison. A declared
+  `modified` on an unchanged element, a changed element with no
+  declaration, a new element declared `modified`, and an existing
+  element declared `added` are named under **Annotation check**, and
+  the JSON sets `annotations_consistent` and lists `annotation_issues`.
+  `--strict-annotations` turns the block into exit code 1 for CI; the
+  comparison itself still exits 0. Arc matching is by place identifier,
+  not by array position, so reordering the places cannot invent a
+  contradiction.
+- **Reproducible publication build.** `publication/build.sh` runs
+  `pdflatex`, `bibtex`, and the two further passes in order, refuses an
+  overfull box, and in `--check` mode builds in a temporary directory
+  and verifies that the PDF carries the version in `src/Version.h`.
+  CTest registers `publication_build`; a machine without TeX Live skips
+  it with code 77, like the MariaDB and gdb tests. The README now names
+  the script, the manual sequence, and the overrides `PDFLATEX`,
+  `BIBTEX`, and `PDFTOTEXT`.
+
+### Tests and documentation
+
+The unit suite adds the graph-shape fields and first-error retention in
+`tst_coverage`, the first-error JSON round trip in `tst_runlogio`, the
+consistent and inconsistent declaration checks in `tst_netdiff`
+(including the reordered-place case), the arc marks and their writer
+round trip in `tst_jsonnetloader`, the PNML arc comment in `tst_pnml`,
+and the first-error marking/transition and graph summary in
+`tst_session`. The CLI test now has 71 scenarios: the first-error trace
+and its log/JSON records, the complete and partial graph forms, the
+specification findings in a live campaign and a report, the annotation
+check with and without `--strict-annotations`, and the arc declaration
+JSON.
+
+The full CTest run passed 22 of 22. The manual gains the new options,
+the first-error and specification-finding views, the graph shape, the
+arc declarations, the annotation check, and the JSON keys. The
+publication defines the phase policy, the phase veto, and the hard veto,
+and adds the coverage-shape, findings, first-error, and declaration
+sections. The PDF was rebuilt with TeX Live 2025 on 13 December 2026 for
+version `v0.2.9`; it is 60 pages with no overfull boxes and no
+undefined references. Appendix II's source is byte-for-byte identical to
+the committed version. The title block carries `v0.2.9` and the build
+date; no other live version reference remains in the publication.
+
+### What remains
+
+Egge's review, commit, and push. The tracked changes are staged;
+`TODO.md` itself is not, and the untracked backup files, the lock file,
+`publication/svg-inkscape/`, and `temp/` are not.

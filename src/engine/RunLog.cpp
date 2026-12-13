@@ -44,6 +44,27 @@ bool parseOutcome(const std::string &s, RunOutcome &out)
     return false;
 }
 
+const char *toString(ErrorSiteKind kind)
+{
+    switch (kind) {
+    case ErrorSiteKind::None:       return "none";
+    case ErrorSiteKind::Marking:    return "marking";
+    case ErrorSiteKind::Transition: return "transition";
+    }
+    return "none";
+}
+
+bool parseErrorSiteKind(const std::string &s, ErrorSiteKind &out)
+{
+    for (ErrorSiteKind kind : {ErrorSiteKind::None, ErrorSiteKind::Marking, ErrorSiteKind::Transition}) {
+        if (s == toString(kind)) {
+            out = kind;
+            return true;
+        }
+    }
+    return false;
+}
+
 const char *toString(DumpMode m)
 {
     switch (m) {
@@ -71,6 +92,7 @@ PersistedRun toPersisted(const ReachabilityGraph &rg, const RunRecord &run)
     PersistedRun pr;
     pr.outcome = run.outcome == RunOutcome::Open ? RunOutcome::Aborted : run.outcome;
     pr.usageCap = run.usageCap;  // DeepSeek V4.1 Flash: v0.2.8, TODO.md item 11
+    pr.firstError = run.firstError;  // DeepSeek V4.1 Flash: v0.2.9, TODO.md item 7
     pr.detail = run.detail;
     pr.note = run.note;
     pr.dumps = run.dumps;
@@ -160,6 +182,9 @@ ReplayResult replayEvents(CoverageDb &db, ReachabilityGraph &rg, const Persisted
         flushDumps(k + 1);
     }
     tracker.endRun(pr.outcome, pr.detail, pr.crashKind, pr.usageCap);
+    // DeepSeek V4.1 Flash: the first-error site travels with the recording
+    // (v0.2.9, TODO.md item 7); a trace-to-error view reads it after a replay.
+    db.adoptFirstError(result.run, pr.firstError);
     db.adoptHookRuns(result.run, pr.hooks);  // GLM-5.3-Flash: records travel, commands do not re-run
     // DeepSeek V4.1 Flash: the attribution travels too, so a report reads the
     // same crash site from the log as the live run did (doku section 46).
@@ -232,6 +257,9 @@ ReplayResult replay(CoverageDb &db, ReachabilityGraph &rg, const PersistedRun &p
         flushDumps(k + 1);
     }
     db.endRun(pr.outcome, pr.detail, pr.crashKind, pr.usageCap);
+    // DeepSeek V4.1 Flash: the first-error site travels with the recording
+    // (v0.2.9, TODO.md item 7); a trace-to-error view reads it after a replay.
+    db.adoptFirstError(result.run, pr.firstError);
     db.adoptHookRuns(result.run, pr.hooks);  // GLM-5.3-Flash: records travel, commands do not re-run
     result.ok = true;
     return result;

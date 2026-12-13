@@ -435,12 +435,21 @@ std::string toPnml(const Net &net)
     std::size_t arcNo = 0;
     // `from` is always the arc's place and `to` the transition; `intoPlace`
     // only chooses the direction the PNML source/target attributes need.
-    const auto arc = [&](PlaceIndex from, std::size_t to, bool intoPlace, bool inhibitor, TokenCount weight) {
+    const auto arc = [&](PlaceIndex from, std::size_t to, bool intoPlace, bool inhibitor,
+                         const WeightedArc &a) {
+        if (a.changeMark != ChangeMark::None) {
+            // DeepSeek V4.1 Flash: standard PNML has no place for the review
+            // declaration, so the comment keeps it as documentation (v0.2.9,
+            // TODO.md item 11).
+            out << "      <!-- arc " << toString(a.changeMark) << ": "
+                << escapeXml(intoPlace ? transId[to] : placeId[from]) << " -> "
+                << escapeXml(intoPlace ? placeId[from] : transId[to]) << " -->\n";
+        }
         out << "      <arc id=\"a" << ++arcNo << "\" source=\""
             << escapeXml(intoPlace ? transId[to] : placeId[from]) << "\" target=\""
             << escapeXml(intoPlace ? placeId[from] : transId[to]) << "\">\n";
-        if (weight != 1)
-            out << "        <inscription><text>" << weight << "</text></inscription>\n";
+        if (a.weight != 1)
+            out << "        <inscription><text>" << a.weight << "</text></inscription>\n";
         if (inhibitor)
             out << "        <type value=\"inhibitor\"/>\n";
         out << "      </arc>\n";
@@ -448,11 +457,11 @@ std::string toPnml(const Net &net)
     for (std::size_t ti = 0; ti < net.transitions.size(); ++ti) {
         const Transition &t = net.transitions[ti];
         for (const WeightedArc &a : t.pre)
-            arc(a.place, ti, /*intoPlace=*/false, false, a.weight);
+            arc(a.place, ti, /*intoPlace=*/false, false, a);
         for (const WeightedArc &a : t.post)
-            arc(a.place, ti, /*intoPlace=*/true, false, a.weight);
+            arc(a.place, ti, /*intoPlace=*/true, false, a);
         for (const WeightedArc &a : t.inhibit)
-            arc(a.place, ti, /*intoPlace=*/false, true, a.weight);
+            arc(a.place, ti, /*intoPlace=*/false, true, a);
     }
 
     out << "      <!-- eggembt annotations (machine-readable; not part of standard PNML) -->\n"

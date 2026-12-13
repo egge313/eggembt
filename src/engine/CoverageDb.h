@@ -32,6 +32,23 @@ namespace pn {
 using RunId = std::uint32_t;
 inline constexpr RunId kNoRun = 0xFFFFFFFFu;
 
+// DeepSeek V4.1 Flash: where a run first reached an error (v0.2.9, TODO.md
+// item 7). The run continues after an error whose dump mode is none; this
+// record lets a later report show the trace up to that moment. `stepIndex`
+// follows the dump convention: the number of credited steps, or of recorded
+// events for an event run, taken when the error was entered.
+enum class ErrorSiteKind {
+    None,
+    Marking,
+    Transition
+};
+
+struct FirstError {
+    ErrorSiteKind kind = ErrorSiteKind::None;
+    std::string name;  // marking name, or transition id
+    std::uint32_t stepIndex = 0;
+};
+
 enum class RunOutcome {
     Open,          // run in progress
     Completed,     // ended normally (target marking reached or tester stopped)
@@ -133,6 +150,9 @@ struct RunRecord {
     // Completed: the cap is the experiment's boundary, not a SUT fault.
     bool usageCap = false;
     std::string detail;  // e.g. the error marking name or a deviation message
+    // DeepSeek V4.1 Flash: the first error marking or error transition the run
+    // reached (v0.2.9, TODO.md item 7). A run may pass through it and continue.
+    FirstError firstError;
     std::vector<DumpRecord> dumps;
     std::uint32_t newStates = 0;  // states/edges this run covered for the first time
     std::uint32_t newEdges = 0;
@@ -210,6 +230,14 @@ struct CoverageSummary {
     std::size_t edgesKnown = 0, edgesCovered = 0;
     std::size_t transitionsTotal = 0, transitionsCovered = 0;
     std::size_t placesTotal = 0, placesCovered = 0;  // a place is covered once a visited marking held a token in it
+    // DeepSeek V4.1 Flash: the shape of the reachability graph the percentages
+    // describe (v0.2.9, TODO.md item 8). `statesOpen` is known but not yet
+    // expanded; `graphComplete` also requires that no successor was cut by a
+    // state limit and that no bound violation dropped a firing.
+    std::size_t statesOpen = 0;
+    std::size_t statesIncomplete = 0;
+    std::size_t boundViolations = 0;
+    bool graphComplete = false;
 };
 
 class CoverageDb {
@@ -236,6 +264,13 @@ public:
 
     void endRun(RunOutcome outcome, std::string detail = {}, std::string crashKind = {},
                 bool usageCap = false);
+
+    // DeepSeek V4.1 Flash: remembers the first error the open run reached
+    // (v0.2.9, TODO.md item 7). Later errors of the same run do not replace it.
+    void recordFirstError(ErrorSiteKind kind, std::string name, std::uint32_t stepIndex);
+    // Adopts a recorded first error into a replayed run, so a report from the
+    // log names the same site as the live run did.
+    void adoptFirstError(RunId id, FirstError error);
 
     // Attaches a post-mortem to the open run at the current step. If the
     // current state is an error marking it also counts toward that marking's

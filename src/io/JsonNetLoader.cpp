@@ -826,7 +826,11 @@ void parseArcs(const JsonValue &root, Net &net, Diag &d)
             d.error(p, "must be an object");
             continue;
         }
-        warnUnknownKeys(o, {"from", "to", "type", "weight"}, p, d);
+        warnUnknownKeys(o, {"from", "to", "type", "weight", "added", "modified"}, p, d);
+
+        // DeepSeek V4.1 Flash: an arc can carry the same review declaration
+        // as the other elements (v0.2.9, TODO.md item 11).
+        const ChangeMark changeMark = parseChangeMark(o, p, d);
 
         std::string from, to;
         const bool haveFrom = getString(o, "from", p, d, true, from);
@@ -894,9 +898,9 @@ void parseArcs(const JsonValue &root, Net &net, Diag &d)
 
         if (fromP) {
             Transition &t = net.transitions[*toT];
-            (inhibitor ? t.inhibit : t.pre).push_back({*fromP, weight});
+            (inhibitor ? t.inhibit : t.pre).push_back({*fromP, weight, changeMark});
         } else {
-            net.transitions[*fromT].post.push_back({*toP, weight});
+            net.transitions[*fromT].post.push_back({*toP, weight, changeMark});
         }
     }
 }

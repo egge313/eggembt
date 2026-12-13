@@ -54,6 +54,9 @@ struct PersistedRun {
     // DeepSeek V4.1 Flash: the run ended at a usage cap (v0.2.8, TODO.md item
     // 11). An old log has no such key and reads as an ordinary run.
     bool usageCap = false;
+    // DeepSeek V4.1 Flash: the first error marking or error transition the run
+    // reached (v0.2.9, TODO.md item 7). An old log has no such key.
+    FirstError firstError;
     std::string detail;
     std::string note;
     std::vector<DumpRecord> dumps;          // ascending stepIndex (steps of a path run, events of an event run)
@@ -91,6 +94,9 @@ const char *toString(RunOutcome o);
 bool parseOutcome(const std::string &s, RunOutcome &out);  // "open" is not accepted
 const char *toString(DumpMode m);
 bool parseDumpMode(const std::string &s, DumpMode &out);
+// DeepSeek V4.1 Flash: the kind of an error site (v0.2.9, TODO.md item 7).
+const char *toString(ErrorSiteKind kind);
+bool parseErrorSiteKind(const std::string &s, ErrorSiteKind &out);
 
 // Converts a finished run. The initial state must equal one of the net's named
 // initial markings; otherwise initialMarking is left empty (and replay fails).

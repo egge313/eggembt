@@ -137,6 +137,15 @@ std::string runLine(const PersistedRun &r, unsigned long long attempt,
     // A capped run keeps outcome "completed"; this key says why it stopped.
     if (r.usageCap)
         o.set("termination", JsonValue::string("usage-cap"));
+    // DeepSeek V4.1 Flash: the first error the run reached (v0.2.9, TODO.md
+    // item 7). The key is absent in older logs and when no error occurred.
+    if (r.firstError.kind != ErrorSiteKind::None) {
+        JsonValue fe = JsonValue::object();
+        fe.set("kind", JsonValue::string(toString(r.firstError.kind)));
+        fe.set("name", JsonValue::string(r.firstError.name));
+        fe.set("step", JsonValue::number(static_cast<double>(r.firstError.stepIndex)));
+        o.set("first_error", std::move(fe));
+    }
     if (!r.detail.empty())
         o.set("detail", JsonValue::string(r.detail));
     if (!r.note.empty())
@@ -245,6 +254,18 @@ bool runFromJson(const JsonValue &o, PersistedRun &r, std::string *err)
     // class is ignored so a newer writer can add classes without breaking
     // older readers (v0.2.8, TODO.md item 11).
     r.usageCap = stringOf(o, "termination") == "usage-cap";
+    // DeepSeek V4.1 Flash: the first error the run reached (v0.2.9, TODO.md
+    // item 7). An older log has no such key and an unknown kind is an error:
+    // silently losing the trace-to-error site would misreport the run.
+    if (const JsonValue *fe = o.find("first_error")) {
+        if (!parseErrorSiteKind(stringOf(*fe, "kind"), r.firstError.kind)) {
+            *err = "unknown first_error \"kind\"";
+            return false;
+        }
+        r.firstError.name = stringOf(*fe, "name");
+        if (const JsonValue *step = fe->find("step"))
+            r.firstError.stepIndex = static_cast<std::uint32_t>(step->asNumber());
+    }
     // DeepSeek V4.1 Flash: transition visit statistics (v0.1.4 item 5).
     if (const JsonValue *timings = o.find("timings")) {
         for (const JsonValue &tv : timings->items()) {

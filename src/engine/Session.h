@@ -243,6 +243,9 @@ struct RunReport {
     std::size_t stimuli = 0;                 // inputs sent
     std::size_t dumps = 0;                   // post-mortems collected
     std::vector<std::string> errorsReached;  // names of error markings the SUT was certainly in
+    // DeepSeek V4.1 Flash: the first error marking or error transition this run
+    // reached (v0.2.9, TODO.md item 7); the run may have continued afterwards.
+    FirstError firstError;
 
     // DeepSeek V4.1 Flash: fixed claims this run's spontaneous crash disproved
     // (doku section 46). Empty for every ordinary run.
@@ -338,6 +341,7 @@ public:
     const ReachabilityGraph &graph() const { return rg_; }
     const CoverageDb &coverage() const { return db_; }
     const LivelockReport &staticReport() const { return static_; }
+    bool modelAnalyzed() const { return analyzed_; }
     const std::vector<std::string> &warnings() const { return warnings_; }
     const AntColony &ants() const { return ants_; }
     // GLM-5.3-Flash: whether ant-colony guidance takes part in this session

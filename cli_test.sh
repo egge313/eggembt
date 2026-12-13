@@ -58,7 +58,7 @@ hasnt() { ! grep -q -- "$1" "$TMP/out" || fail "output unexpectedly has \"$1\"";
 
 begin version
 # DeepSeek V4.1 Flash: the version follows the git branch (doku section 20).
-run 0 "$EGGEMBT" version && has "^eggembt v0[.]2[.]8$"
+run 0 "$EGGEMBT" version && has "^eggembt v0[.]2[.]9$"
 
 # GLM-5.3-Flash: the credits, byte for byte as Egge asked for them.
 begin credits
@@ -774,11 +774,11 @@ run 0 "$EGGEMBT" compare "$ELEVATOR" "$TMP/cmp-a.jsonl" "$TMP/cmp-b.jsonl" --no-
     --json "$TMP/cmp.json" \
     && has "Overlap" && has "run against run" && has "transition overlap" \
     && has "Timing split" && has "in-out" && has "e2e" \
-    && has "tool v0.2.8" && has "command eggembt campaign"
+    && has "tool v0.2.9" && has "command eggembt campaign"
 grep -q '^group,i,j,transitions,states,edges' "$TMP/ov.csv" || fail "csv lacks its header"
 grep -q '^cross,0,0,' "$TMP/ov.csv" || fail "csv lacks cross rows"
 grep -q '^within-a,0,1,' "$TMP/ov.csv" || fail "csv lacks within rows"
-grep -q '"tool":"v0.2.8","command":"eggembt campaign' "$TMP/cmp.json" \
+grep -q '"tool":"v0.2.9","command":"eggembt campaign' "$TMP/cmp.json" \
     || fail "compare json lacks the session metadata"
 grep -q '"timing":{"upper":{"measured":[1-9]' "$TMP/cmp.json" \
     || fail "compare json lacks the timing split"
@@ -970,7 +970,7 @@ if [ -n "$RW_READERS_WRITERS_AGENT" ] && [ -x "$RW_READERS_WRITERS_AGENT" ]; the
         --agent "$RW_READERS_WRITERS_AGENT buggy" \
         --quiescence 20 --poll 1 --max-runs 12 --max-events 100 \
         --goal-priority coverage --seed 1 --ant-seed 1 --quiet --no-color \
-        && has "error_reached" && has "writer-and-reader-overlap  [1-9][0-9]* / 1"
+        && has "First errors" && has "writer-and-reader-overlap  [1-9][0-9]* / 1"
     run 0 "$EGGEMBT" campaign "$RW_READERS_WRITERS" \
         --agent "$RW_READERS_WRITERS_AGENT fixed" \
         --quiescence 20 --poll 1 --max-runs 12 --max-events 100 \
@@ -1679,6 +1679,147 @@ run 0 "$EGGEMBT" run "$TMP/specs/atm-concurrent-swap.json" --simulate --sim-seed
     --quiescence 40 --previous "$TMP/specs/atm-original.json" \
     --reuse-log "$TMP/specs/atm-old.jsonl" --no-color \
     && has "Reusing pheromones" && has "4 of 4 run(s) replayed" && hasnt "no longer fits"
+
+begin first-error-trace
+# DeepSeek V4.1 Flash: TODO.md item 7 (doku section 6.2). A run may pass
+# through an error and continue; the first site is recorded and the trace can
+# be cut there afterwards. The run log and both JSON reports keep the site.
+mkdir -p "$TMP/specs"
+cat >"$TMP/specs/first-error.json" <<'EOF'
+{"version":1,"name":"first-error",
+ "places":[{"id":"s0"},{"id":"e"},{"id":"s1"}],
+ "transitions":[{"id":"a","kind":"controllable","label":"a"},
+                {"id":"b","kind":"controllable","label":"b"}],
+ "arcs":[{"from":"s0","to":"a"},{"from":"a","to":"e"},
+         {"from":"e","to":"b"},{"from":"b","to":"s1"}],
+ "markings":{"initial":[{"name":"start","tokens":{"s0":1}}],
+             "target":[{"name":"done","tokens":{"s1":1}}],
+             "error":[{"name":"bad","tokens":{"e":1},"crash_dump":"none",
+                       "policy":"once"}]}}
+EOF
+rm -f "$TMP/specs/first-error.log"
+run 0 "$EGGEMBT" run "$TMP/specs/first-error.json" --simulate --quiescence 40 \
+    --log "$TMP/specs/first-error.log" --json "$TMP/specs/first-error.json.out" --no-color \
+    && has "First errors  the run may have continued afterwards" \
+    && has "run 1   marking 'bad' at step 1" \
+    && has "graph        complete: the percentages describe the full reachability graph"
+grep -qF '"first_error":{"kind":"marking","name":"bad","step":1}' "$TMP/specs/first-error.log" \
+    || fail "the run log lacks the first-error site"
+grep -qF '"first_error":{"kind":"marking","name":"bad","step":1}' "$TMP/specs/first-error.json.out" \
+    || fail "the run JSON lacks the first-error site"
+# The full trace marks the moment between the steps; the trace-to-error view
+# cuts the chain there. The chain still ends with a in both forms.
+run 0 "$EGGEMBT" report "$TMP/specs/first-error.json" --log "$TMP/specs/first-error.log" \
+    --trace 1 --no-color && has "start > a > \[error: marking 'bad'\] > b"
+run 0 "$EGGEMBT" report "$TMP/specs/first-error.json" --log "$TMP/specs/first-error.log" \
+    --trace-to-error --no-color \
+    && has "Traces to first error" \
+    && has "start > a > \[error: marking 'bad'\]  (coverage complete"
+run 0 "$EGGEMBT" report "$TMP/specs/first-error.json" --log "$TMP/specs/first-error.log" \
+    --json "$TMP/specs/first-report.json" --quiet
+grep -qF '"first_errors":[{"run":1,"kind":"marking","name":"bad","step":1}]' "$TMP/specs/first-report.json" \
+    || fail "the report JSON lacks the first-error list"
+
+begin coverage-graph-shape
+# DeepSeek V4.1 Flash: TODO.md item 8 (doku section 3.3). The coverage block
+# says whether its percentages describe a complete graph or only its known
+# part, and how many states are open or cut by the limits.
+run 0 "$EGGEMBT" run "$DRINKS" --simulate --quiescence 40 --no-color \
+    --json "$TMP/specs/graph-complete.json" \
+    && has "graph        complete: the percentages describe the full reachability graph" \
+    && hasnt "graph        partial:"
+grep -qF '"graph":{"complete":true,"states_open":0,"states_incomplete":0,"bound_violations":0}' \
+    "$TMP/specs/graph-complete.json" || fail "the JSON graph summary is not complete"
+cat >"$TMP/specs/graph-counter.json" <<'EOF'
+{"version":1,"name":"graph-counter",
+ "places":[{"id":"tokens","bound":20}],
+ "transitions":[{"id":"add","kind":"controllable","label":"add"}],
+ "arcs":[{"from":"tokens","to":"add"},{"from":"add","to":"tokens","weight":2}],
+ "markings":{"initial":[{"name":"start","tokens":{"tokens":1}}]}}
+EOF
+run 0 "$EGGEMBT" run "$TMP/specs/graph-counter.json" --simulate --quiescence 40 \
+    --max-states 4 --no-color --json "$TMP/specs/graph-partial.json" \
+    && has "graph        partial: the percentages describe the known part only" \
+    && has "0 of 4 known state(s) open (not expanded)" \
+    && has "1 incomplete, 0 bound violation(s)"
+grep -qF '"graph":{"complete":false,"states_open":0,"states_incomplete":1,"bound_violations":0}' \
+    "$TMP/specs/graph-partial.json" || fail "the JSON graph summary is not partial"
+
+begin specification-findings
+# DeepSeek V4.1 Flash: TODO.md item 9 (doku section 6.1). A deadlock that the
+# SUT never reached is still a specification finding, and its board status
+# says so: 0 hits, still seeking. A certain terminal cycle is reported the
+# same way, here after the heartbeat campaign ran through it.
+cat >"$TMP/specs/deadlock-other.json" <<'EOF'
+{"version":1,"name":"deadlock-other",
+ "places":[{"id":"s0"},{"id":"s1"},{"id":"d"}],
+ "transitions":[{"id":"go","kind":"controllable","label":"go"}],
+ "arcs":[{"from":"s0","to":"go"},{"from":"go","to":"s1"}],
+ "markings":{"initial":[{"name":"start","tokens":{"s0":1}},
+                         {"name":"other","tokens":{"d":1}}],
+             "target":[{"name":"done","tokens":{"s1":1},"intentional":true}]}}
+EOF
+run 0 "$EGGEMBT" run "$TMP/specs/deadlock-other.json" --simulate --quiescence 40 \
+    --initial start --json "$TMP/specs/deadlock-other.json.out" --no-color \
+    && has "Specification findings  deadlocks and certain terminal cycles" \
+    && has "deadlocks      1 state(s), SUT reached 0 time(s); seeking (target 1)" \
+    && has "livelocks      no certain terminal cycle in the specification"
+grep -qF '"deadlocks":{"states":1,"hits":0,"target":1,"phase":"seeking"}' \
+    "$TMP/specs/deadlock-other.json.out" || fail "the JSON deadlock finding is wrong"
+rm -f "$TMP/specs/heartbeat.log"
+run 0 "$EGGEMBT" run "$HEARTBEAT" --simulate --max-events 20 --quiescence 40 \
+    --log "$TMP/specs/heartbeat.log" --json "$TMP/specs/heartbeat.json" --no-color \
+    && has "livelock 1     2 state(s), SUT reached " && has "satisfied (target 1)"
+grep -qF '"phase":"satisfied"' "$TMP/specs/heartbeat.json" \
+    || fail "the JSON livelock finding is not satisfied"
+run 0 "$EGGEMBT" report "$HEARTBEAT" --log "$TMP/specs/heartbeat.log" --no-color \
+    && has "Specification findings" && has "livelock 1"
+run 0 "$EGGEMBT" report "$HEARTBEAT" --log "$TMP/specs/heartbeat.log" \
+    --json "$TMP/specs/heartbeat-report.json" --quiet
+grep -qF '"specification_findings":{"analyzed":true,"graph_complete":true' \
+    "$TMP/specs/heartbeat-report.json" || fail "the report JSON lacks the findings"
+
+begin annotation-check
+# DeepSeek V4.1 Flash: v0.2.9, TODO.md item 11 -- arcs accept the same review
+# declarations as the other elements, and diff checks every declaration
+# against the structural comparison. --strict-annotations makes a
+# contradiction a CI failure; the comparison itself still exits 0.
+cat >"$TMP/specs/arc-old.json" <<'EOF'
+{"version":1,"name":"arcs","places":[{"id":"s0"},{"id":"s1"}],
+ "transitions":[{"id":"go","kind":"controllable","label":"go"}],
+ "arcs":[{"from":"s0","to":"go"},{"from":"go","to":"s1"}],
+ "markings":{"initial":[{"name":"start","tokens":{"s0":1}}],
+             "target":[{"name":"done","tokens":{"s1":1}}]}}
+EOF
+cat >"$TMP/specs/arc-ok.json" <<'EOF'
+{"version":1,"name":"arcs","places":[{"id":"s0"},{"id":"s1"}],
+ "transitions":[{"id":"go","kind":"controllable","label":"go","modified":true}],
+ "arcs":[{"from":"s0","to":"go"},{"from":"go","to":"s1"},
+         {"from":"s1","to":"go","added":true}],
+ "markings":{"initial":[{"name":"start","tokens":{"s0":1}}],
+             "target":[{"name":"done","tokens":{"s1":1}}]}}
+EOF
+run 0 "$EGGEMBT" diff "$TMP/specs/arc-old.json" "$TMP/specs/arc-ok.json" \
+    --strict-annotations --no-color && hasnt "Annotation check"
+cat >"$TMP/specs/arc-bad.json" <<'EOF'
+{"version":1,"name":"arcs","places":[{"id":"s0"},{"id":"s1"}],
+ "transitions":[{"id":"go","kind":"controllable","label":"go","modified":true}],
+ "arcs":[{"from":"s0","to":"go"},{"from":"go","to":"s1","modified":true},
+         {"from":"s1","to":"go","added":true}],
+ "markings":{"initial":[{"name":"start","tokens":{"s0":1}}],
+             "target":[{"name":"done","tokens":{"s1":1}}]}}
+EOF
+run 0 "$EGGEMBT" diff "$TMP/specs/arc-old.json" "$TMP/specs/arc-bad.json" --no-color \
+    && has "Annotation check" \
+    && has "arc go -> s1 (post): declared modified but no change"
+run 1 "$EGGEMBT" diff "$TMP/specs/arc-old.json" "$TMP/specs/arc-bad.json" \
+    --strict-annotations --no-color && has "arc go -> s1 (post)"
+run 0 "$EGGEMBT" diff "$TMP/specs/arc-old.json" "$TMP/specs/arc-bad.json" \
+    --json "$TMP/specs/arc-bad.json.out" --quiet
+grep -qF '"annotations_consistent":false' "$TMP/specs/arc-bad.json.out" \
+    || fail "the diff JSON says the declarations are consistent"
+grep -qF '"element":"arc go -> s1 (post)"' "$TMP/specs/arc-bad.json.out" \
+    || fail "the diff JSON lacks the arc issue"
 
 begin livelock-detection-at-run-time
 # the SUT can only tick and tock; with a short livelock timeout the run must end as a livelock

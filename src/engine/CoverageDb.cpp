@@ -128,6 +128,24 @@ bool CoverageDb::step(EdgeId e, std::uint64_t durationMs, bool measured)
     return true;
 }
 
+void CoverageDb::recordFirstError(ErrorSiteKind kind, std::string name, std::uint32_t stepIndex)
+{
+    if (!open_ || kind == ErrorSiteKind::None)
+        return;
+    FirstError &first = runs_.back().firstError;
+    if (first.kind != ErrorSiteKind::None)
+        return;
+    first.kind = kind;
+    first.name = std::move(name);
+    first.stepIndex = stepIndex;
+}
+
+void CoverageDb::adoptFirstError(RunId id, FirstError error)
+{
+    if (id < runs_.size())
+        runs_[id].firstError = std::move(error);
+}
+
 void CoverageDb::endRun(RunOutcome outcome, std::string detail, std::string crashKind,
                         bool usageCap)
 {
@@ -440,6 +458,13 @@ CoverageSummary CoverageDb::summary() const
     s.statesKnown = rg_.numStates();
     s.edgesKnown = rg_.numEdges();
     s.statesExpanded = rg_.numExpanded();
+    s.statesOpen = s.statesKnown - s.statesExpanded;
+    for (StateId id = 0; id < rg_.numStates(); ++id)
+        if (rg_.isExpanded(id) && rg_.isIncomplete(id))
+            ++s.statesIncomplete;
+    s.boundViolations = rg_.boundViolations().size();
+    s.graphComplete = s.statesExpanded == s.statesKnown && !rg_.truncated()
+                      && s.boundViolations == 0;
     for (const ElementCoverage &c : stateCov_)
         if (c.definite > 0)
             ++s.statesCovered;

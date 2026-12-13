@@ -145,6 +145,15 @@
 // log; structured `from_*`/`to_*` fields in the diff JSON; the
 // `--net-coverage` JSON behind the coloured net drawing; and the non-exact
 // match mode in `check` and `explore` (journal §66).
+//
+// v0.2.9 (13 December 2026): continuation after an error with the first-error
+// site carried through the run log, the JSON reports and the
+// `--trace-to-error` view; the reachability graph's completeness and open
+// states in the coverage report; the "Specification findings" view of static
+// deadlocks and certain terminal cycles with their SUT hits; the publication's
+// definitions of the phase policy, the phase veto and the hard veto; and
+// three suggestions: arc change declarations with diff validation, plus a
+// reproducible publication build and version check (journal §67).
 #pragma once
 
-#define EGGEMBT_VERSION "v0.2.8"
+#define EGGEMBT_VERSION "v0.2.9"

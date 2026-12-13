@@ -1,5 +1,7 @@
 #include "cli/Report.h"
 
+#include "engine/TargetBoard.h"
+
 #include <algorithm>
 #include <cstdio>
 #include <map>
@@ -9,6 +11,10 @@
 namespace cli {
 
 using namespace pn;
+
+// Defined with the trace view below; the findings list names the first error
+// too, so it needs the same wording.
+std::string errorSiteText(const FirstError &site);
 
 std::string formatMarking(const Net &net, const Marking &marking)
 {
@@ -142,6 +148,15 @@ void printNetDiff(const Console &con, const NetDiff &diff)
             con.out << ": " << change.detail;
         con.out << "\n";
     }
+    // DeepSeek V4.1 Flash: review declarations are checked against the
+    // structural comparison (v0.2.9, TODO.md item 11). Without this, an
+    // unchanged element could claim "modified" forever.
+    if (diff.hasAnnotationIssues()) {
+        con.out << "\n" << con.yellow("Annotation check") << "  " << diff.annotationIssues.size()
+                << " declaration(s) do not match the comparison\n";
+        for (const AnnotationIssue &issue : diff.annotationIssues)
+            con.out << "  " << truncate(issue.element, 36) << ": " << issue.message << "\n";
+    }
 }
 
 JsonValue netDiffJson(const NetDiff &diff)
@@ -157,6 +172,16 @@ JsonValue netDiffJson(const NetDiff &diff)
     // DeepSeek V4.1 Flash: a label/annotation change the graph fingerprint
     // cannot judge (v0.2.5).
     o.set("semantic_review_required", JsonValue::boolean(diff.hasSemanticAnnotationChange()));
+    // DeepSeek V4.1 Flash: the declaration check (v0.2.9, TODO.md item 11).
+    o.set("annotations_consistent", JsonValue::boolean(!diff.hasAnnotationIssues()));
+    JsonValue issues = JsonValue::array();
+    for (const AnnotationIssue &issue : diff.annotationIssues) {
+        JsonValue i = JsonValue::object();
+        i.set("element", JsonValue::string(issue.element));
+        i.set("message", JsonValue::string(issue.message));
+        issues.push(std::move(i));
+    }
+    o.set("annotation_issues", std::move(issues));
 
     JsonValue changes = JsonValue::array();
     for (const NetChange &change : diff.changes) {
@@ -346,6 +371,20 @@ void printCoverage(const Console &con, const Net &net, const CoverageDb &db)
     line("places", s.placesCovered, s.placesTotal, "");
     line("states", s.statesCovered, s.statesKnown, " known");
     line("edges", s.edgesCovered, s.edgesKnown, " known");
+    // DeepSeek V4.1 Flash: say whether those percentages describe a complete
+    // reachability graph or only the part explored so far (v0.2.9, TODO.md
+    // item 8), and how much is still open.
+    if (s.graphComplete) {
+        con.out << "  " << padRight("graph", 13)
+                << "complete: the percentages describe the full reachability graph\n";
+    } else {
+        con.out << "  " << padRight("graph", 13)
+                << "partial: the percentages describe the known part only\n";
+        con.out << "               " << s.statesOpen << " of " << s.statesKnown
+                << " known state(s) open (not expanded)\n";
+        con.out << "               " << s.statesIncomplete << " incomplete, " << s.boundViolations
+                << " bound violation(s)\n";
+    }
 
     std::vector<std::string> missing;
     for (std::size_t t = 0; t < net.transitions.size(); ++t) {
@@ -410,6 +449,21 @@ void printRunsAndFindings(const Console &con, const CoverageDb &db)
 
     printCrashKinds(con, db);
 
+    // DeepSeek V4.1 Flash: a run may reach an error and continue, so the
+    // finding is not in the outcome. Name the first site here; the
+    // --trace-to-error view shows the way to it (v0.2.9, TODO.md item 7).
+    bool anyFirstError = false;
+    for (RunId i = 0; i < db.numRuns(); ++i) {
+        const RunRecord &r = db.run(i);
+        if (r.firstError.kind == ErrorSiteKind::None)
+            continue;
+        if (!anyFirstError)
+            con.out << "\n" << con.bold("First errors") << "  the run may have continued afterwards\n";
+        anyFirstError = true;
+        con.out << "  run " << padRight(std::to_string(i + 1), 4) << errorSiteText(r.firstError)
+                << " at step " << r.firstError.stepIndex << "\n";
+    }
+
     bool anyFinding = false;
     for (RunId i = 0; i < db.numRuns(); ++i) {
         const RunRecord &r = db.run(i);
@@ -437,6 +491,132 @@ void printRunsAndFindings(const Console &con, const CoverageDb &db)
                     << "  " << files << "\n";
         }
     }
+}
+
+// DeepSeek V4.1 Flash: the static findings and their SUT hits (v0.2.9,
+// TODO.md item 9). The target board supplies the same seeking/satisfied
+// classification the campaign uses; the board is refreshed from the replayed
+// coverage, so a finding the SUT never reached stays seeking.
+namespace {
+
+struct SpecFinding {
+    std::size_t states = 0;
+    TargetStatus status;
+    std::string marking;
+};
+
+const char *phaseName(TargetPhase phase)
+{
+    return phase == TargetPhase::Satisfied ? "satisfied" : "seeking";
+}
+
+std::vector<SpecFinding> livelockFindings(const Session &session, const TargetBoard &board)
+{
+    std::vector<SpecFinding> out;
+    const LivelockReport &report = session.staticReport();
+    const ReachabilityGraph &rg = session.graph();
+    for (const LivelockFinding &f : report.findings) {
+        if (f.kind != LivelockKind::TerminalCycle || !f.certain)
+            continue;
+        SpecFinding row;
+        row.states = f.states.size();
+        row.status = board.livelock(out.size());
+        row.marking = f.states.empty() ? std::string("(none)")
+                                       : formatMarking(session.net(), rg.marking(f.states.front()));
+        out.push_back(std::move(row));
+    }
+    return out;
+}
+
+std::size_t deadlockStates(const Session &session)
+{
+    const ReachabilityGraph &rg = session.graph();
+    std::size_t count = 0;
+    for (StateId s = 0; s < rg.numStates(); ++s)
+        if (rg.isDeadlock(s))
+            ++count;
+    return count;
+}
+
+}  // namespace
+
+void printSpecificationFindings(const Console &con, const Session &session)
+{
+    con.out << "\n" << con.bold("Specification findings")
+            << "  deadlocks and certain terminal cycles\n";
+    if (!session.modelAnalyzed()) {
+        con.out << "  the model was not analyzed (--no-analyze); no static findings are available\n";
+        return;
+    }
+    TargetBoard board(session.graph(), session.coverage(), session.config().targets);
+    board.setLivelockFindings(session.staticReport().findings);
+    board.refresh();
+
+    const std::size_t dead = deadlockStates(session);
+    if (dead == 0) {
+        con.out << "  deadlocks      none in the specification\n";
+    } else {
+        const TargetStatus st = board.deadlocks();
+        con.out << "  deadlocks      " << dead << " state(s), SUT reached " << st.hits
+                << " time(s); " << phaseName(st.phase) << " (target " << st.target << ")\n";
+    }
+
+    const std::vector<SpecFinding> cycles = livelockFindings(session, board);
+    if (cycles.empty()) {
+        con.out << "  livelocks      no certain terminal cycle in the specification\n";
+    } else {
+        for (std::size_t i = 0; i < cycles.size(); ++i) {
+            const SpecFinding &f = cycles[i];
+            con.out << "  livelock " << (i + 1) << "     " << f.states << " state(s), SUT reached "
+                    << f.status.hits << " time(s); " << phaseName(f.status.phase) << " (target "
+                    << f.status.target << ")\n";
+            con.out << "                 at " << truncate(f.marking, 52) << "\n";
+        }
+    }
+    if (!session.staticReport().graphComplete)
+        con.out << "  the exploration was incomplete (state limit or bounds): findings may be missing\n";
+}
+
+JsonValue specificationFindingsJson(const Session &session)
+{
+    JsonValue o = JsonValue::object();
+    o.set("analyzed", JsonValue::boolean(session.modelAnalyzed()));
+    if (!session.modelAnalyzed()) {
+        o.set("graph_complete", JsonValue::boolean(false));
+        o.set("deadlocks", JsonValue());
+        o.set("livelocks", JsonValue::array());
+        return o;
+    }
+    TargetBoard board(session.graph(), session.coverage(), session.config().targets);
+    board.setLivelockFindings(session.staticReport().findings);
+    board.refresh();
+    o.set("graph_complete", JsonValue::boolean(session.staticReport().graphComplete));
+
+    const std::size_t dead = deadlockStates(session);
+    if (dead == 0) {
+        o.set("deadlocks", JsonValue());
+    } else {
+        const TargetStatus st = board.deadlocks();
+        JsonValue d = JsonValue::object();
+        d.set("states", JsonValue::number(static_cast<double>(dead)));
+        d.set("hits", JsonValue::number(static_cast<double>(st.hits)));
+        d.set("target", JsonValue::number(static_cast<double>(st.target)));
+        d.set("phase", JsonValue::string(phaseName(st.phase)));
+        o.set("deadlocks", std::move(d));
+    }
+
+    JsonValue cycles = JsonValue::array();
+    for (const SpecFinding &f : livelockFindings(session, board)) {
+        JsonValue c = JsonValue::object();
+        c.set("states", JsonValue::number(static_cast<double>(f.states)));
+        c.set("hits", JsonValue::number(static_cast<double>(f.status.hits)));
+        c.set("target", JsonValue::number(static_cast<double>(f.status.target)));
+        c.set("phase", JsonValue::string(phaseName(f.status.phase)));
+        c.set("marking", JsonValue::string(f.marking));
+        cycles.push(std::move(c));
+    }
+    o.set("livelocks", std::move(cycles));
+    return o;
 }
 
 // DeepSeek V4.1 Flash: re-derive the fixed claims a recorded run disproved
@@ -945,6 +1125,15 @@ JsonValue coverageJson(const Net &net, const CoverageDb &db, bool elements)
     cov.set("places", pair(s.placesCovered, s.placesTotal));
     cov.set("states", pair(s.statesCovered, s.statesKnown));
     cov.set("edges", pair(s.edgesCovered, s.edgesKnown));
+    // DeepSeek V4.1 Flash: the shape of the graph behind those percentages
+    // (v0.2.9, TODO.md item 8): a complete graph or a partial exploration,
+    // with its open, incomplete and bound-violating states.
+    JsonValue graph = JsonValue::object();
+    graph.set("complete", JsonValue::boolean(s.graphComplete));
+    graph.set("states_open", JsonValue::number(static_cast<double>(s.statesOpen)));
+    graph.set("states_incomplete", JsonValue::number(static_cast<double>(s.statesIncomplete)));
+    graph.set("bound_violations", JsonValue::number(static_cast<double>(s.boundViolations)));
+    cov.set("graph", std::move(graph));
 
     JsonValue uncovered = JsonValue::array();
     for (std::size_t t = 0; t < net.transitions.size(); ++t)
@@ -1150,6 +1339,17 @@ JsonValue campaignJson(const Net &net, const Session &session, const CampaignRep
         if (r.usageCap)
             j.set("termination", JsonValue::string("usage-cap"));
         j.set("detail", JsonValue::string(r.detail));
+        // DeepSeek V4.1 Flash: the first error marking or transition the run
+        // reached (v0.2.9, TODO.md item 7), or null when it reached none.
+        if (r.firstError.kind == ErrorSiteKind::None) {
+            j.set("first_error", JsonValue());
+        } else {
+            JsonValue fe = JsonValue::object();
+            fe.set("kind", JsonValue::string(toString(r.firstError.kind)));
+            fe.set("name", JsonValue::string(r.firstError.name));
+            fe.set("step", JsonValue::number(static_cast<double>(r.firstError.stepIndex)));
+            j.set("first_error", std::move(fe));
+        }
         // DeepSeek V4.1 Flash: the structured death category (v0.1.5 item 3);
         // always emitted, empty when the run did not die or was not classified.
         j.set("crash_kind", JsonValue::string(r.crashKind));
@@ -1204,6 +1404,9 @@ JsonValue campaignJson(const Net &net, const Session &session, const CampaignRep
     o.set("crash_kinds", crashKindsJson(session.coverage()));
     o.set("coverage_curve", coverageCurveJson(session.coverage()));
     o.set("coverage", coverageJson(net, session.coverage(), coverageElements));
+    // DeepSeek V4.1 Flash: the static findings and whether the SUT hit them
+    // (v0.2.9, TODO.md item 9).
+    o.set("specification_findings", specificationFindingsJson(session));
 
     // GLM-5.3-Flash: the time criterion. Total wall time, mean run duration,
     // and how many SUT events a second of testing bought. Also per run, as
@@ -1401,7 +1604,41 @@ static void printTraceNotes(const Console &con, const PersistedRun &run)
     }
 }
 
-void printTraces(const Console &con, const Net &net, const std::vector<PersistedRun> &runs, int onlyRun, bool full)
+// DeepSeek V4.1 Flash: the trace-to-error view (v0.2.9, TODO.md item 7).
+// A run may pass through an error marking or error transition and continue;
+// this prints its steps up to that first site, with the site as the last
+// element of the chain.
+std::string errorSiteText(const FirstError &site)
+{
+    if (site.kind == ErrorSiteKind::Marking)
+        return "marking '" + site.name + "'";
+    if (site.kind == ErrorSiteKind::Transition)
+        return "transition '" + site.name + "'";
+    return "no error";
+}
+
+// The chain from the initial marking through the first `count` steps. A
+// first-error marker is inserted at the site, so a full trace shows both the
+// moment and the continuation.
+std::string traceChain(const std::vector<std::string> &steps, const std::string &initial,
+                       std::size_t count, const FirstError *site)
+{
+    std::string chain = initial.empty() ? "?" : initial;
+    const std::size_t marker = site && site->kind != ErrorSiteKind::None
+                                   ? std::min<std::size_t>(site->stepIndex, steps.size())
+                                   : steps.size() + 1;
+    for (std::size_t k = 0; k < count; ++k) {
+        if (k == marker)
+            chain += " > [error: " + errorSiteText(*site) + "]";
+        chain += " > " + steps[k];
+    }
+    if (marker == count && marker <= steps.size() && site && site->kind != ErrorSiteKind::None)
+        chain += " > [error: " + errorSiteText(*site) + "]";
+    return chain;
+}
+
+void printTraces(const Console &con, const Net &net, const std::vector<PersistedRun> &runs, int onlyRun,
+                 bool full, bool toError)
 {
     if (runs.empty())
         return;
@@ -1411,9 +1648,9 @@ void printTraces(const Console &con, const Net &net, const std::vector<Persisted
         return;
     }
     const std::size_t cap = full ? 0 : 20;  // --trace shows everything
-    con.out << "\n" << con.bold("Traces") << "  ("
+    con.out << "\n" << con.bold(toError ? "Traces to first error" : "Traces") << "  ("
             << (onlyRun > 0 ? "run " + std::to_string(onlyRun) : "the recorded steps of every run")
-            << ", oldest first)\n";
+            << (toError ? ", up to the first error" : "") << ", oldest first)\n";
     for (std::size_t i = 0; i < runs.size(); ++i) {
         if (onlyRun > 0 && i + 1 != static_cast<std::size_t>(onlyRun))
             continue;
@@ -1430,11 +1667,30 @@ void printTraces(const Console &con, const Net &net, const std::vector<Persisted
 
         const bool elided = cap > 0 && steps.size() > cap;
         const std::size_t first = elided ? steps.size() - cap : 0;
-        std::string chain = r.initialMarking.empty() ? "?" : r.initialMarking;
-        if (elided)
-            chain += " > ...";
-        for (std::size_t k = first; k < steps.size(); ++k)
-            chain += " > " + steps[k];
+        const bool hasSite = r.firstError.kind != ErrorSiteKind::None;
+        // DeepSeek V4.1 Flash: the trace-to-error view cuts at the site
+        // (v0.2.9, TODO.md item 7). A run without an error is shown whole;
+        // a full ordinary trace inserts the site between its steps.
+        const std::size_t shown =
+            toError && hasSite ? std::min<std::size_t>(r.firstError.stepIndex, steps.size())
+                               : steps.size();
+        std::string chain;
+        if (toError && hasSite) {
+            chain = traceChain(steps, r.initialMarking, shown, &r.firstError);
+        } else {
+            chain = r.initialMarking.empty() ? "?" : r.initialMarking;
+            if (elided)
+                chain += " > ...";
+            if (full && hasSite) {
+                chain = traceChain(steps, r.initialMarking, steps.size(), &r.firstError);
+            } else {
+                for (std::size_t k = first; k < steps.size(); ++k)
+                    chain += " > " + steps[k];
+                if (hasSite)
+                    chain += "  [first error at step " + std::to_string(r.firstError.stepIndex)
+                             + ": " + errorSiteText(r.firstError) + "]";
+            }
+        }
         if (full && !r.detail.empty())
             chain += "  (" + truncate(r.detail, 60) + ")";
 

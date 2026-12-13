@@ -902,7 +902,8 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             << kSimHelp;
     } else if (command == "report") {
         out << "eggembt report MODEL --log FILE [--attempt N] [--json FILE]\n"
-            << "              [--runs | --trace N] [--campaign-log FILE] [--no-color]\n"
+            << "              [--runs | --trace N | --trace-to-error] [--campaign-log FILE]\n"
+            << "              [--no-color]\n"
             << "              [--dot FILE] [--net-dot FILE] [--net-coverage FILE]\n"
             << "              [--coverage-elements]\n"
             << "              [--transitions] [--dump-pheromone FILE] [--tsuffix N]\n\n"
@@ -926,6 +927,8 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             << "  --attempt N          replay only attempt N (1 counts from the oldest)\n"
             << "  --runs               print every run's recorded steps (a long one keeps its last 20)\n"
             << "  --trace N            print run N's recorded steps in full\n"
+            << "  --trace-to-error     cut each run at its first error (else all steps)\n"
+            << "                       with --trace N, that run alone\n"
             << "  --dot FILE           write the reachability graph for Graphviz, coloured by coverage\n"
             // DeepSeek V4.1 Flash: the Petri net itself (doku section 50).
             << "  --net-dot FILE       write the Petri net itself for Graphviz, coloured by which places\n"
@@ -983,7 +986,7 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
     } else if (command == "diff") {
         // DeepSeek V4.1 Flash: specification comparison (doku section 43).
         out << "eggembt diff OLD NEW [--json FILE] [--strict] [--no-color]\n"
-            << "                    [--require-identical]\n\n"
+            << "                    [--require-identical] [--strict-annotations]\n\n"
             << "Compares two versions of a specification and reports every place, transition, arc,\n"
             << "marking, strategy and metadata difference. Declaration order is irrelevant. The\n"
             << "reachability graph is compared by fingerprint: when it is unchanged, pheromone from\n"
@@ -995,6 +998,9 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             << "unreviewed specification edit.\n\n"
             << "  --json FILE   write the comparison as JSON\n"
             << "  --require-identical  exit 1 when the specifications differ\n"
+            << "  --strict-annotations exit 1 when an \"added\"/\"modified\" declaration\n"
+            << "                       contradicts the comparison (unchanged but modified,\n"
+            << "                       changed but undeclared, and so on)\n"
             << "  --strict      treat warnings as errors (exit 2)\n";
     } else if (command == "compare") {
         // GLM-5.3-Flash: the overlap of two campaigns' coverage.
@@ -1781,7 +1787,7 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
     // DeepSeek V4.1 Flash: the inspection views (doku section 21).
     // `--transitions` shows the file log's timings without MariaDB (v0.1.5
     // item 1, the file-log statistics suggestion).
-    spec.flags.insert({"runs", "coverage-elements", "transitions"});
+    spec.flags.insert({"runs", "trace-to-error", "coverage-elements", "transitions"});
     spec.valued.insert({"log", "campaign-log", "json", "trace", "dot", "net-dot", "net-coverage",
                         "dump-pheromone", "tsuffix", "attempt", "since", "until"});
     Args args;
@@ -1803,8 +1809,8 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
         // The campaign-log view is read-only and needs no replayed steps. The
         // run-log views still require the log they read.
         for (const char *option : {"attempt", "since", "until", "transitions", "runs", "trace",
-                                   "coverage-elements", "dot", "net-dot", "net-coverage",
-                                   "dump-pheromone", "tsuffix"}) {
+                                   "trace-to-error", "coverage-elements", "dot", "net-dot",
+                                   "net-coverage", "dump-pheromone", "tsuffix"}) {
             if (args.given(option))
                 return usageError(con, std::string("--") + option + " needs --log", "report");
         }
@@ -1904,6 +1910,10 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
     SessionConfig cfg;
     cfg.ants.tsuffixLength = static_cast<std::size_t>(tsuffix);
     Session session(*net, cfg);
+    // DeepSeek V4.1 Flash: the report's static findings (v0.2.9, TODO.md item
+    // 9) need the whole graph. Expanding it before the replay also makes the
+    // coverage percentages describe the full RG when the model is finite.
+    session.analyzeModel();
     std::size_t replayed = 0;
     for (std::size_t i = 0; i < runs.size(); ++i) {
         const ReplayResult r = session.restore(runs[i]);
@@ -1941,6 +1951,7 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
     printCoverage(con, *net, session.coverage());
     printBacktraces(con, *net, session.graph(), session.coverage());  // GLM-5.3-Flash
     printRunsAndFindings(con, session.coverage());
+    printSpecificationFindings(con, session);  // DeepSeek V4.1 Flash: v0.2.9, TODO.md item 9
     printFixedDisproofs(con, *net, session.coverage());  // DeepSeek V4.1 Flash: doku section 46
     printCrashPredictions(con, session.coverage());  // GLM-5.3-Flash
     printHookRuns(con, session.coverage());  // GLM-5.3-Flash
@@ -1965,10 +1976,13 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
     long long traceRun = 0;
     if (args.given("trace") && !args.getInt("trace", traceRun, 1, 1000000, &error))
         return usageError(con, error, "report");
+    const bool traceToError = args.has("trace-to-error");
     if (traceRun > 0)
-        printTraces(con, *net, runs, static_cast<int>(traceRun), true);
+        printTraces(con, *net, runs, static_cast<int>(traceRun), true, traceToError);
     else if (args.has("runs"))
-        printTraces(con, *net, runs, 0, false);
+        printTraces(con, *net, runs, 0, false, traceToError);
+    else if (traceToError)
+        printTraces(con, *net, runs, 0, true, true);
 
     if (haveCampaignLog) {
         out << "\n";
@@ -2028,6 +2042,21 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
             attempts.push(std::move(ao));
         }
         j.set("attempts", std::move(attempts));
+        // DeepSeek V4.1 Flash: the first error of every replayed run
+        // (v0.2.9, TODO.md item 7), so a script can select the trace to it.
+        JsonValue firstErrors = JsonValue::array();
+        for (RunId i = 0; i < session.coverage().numRuns(); ++i) {
+            const FirstError &fe = session.coverage().run(i).firstError;
+            if (fe.kind == ErrorSiteKind::None)
+                continue;
+            JsonValue e = JsonValue::object();
+            e.set("run", JsonValue::number(static_cast<double>(i) + 1));
+            e.set("kind", JsonValue::string(toString(fe.kind)));
+            e.set("name", JsonValue::string(fe.name));
+            e.set("step", JsonValue::number(static_cast<double>(fe.stepIndex)));
+            firstErrors.push(std::move(e));
+        }
+        j.set("first_errors", std::move(firstErrors));
         // DeepSeek V4.1 Flash: the quiescence calibration data (v0.2.0), so a
         // script can see the same warning the console prints.
         JsonValue qJson = JsonValue::array();
@@ -2045,6 +2074,9 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
         if (attempt > 0)
             j.set("attempt", JsonValue::number(static_cast<double>(attempt)));
         j.set("coverage", coverageJson(*net, session.coverage(), args.has("coverage-elements")));
+        // DeepSeek V4.1 Flash: the static findings and their SUT hits
+        // (v0.2.9, TODO.md item 9), even when the report is rebuilt from a log.
+        j.set("specification_findings", specificationFindingsJson(session));
         // DeepSeek V4.1 Flash: the diary travels beside the replay when the
         // report was asked for it, without feeding the step reconstruction.
         if (haveCampaignLog)
@@ -2088,7 +2120,7 @@ int cmdDiff(const std::vector<std::string> &argv, std::ostream &out, std::ostrea
 {
     ArgSpec spec;
     addCommonSpec(spec);
-    spec.flags.insert({"strict", "require-identical"});
+    spec.flags.insert({"strict", "require-identical", "strict-annotations"});
     spec.valued.insert("json");
     Args args;
     std::string error;
@@ -2126,6 +2158,10 @@ int cmdDiff(const std::vector<std::string> &argv, std::ostream &out, std::ostrea
     // not identical", not "the comparison failed"; a load or write error has
     // already returned 2 above.
     if (args.has("require-identical") && !diff.identical())
+        return kExitFailures;
+    // DeepSeek V4.1 Flash: a CI gate for the review declarations (v0.2.9,
+    // TODO.md item 11). The comparison itself still succeeds.
+    if (args.has("strict-annotations") && diff.hasAnnotationIssues())
         return kExitFailures;
     return kExitOk;
 }
@@ -3137,6 +3173,7 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
     log.out << "; " << report.runs.size() << " run(s) this session\n\n";
     printCoverage(log, net, session.coverage());
     printRunsAndFindings(log, session.coverage());
+    printSpecificationFindings(log, session);  // DeepSeek V4.1 Flash: v0.2.9, TODO.md item 9
     printFixedDisproofs(log, net, session.coverage());  // DeepSeek V4.1 Flash: doku section 46
     printCrashPredictions(log, session.coverage());  // GLM-5.3-Flash
     printHookRuns(log, session.coverage());  // GLM-5.3-Flash

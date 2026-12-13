@@ -481,6 +481,7 @@ struct TstPnml {
         net.places[*net.findPlace("idle")].changeMark = pn::ChangeMark::Modified;
         net.transitions[*net.findTransition("serve")].changeMark = pn::ChangeMark::Added;
         net.targetMarkings[0].changeMark = pn::ChangeMark::Modified;
+        net.transitions[*net.findTransition("serve")].pre[0].changeMark = pn::ChangeMark::Modified;
 
         const std::string doc = pn::toPnml(net);
         T_VERIFY(doc.rfind("<?xml", 0) == 0);
@@ -488,6 +489,7 @@ struct TstPnml {
         T_VERIFY(doc.find("target modified &quot;served&quot;") != std::string::npos);
         T_VERIFY(doc.find("place modified &quot;idle&quot;") != std::string::npos);
         T_VERIFY(doc.find("transition added &quot;serve&quot;") != std::string::npos);
+        T_VERIFY(doc.find("arc modified:") != std::string::npos);
         T_VERIFY(doc.find("target modified &quot;served&quot;") != std::string::npos);
         T_VERIFY(doc.find("bound 3") != std::string::npos);
         T_VERIFY(doc.find("PNML has one initial marking") != std::string::npos);

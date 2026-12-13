@@ -238,23 +238,26 @@ std::string toJsonModel(const Net &net)
 
     JsonValue arcs = JsonValue::array();
     const auto arc = [&](PlaceIndex place, const std::string &transition, bool intoPlace, bool inhibitor,
-                         TokenCount weight) {
+                         const WeightedArc &a) {
         JsonValue o = JsonValue::object();
         o.set("from", JsonValue::string(intoPlace ? transition : net.places[place].id));
         o.set("to", JsonValue::string(intoPlace ? net.places[place].id : transition));
         if (inhibitor)
             o.set("type", JsonValue::string("inhibitor"));
-        if (weight != 1)
-            o.set("weight", JsonValue::number(static_cast<double>(weight)));
+        if (a.weight != 1)
+            o.set("weight", JsonValue::number(static_cast<double>(a.weight)));
+        // DeepSeek V4.1 Flash: an arc's review declaration survives a
+        // write/reload too (v0.2.9, TODO.md item 11).
+        setChangeMark(o, a.changeMark);
         arcs.push(std::move(o));
     };
     for (const Transition &t : net.transitions) {
         for (const WeightedArc &a : t.pre)
-            arc(a.place, t.id, /*intoPlace=*/false, false, a.weight);
+            arc(a.place, t.id, /*intoPlace=*/false, false, a);
         for (const WeightedArc &a : t.post)
-            arc(a.place, t.id, /*intoPlace=*/true, false, a.weight);
+            arc(a.place, t.id, /*intoPlace=*/true, false, a);
         for (const WeightedArc &a : t.inhibit)
-            arc(a.place, t.id, /*intoPlace=*/false, true, a.weight);
+            arc(a.place, t.id, /*intoPlace=*/false, true, a);
     }
     root.set("arcs", std::move(arcs));
 

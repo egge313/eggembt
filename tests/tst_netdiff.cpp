@@ -55,6 +55,16 @@ bool hasChange(const NetDiff &diff, NetChange::Kind kind, const std::string &nam
     return false;
 }
 
+// DeepSeek V4.1 Flash: the declaration check (v0.2.9, TODO.md item 11).
+bool hasAnnotationIssue(const NetDiff &diff, const std::string &element,
+                        const std::string &messagePart)
+{
+    for (const AnnotationIssue &issue : diff.annotationIssues)
+        if (issue.element == element && minitest::contains(issue.message, messagePart))
+            return true;
+    return false;
+}
+
 // DeepSeek V4.1 Flash: the structured sides (v0.2.8, TODO.md item 12).
 bool hasField(const NetDiff &diff, NetChange::Kind kind, const std::string &name,
               const std::string &field, const std::string &from, const std::string &to)
@@ -351,6 +361,103 @@ struct TstNetDiff {
         T_VERIFY(!diff.hasSemanticAnnotationChange());
     }
 
+    // DeepSeek V4.1 Flash: a declaration that agrees with the structural
+    // comparison is accepted silently (v0.2.9, TODO.md item 11). A changed
+    // transition declared modified and a new arc declared added are the
+    // normal review workflow.
+    void consistentDeclarationsPass()
+    {
+        std::string doc = kBase;
+        doc.replace(doc.find("\"label\": \"go\""), std::string("\"label\": \"go\"").size(),
+                    "\"label\": \"go faster\", \"modified\": true");
+        doc.replace(doc.find("{\"from\": \"q\", \"to\": \"u\"}"),
+                    std::string("{\"from\": \"q\", \"to\": \"u\"}").size(),
+                    "{\"from\": \"q\", \"to\": \"t\", \"added\": true},"
+                    " {\"from\": \"q\", \"to\": \"u\"}");
+        const std::optional<Net> changed = load(doc);
+        T_VERIFY(changed.has_value());
+        const NetDiff diff = diffNets(base(), *changed);
+        T_VERIFY(!diff.hasAnnotationIssues());
+        T_COMPARE(diff.annotationIssues.size(), std::size_t(0));
+        T_VERIFY(hasChange(diff, NetChange::Kind::TransitionChanged, "t"));
+    }
+
+    // DeepSeek V4.1 Flash: once the new specification uses declarations, the
+    // comparison checks every place, transition, marking and arc against it
+    // (v0.2.9, TODO.md item 11). The four ordinary mistakes are named
+    // separately, so a review can fix them without reading the diff twice.
+    void inconsistentDeclarationsAreReported()
+    {
+        std::string doc = kBase;
+        doc.replace(doc.find("\"id\": \"p\", \"bound\": 3"),
+                    std::string("\"id\": \"p\", \"bound\": 3").size(),
+                    "\"id\": \"p\", \"bound\": 3, \"modified\": true");
+        doc.replace(doc.find("\"label\": \"go\""), std::string("\"label\": \"go\"").size(),
+                    "\"label\": \"go faster\"");
+        doc.replace(doc.find("{\"from\": \"p\", \"to\": \"t\"}"),
+                    std::string("{\"from\": \"p\", \"to\": \"t\"}").size(),
+                    "{\"from\": \"p\", \"to\": \"t\", \"added\": true},"
+                    " {\"from\": \"q\", \"to\": \"t\"}");
+        const std::optional<Net> changed = load(doc);
+        T_VERIFY(changed.has_value());
+        const NetDiff diff = diffNets(base(), *changed);
+        T_VERIFY(diff.hasAnnotationIssues());
+        T_VERIFY(hasAnnotationIssue(diff, "place p", "declared modified but no change"));
+        T_VERIFY(hasAnnotationIssue(diff, "transition t", "changed but not declared modified"));
+        T_VERIFY(hasAnnotationIssue(diff, "arc p -> t (pre)",
+                                    "declared added but also exists in OLD"));
+        T_VERIFY(hasAnnotationIssue(diff, "arc q -> t (pre)", "new but not declared added"));
+
+        // A new element declared modified and an existing one declared added
+        // are the two remaining contradictions.
+        std::string swapped = kBase;
+        swapped.replace(swapped.find("{\"from\": \"p\", \"to\": \"t\"}"),
+                        std::string("{\"from\": \"p\", \"to\": \"t\"}").size(),
+                        "{\"from\": \"p\", \"to\": \"t\", \"modified\": true},"
+                        " {\"from\": \"q\", \"to\": \"t\", \"modified\": true}");
+        const std::optional<Net> swappedNet = load(swapped);
+        T_VERIFY(swappedNet.has_value());
+        const NetDiff swappedDiff = diffNets(base(), *swappedNet);
+        T_VERIFY(hasAnnotationIssue(swappedDiff, "arc p -> t (pre)",
+                                    "declared modified but no change"));
+        T_VERIFY(hasAnnotationIssue(swappedDiff, "arc q -> t (pre)",
+                                    "new but declared modified; use added"));
+    }
+
+    // DeepSeek V4.1 Flash: arc declarations are matched by place id, not by
+    // the place's position in the array (v0.2.9, TODO.md item 11). Reordering
+    // the places must not pair p->t with q->u and invent a contradiction.
+    void declarationsFollowPlaceIdsWhenPlacesAreReordered()
+    {
+        std::string oldDoc = kBase;
+        const std::string qToU = "{\"from\": \"q\", \"to\": \"u\"}";
+        oldDoc.replace(oldDoc.find(qToU), qToU.size(),
+                       "{\"from\": \"q\", \"to\": \"u\", \"weight\": 2}");
+        std::string newDoc = oldDoc;
+        const std::string places = "\"places\": [{\"id\": \"p\", \"bound\": 3}, {\"id\": \"q\"}]";
+        newDoc.replace(newDoc.find(places), places.size(),
+                       "\"places\": [{\"id\": \"q\"}, {\"id\": \"p\", \"bound\": 3}]");
+        const std::string pToT = "{\"from\": \"p\", \"to\": \"t\"}";
+        newDoc.replace(newDoc.find(pToT), pToT.size(),
+                       "{\"from\": \"p\", \"to\": \"t\", \"weight\": 2, \"modified\": true}");
+        const std::string qToUNew = "{\"from\": \"q\", \"to\": \"u\", \"weight\": 2}";
+        newDoc.replace(newDoc.find(qToUNew), qToUNew.size(),
+                       "{\"from\": \"q\", \"to\": \"u\", \"modified\": true}");
+        newDoc.replace(newDoc.find("\"label\": \"go\""), std::string("\"label\": \"go\"").size(),
+                       "\"label\": \"go faster\", \"modified\": true");
+        newDoc.replace(newDoc.find("{\"id\": \"u\", \"kind\": \"internal\"}"),
+                       std::string("{\"id\": \"u\", \"kind\": \"internal\"}").size(),
+                       "{\"id\": \"u\", \"kind\": \"internal\", \"modified\": true}");
+        const std::optional<Net> oldNet = load(oldDoc);
+        const std::optional<Net> newNet = load(newDoc);
+        T_VERIFY(oldNet.has_value());
+        T_VERIFY(newNet.has_value());
+        const NetDiff diff = diffNets(*oldNet, *newNet);
+        T_VERIFY(!diff.hasAnnotationIssues());
+        T_VERIFY(hasChange(diff, NetChange::Kind::TransitionChanged, "t"));
+        T_VERIFY(hasChange(diff, NetChange::Kind::TransitionChanged, "u"));
+    }
+
     void changeKindNamesAreMachineReadable()
     {
         T_COMPARE(std::string(toString(NetChange::Kind::PlaceAdded)), std::string("place_added"));
@@ -380,6 +487,9 @@ int main()
     T_RUN(TstNetDiff, strategyChangeIsReportedAndCompatible);
     T_RUN(TstNetDiff, localWaitChangeIsReportedAndCompatible);  // DeepSeek V4.1 Flash
     T_RUN(TstNetDiff, frontierDepositChangeIsReportedAndCompatible);  // DeepSeek V4.1 Flash
+    T_RUN(TstNetDiff, consistentDeclarationsPass);  // DeepSeek V4.1 Flash
+    T_RUN(TstNetDiff, inconsistentDeclarationsAreReported);  // DeepSeek V4.1 Flash
+    T_RUN(TstNetDiff, declarationsFollowPlaceIdsWhenPlacesAreReordered);  // DeepSeek V4.1 Flash
     T_RUN(TstNetDiff, changeKindNamesAreMachineReadable);
     return T_SUMMARY();
 }

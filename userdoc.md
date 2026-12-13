@@ -14,7 +14,7 @@ and its C++ SUT agent created by Copilot. In some cases DeepSeek
 debugged and fixed those tests.
 
 All of the work is based on Egge's ideas and prompts, though. The software, its tests,
-and documentation have been reviewed by Egge.
+and documentation have been reviewed in parts corrected by Egge.
 
 The first version of this manual was written on 17 November 2026.
 
@@ -79,7 +79,7 @@ system at all.
 It should be noted that eggembt does not address data at all. However,
 it is possible to invoke data oriented tests via the command hooks
 (§9). For this reason eggembt is best applied in the testing of
-systems with concurrency or whenever the logical branching of system
+systems with concurrency or whenever the logical branching of the system
 needs to be examined.
 
 ---
@@ -202,13 +202,18 @@ what is worth noting:
   "avoid"}` and, optionally, `"frontier_deposit": N` (0–1000) as the default
   for `--unexplored-attraction`. It is advice, not part of the system; the
   command line can override each part (§8.5).
-- **Change declarations** — a place, a transition, or a named marking can
-  carry `"added": true` or `"modified": true` in a new specification version.
-  The two keys are mutually exclusive. They are metadata: they change no
-  token game, no coverage, and no graph fingerprint, but `diff` reports them
-  on the element, including an annotation that changed from nothing to
-  `added`/`modified` or between the two (§8.9). They are useful when a
-  reviewed specification is diffed against the one the tester already has.
+- **Change declarations** — a place, a transition, an arc, or a named
+  marking can carry `"added": true` or `"modified": true` in a new
+  specification version. The two keys are mutually exclusive. They are
+  metadata: they change no token game, no coverage, and no graph
+  fingerprint, but `diff` reports them on the element, including an
+  annotation that changed from nothing to `added`/`modified` or between the
+  two (§8.9). When the new specification uses any declaration, `diff` also
+  checks every place, transition, arc, and named marking against the
+  structural comparison: an unchanged element declared `modified`, a
+  changed element with no declaration, a new element declared `modified`,
+  and an existing element declared `added` are named under
+  `Annotation check`.
 - **Specification and SUT metadata** — root-level strings `"spec_version"`
   and `"sut_version"` name the revision the model belongs to and the product
   it was written for. Both are free-form (`"1.4"`, `"2026-11-28"`,
@@ -453,6 +458,17 @@ the graph is **truncated** — the tool marks which parts are incomplete and
 never reports a finding from an incomplete part, so truncation costs
 completeness, not correctness.
 
+The coverage block says which graph its percentages describe. The graph is
+**complete** only when every known state was expanded, no successor was cut
+by the state limit, and no bound violation dropped a firing. Otherwise the
+line is **partial** and counts the open (known but not expanded) states, the
+incomplete states, and the bound violations; the percentages are then of
+the known part, not of the model. A campaign can honestly say coverage
+complete over a truncated graph, because the two statements answer
+different questions (§10.1). The JSON `coverage.graph` carries the same
+four facts: `complete`, `states_open`, `states_incomplete`, and
+`bound_violations`.
+
 ---
 
 ## 4. Trace, run, campaign, round
@@ -562,9 +578,10 @@ the model or declare the markings that express your intent.
 ### 6.2 Error markings — `error_reached`
 
 The SUT arrives at a situation the model declares forbidden (`markings.error`
-or, matching it, a state the marking covers). The run fails there, the
-outcome is `error_reached`, and the detail names the marking — e.g. the
-elevator's `jammed`, or the ATM's `card-swallowed`. Per marking you choose
+or, matching it, a state the marking covers). If the run is still there when
+it stops, the outcome is `error_reached`, and the detail names the marking —
+e.g. the elevator's `jammed`, or the ATM's `card-swallowed`. Per marking you
+choose
 (§2.3): how it matches (`exact`/`covers`), its policy (`until_covered` — an
 error until covered `target_hits` times — or `once` — an error every time),
 and whether reaching it collects a **post-mortem**: a `snapshot` (the agent
@@ -579,13 +596,22 @@ policy says it is covered, it becomes a **satisfied target** and its states
 are forbidden; by default the suggester then refuses to enter them again
 (§8.5 shows the `--satisfied-target-policy` relaxation).
 
+A run can pass through an error and leave it again. The first certain
+arrival is still recorded as the run's **first error** — its site (marking
+or transition) and step — and if the run later ends elsewhere, its outcome
+follows that ending. The console names the site under **First errors**, and
+`report --trace-to-error` prints the steps up to it, or the whole run when
+it reached none (§10.1, §10.5). The run log and the JSON reports keep the
+same record (§10.7).
+
 ### 6.3 Error transitions
 
 The same idea one level smaller: a single transition can be forbidden
 (`"error": true` on the transition, optionally with `"crash_dump"`). It is
 caught when the step is *certainly* taken, exactly like an error marking;
-the detail names the transition. (A `policy` key on a transition currently
-has no effect and draws a warning.)
+the detail names the transition, and the first-error record and views cover
+it too. (A `policy` key on a transition currently has no effect and draws a
+warning.)
 
 ### 6.4 Deviations — `deviation`
 
@@ -807,10 +833,11 @@ consequences through the strongly connected components of the graph.
 The outcome `quiescence` is the narrow overlap of the first two: the SUT is
 silent *and* every marking the tool can still believe is an ordinary
 deadlock. The outcome `livelock` is the fourth, measured against a timeout.
-The static findings appear in `check` and `explore`, not as run outcomes.
-Calling the run-time outcome quiescence matters because the observation is
-weaker than the name: only the model's agreement lets the tool narrow the
-belief to dead ends.
+The static findings appear in `check` and `explore`, and after a campaign
+in the **Specification findings** block; they are not run outcomes. Calling
+the run-time outcome quiescence matters because the observation is weaker
+than the name: only the model's agreement lets the tool narrow the belief
+to dead ends.
 
 **Specification deadlock.** A specification deadlock is a reachable marking
 of kind `Normal` in which no transition is enabled. "Normal" is the technical
@@ -827,6 +854,16 @@ touched. A static finding is model advice, not a run failure: `check`
 returns 0. The campaign turns **all** deadlocks of the graph into **one**
 target, because a dump and a restart are expensive whichever dead end is
 reached.
+
+A deadlock in the specification need not occur in the SUT. The finding is a
+fact about the model, so it is reported either way: the campaign's
+**Specification findings** block gives the number of graph states, how many
+times the SUT definitely reached the target, the required visits, and the
+target phase. Zero hits still means `seeking`, not "no deadlock": the SUT
+simply has not taken that path. A certain terminal cycle is listed the same
+way, with its own hits and phase. The JSON `specification_findings` carries
+the same numbers; if the model was not analyzed or its graph is incomplete,
+the block says so.
 `--deadlock-policy` defaults to `once`: the campaign steers into a deadlock
 once to confirm the SUT can reach it, then marks its states forbidden and
 plans around it (§8.5). Only if the SUT is quiescent exactly in such an
@@ -1392,7 +1429,7 @@ install it — prerequisites, `cmake --install`, platform notes, troubleshooting
 ### 8.1 The commands
 
 ```
-eggembt v0.2.8 - model-based testing with Petri-net specifications
+eggembt v0.2.9 - model-based testing with Petri-net specifications
 
 Usage: eggembt <command> [options]
 
@@ -1771,6 +1808,7 @@ Inspection (`report` only; §10.5):
 | `--attempt N` | replay only attempt N of the run log; N counts from the oldest (§8.3) |
 | `--runs` | print every run's recorded steps (a long run keeps its last 20) |
 | `--trace N` | print run N's recorded steps in full; N counts from 1 |
+| `--trace-to-error` | print each run to its first error, else all steps |
 | `--campaign-log FILE` | add the campaign-log view (§8.8) below the replay; with no `--log`, show only the diary |
 | `--since DATE`, `--until DATE` | with `--transitions`, keep the attempts whose session line started in the window; DATE is `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SS` in UTC (§10.5) |
 | `--dot FILE` | write the reachability graph for Graphviz, coloured by the coverage reached |
@@ -2132,7 +2170,7 @@ number that starts again. The run verdict is the manager's word:
 fault, and crash counts, the wall-clock time, and the coverage figures.
 
 ```
-{"type":"header","format":"eggembt-log","version":1,"campaign":1,"tool":"v0.2.8","time":"2026-12-07T06:15:00Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'","notes":["Test Manager: Phase 7 complete."]}
+{"type":"header","format":"eggembt-log","version":1,"campaign":1,"tool":"v0.2.9","time":"2026-12-07T06:15:00Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'","notes":["Test Manager: Phase 7 complete."]}
 {"type":"run","campaign":1,"time":"2026-12-07T06:15:00Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","run":1,"outcome":"completed","verdict":"pass","detail":"good target marking 'done': the campaign ends here","events":1,"inputs":1,"dumps":0,"new_states":2,"new_edges":1,"duration_ms":20.483062,"budget_reached":false,"coverage_done":false,"stuck":false,"errors_reached":[],"milestones_reached":[],"fixed_disproved":[],"good_target":"done","notes":[],"command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'"}
 {"type":"campaign","campaign":1,"time":"2026-12-07T06:15:00Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","complete":true,"verdict":"complete","stop_reason":"the good target marking 'done' was reached","runs":1,"faults":0,"crashes":0,"fixed_disproved_count":0,"wall_ms":20.624148,"coverage":{"states_known":2,"states_covered":2,"edges_known":1,"edges_covered":1,"transitions_total":1,"transitions_covered":1,"places_total":2,"places_covered":2},"warnings":[],"notes":["Test Manager: Phase 7 complete."],"command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'"}
 ```
@@ -2178,8 +2216,8 @@ yields.
 
 When the specification changes, the first question is what changed; the
 second is whether the old pheromone is still meaningful. `eggembt diff OLD NEW
-[--json FILE] [--strict] [--require-identical] [--no-color]` answers the first
-without running anything.
+[--json FILE] [--strict] [--require-identical] [--strict-annotations]
+[--no-color]` answers the first without running anything.
 
 The comparison walks both nets by identifier, so declaration order is
 irrelevant, and reports every added, removed, or changed place, transition,
@@ -2202,7 +2240,8 @@ Specification comparison
 
 Differences are a result, not a failure: the exit code is 0. `--json FILE`
 writes the two sides, the fingerprints, `graph_compatible`, `identical`,
-`semantic_review_required`, the list of changes and per-kind counts. Each
+`semantic_review_required`, `annotations_consistent`, `annotation_issues`,
+the list of changes and per-kind counts. Each
 changed object also carries every compared aspect as a pair of fields beside
 `detail`: `from_annotation` and `to_annotation`, `from_match` and
 `to_match`, `from_label` and `to_label`, and so on. The field name is the
@@ -2215,6 +2254,9 @@ exit code 1, which is what a CI job wants when an unreviewed specification
 edit must not pass: a difference is then a rejected input, but not a failed
 comparison. Identical files exit 0, and a load or write error stays 2 with or
 without the switch, so the three outcomes remain distinguishable.
+`--strict-annotations` is the other CI gate: it exits 1 when a change
+declaration contradicts the comparison (below), while the comparison and
+the rest of the output stay an ordinary result.
 
 The change declarations of §2.3 are ordinary diff details, not structural
 changes:
@@ -2222,14 +2264,35 @@ changes:
 ```
   ~ place s0: annotation none -> modified
   ~ transition go: annotation none -> added
+  ~ arc go -> s1 (post): annotation none -> added
   ~ marking done: target; match exact -> incomplete
 ```
 
-The first two lines report `"modified": true` and `"added": true` on the new
-elements. The third line reports the incomplete match mode; the graph hash
+These lines report `"modified": true` and `"added": true` on the new
+elements. The marking line reports the incomplete match mode; the graph hash
 does not move for any of them, because none changes the token game. A
 declaration on a newly added element is shown on its `+` line (`declared
-added`), and a declaration that disappears is reported the same way.
+added`), and a declaration that disappears is reported the same way. Arcs
+accept the same two keys as the other elements.
+
+When the new specification uses a declaration at all, the comparison checks
+every place, transition, arc, and named marking against the structural
+result: an unchanged element declared `modified`, a changed element with no
+declaration, a new element declared `modified`, and an existing element
+declared `added` are contradictions. A model with no declarations keeps the
+old quiet behaviour, so an old specification is not nagged into adding
+metadata. The console prints the contradictions under `Annotation check`:
+
+```
+Annotation check  1 declaration(s) do not match the comparison
+  arc go -> s1 (post): declared modified but no change
+```
+
+The JSON sets `"annotations_consistent": false` and lists
+`annotation_issues`, each `{element, message}`. `--strict-annotations` turns
+this block into exit code 1; without it the diff still exits 0. That gate is
+for a CI job that wants a reviewed declaration on every change, not for the
+comparison itself.
 
 A label, kind, or annotation change can be structurally compatible and still
 change what the SUT means. The fingerprint hashes structure, not meaning, so
@@ -2421,6 +2484,7 @@ Coverage
   places       4 of 4  (100%)
   states       4 of 4 known  (100%)
   edges        6 of 6 known  (100%)
+  graph        complete: the percentages describe the full reachability graph
 
 Runs  1 recorded  (1 completed)
 
@@ -2454,10 +2518,29 @@ Time  campaign 25.5 ms, mean run 25.4 ms (longest 25.4 ms), 313.7 events/s
   prints the same form on a `Run` line.
 - **Coverage** counts transitions/places exactly, and states/edges as
   *known* (the graph may still be growing, §3.3). Uncovered transitions are
-  listed under "Transitions not definitely covered". With at least two runs,
-  a **Coverage at equal run counts** table follows: the cumulative first
-  visits at runs 1, 10, 25, 50, 100, 250, 500, and 1000, plus the final run.
-  It separates "more coverage per run" from "more runs per minute".
+  listed under "Transitions not definitely covered". The **graph** line
+  says whether those percentages describe the full reachability graph or
+  only its known part; a partial line counts open (not expanded) states,
+  incomplete states, and bound violations, and warns that the percentages
+  are of the known part (§3.3). With at least two runs, a **Coverage at
+  equal run counts** table follows: the cumulative first visits at runs 1,
+  10, 25, 50, 100, 250, 500, and 1000, plus the final run. It separates
+  "more coverage per run" from "more runs per minute".
+- **First errors** — a run may pass through an error marking or transition
+  and continue. The block names every such run, its site, and the step
+  where the first certain arrival happened; the outcome can be ordinary
+  (`completed`) and still carry a found error (§6.2); `report --trace-to-error`
+  cuts at those steps.
+- **Specification findings** — after the runs, every deadlock and certain
+  terminal cycle of the model is listed with the number of graph states,
+  how many times the SUT definitely reached it, and its target phase
+  (`seeking` or `satisfied`, with the required visits). A deadlock with 0
+  hits is still a specification finding; the SUT has just not taken that
+  path (§6.1, §6.12). A graph that was not analyzed or is incomplete says
+  so here. A replayed report uses the current default target policies,
+  because the run log records the runs, not the campaign's
+  `--deadlock-policy` and `--livelock-policy`; the hit counts are recorded
+  facts and do not depend on the policy.
 - **Crashes by kind** groups the campaign's spontaneous SUT deaths by the
   structured `crash_kind` an agent reports (§6.7): one row per kind with its
   run count and first and last run. A death without a kind is
@@ -2483,9 +2566,12 @@ Time  campaign 25.5 ms, mean run 25.4 ms (longest 25.4 ms), 313.7 events/s
   (§6.7).
 - **Command hooks** — when the model declares `command` hooks and a run
   executed one, a table of the executions follows the run lines (§9).
-- **Traces** — with `report --runs` or `--trace N`, the recorded steps follow
-  the post-mortems: one `run N outcome start > step > step` line per run,
-  oldest first; with `--trace N`, an event's note follows its run (§10.5).
+- **Traces** — with `report --runs`, `--trace N`, or `--trace-to-error`, the
+  recorded steps follow the post-mortems: one `run N outcome start > step >
+  step` line per run, oldest first; with `--trace N`, an event's note
+  follows its run, and a full trace inserts `[error: ...]` at the first
+  error. `--trace-to-error` cuts the chain there or prints the whole run
+  when it reached none (§10.5).
 - **Time** is the wall-clock goodness criterion: total, mean, longest run,
   events per second — this is what tells seeds apart. Every duration is shown
   in milliseconds, with precision growing as the value shrinks (`0.421 ms`,
@@ -2503,7 +2589,7 @@ Time  campaign 25.5 ms, mean run 25.4 ms (longest 25.4 ms), 313.7 events/s
 `livelock_policy`, `satisfied_target_policy`, `dump_on_deviation`, `dump_on_quiescence`,
 `dump_on_livelock`, `tsuffix`, `unexplored_attraction`, `restored_pheromones`,
 `merge_channels`, `crash_level`, `crash_attempts`, `crash_predictions`,
-`crash_kinds`, `coverage_curve`, `hook_timeout`,
+`crash_kinds`, `coverage_curve`, `specification_findings`, `hook_timeout`,
 `hook_runs`, `strategy`, `evaporate_between_runs`, `evaporation_attract`,
 `evaporation_repel`, `evaporate_restored_pheromones`, `time_budget_ms`, `hunt_rare`,
 `rare_transitions`, `transition_quiescence`, `overlap`, `time`, `notes`, and,
@@ -2554,6 +2640,18 @@ always present too: the synchronous bound `hook_timeout`, and `hook_runs`
 with, per run that executed one, its hook records. With
 `--coverage-elements` the `coverage` object also carries `states[]` and
 `edges[]`, one object per known element (§10.5).
+
+The `coverage` object always carries `graph`, the shape of the reachability
+graph behind the percentages: `{complete, states_open, states_incomplete,
+bound_violations}` (§3.3, §10.1). `specification_findings` is always present
+too: `analyzed`, `graph_complete`, `deadlocks` (`null`, or `{states, hits,
+target, phase}`), and `livelocks`, an array of `{states, hits, target, phase,
+marking}` (§6.1, §6.12). Every run object in a run or campaign JSON carries
+`first_error`, either `null` or `{kind, name, step}`, with `kind` `marking`
+or `transition`. A run-log line omits the key when there was none. The
+`report --json` view of a replayed log additionally has a top-level
+`first_errors` array of the same objects with a 1-based `run` field, so a
+script can select the trace to cut (§6.2, §10.5).
 
 ### 10.3 Backtraces — the textual report
 
@@ -2618,6 +2716,13 @@ parentheses. The steps come from the log, so an event run shows its events
 instead of a path. Asking for a run the log does not have prints
 `the log has 4 run(s), no run 99` and is not an error.
 
+`report --trace-to-error` prints the chain up to and including each run's
+first error, or the whole run when it reached none; with `--trace N` it
+applies to that run alone. A full `--trace N` marks the same moment in the
+chain as `[error: marking 'bad']`, so the reader sees both the site and the
+continuation. The site comes from the log's `first_error`, which survives a
+replay even when the run ended `completed` (§6.2, §10.7).
+
 An event may carry a **note**, free text the agent attached to it. The gdb
 agent puts the stdout and stderr of its breakpoint commands there (§8.2), so
 the evidence behind an observation stays beside that observation in the run
@@ -2632,11 +2737,12 @@ ignores it for tracking and replay; the file and MariaDB backends store the
 same bounded form.
 
 `report --json FILE` writes `runs_replayed`, `attempt`, `attempts`,
-`quiescence_checks`, `coverage`, `crash_kinds`, `coverage_curve` and
-`fixed_disproved`: the fixed claims the recorded spontaneous crashes
-refuted, with each run, transition, claim, and attribution (§6.7). The
-console report rebuilt from a log prints the same crash-kind and equal-run
-tables as a live campaign.
+`quiescence_checks`, `coverage`, `crash_kinds`, `coverage_curve`,
+`first_errors`, `specification_findings` and `fixed_disproved`: the fixed
+claims the recorded spontaneous crashes refuted, with each run, transition,
+claim, and attribution (§6.7). The console report rebuilt from a log prints
+the same crash-kind, equal-run, first-error, and specification-finding
+views as a live campaign.
 
 **Coverage per element.** `run --coverage-elements --json FILE` or
 `report --coverage-elements --json FILE` add two arrays to the report:
@@ -2813,15 +2919,16 @@ concatenated file starts a new attempt at each header. A database password
 inside a recorded command line is replaced by `***` on writing and on
 reading, so neither an old nor a new log can leak one. A run is one entry with
 its initial marking, outcome, detail, crash attribution and kind, timestamp,
-event and input counts, the ordered steps and events, and the per-visit
-timing. Because the steps are there, the log can be replayed and the colony
-rebuilt. From it:
+event and input counts, the ordered steps and events, the per-visit timing,
+and `first_error` when the run reached an error. Because the steps are there,
+the log can be replayed and the colony rebuilt. From it:
 
 - `report MODEL --log FILE` prints the coverage, outcomes, crash
   predictions, fixed claims, hook records, and the timing table; with more
   than one attempt it names them all, and `--attempt N` replays only one.
 - `report --runs` or `--trace N` prints the recorded steps of every run or
-  of one run in full; an event's note travels with it.
+  of one run in full; an event's note travels with it, and
+  `--trace-to-error` cuts at the first error.
 - `report --json FILE` writes the same figures for scripts;
   `--coverage-elements` adds every covered state and edge with its hit
   counts, and `fixed_disproved` names the claims a crash refuted.
@@ -2967,8 +3074,8 @@ any time; a campaign-log entry cannot, because the diary also carries
 
 ## 12. The limits of the approach
 
-The tool is a heuristic tester, and every heuristic has a shape of problem it
-does not fit. This chapter collects the limits that were measured or
+The tool is a heuristic tester, and for every heuristic there is a certain kind problem
+where the heuristic is not a good fit. This chapter collects the limits that were measured or
 reasoned through while building it, so a user can recognise them instead of
 blaming the model. The pheromone's failure modes are the first four; the
 last ones concern the graph, the model's time, and the strategy.
@@ -3145,7 +3252,7 @@ The strategy options are deliberately a trade, not a free lunch.
 `--goal-priority targets` can starve coverage of fresh behaviour (the fresh
 edge keeps losing to the target); `--goal-priority coverage` can postpone a
 sought error indefinitely on a large model; `--error-priority seek` accepts
-crashes and dumps that cost wall-clock time, and `--error-priority avoid`
+crashes and dumps, which will cost wall-clock time, and `--error-priority avoid`
 may keep the campaign away from the very error it was asked to reproduce.
 The wall-clock budget then truncates the campaign wherever it happens to
 be — before the target, if the target was late. None of these is a bug;
@@ -3708,7 +3815,7 @@ kind of fact likely and the second kind honest.
 ### 14.8 What not to tune
 
 - **Do not tune a finding away.** A deviation, a quiescence, or a crash is
-  the oracle speaking; changing a rate until it disappears changes what was
+  the oracle speaking; changing a rate until it disappears changes what was being
   tested.
 - **Do not lower the oracle timeouts for speed.** A false quiescence is a
   false pass (§6.5, §8.5).

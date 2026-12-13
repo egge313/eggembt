@@ -64,14 +64,31 @@ struct NetChange {
 // "place_added", "transition_changed", ... for machine-readable output.
 const char *toString(NetChange::Kind kind);
 
+// DeepSeek V4.1 Flash: a change declaration that contradicts the structural
+// comparison (v0.2.9, TODO.md item 11). The declarations are review metadata;
+// `diff` can see whether the element really changed, so it checks the two
+// stories against each other.
+struct AnnotationIssue {
+    std::string element;  // "place p", "arc p -> t (pre)", ...
+    std::string message;
+};
+
 struct NetDiff {
     std::string oldName, newName;
     std::string oldSpecVersion, newSpecVersion;
     std::string oldSutVersion, newSutVersion;
     std::string oldFingerprint, newFingerprint;
     std::vector<NetChange> changes;
+    // DeepSeek V4.1 Flash: declarations that do not match the comparison
+    // (v0.2.9, TODO.md item 11). Empty when no element uses declarations, so
+    // an ordinary diff stays quiet.
+    std::vector<AnnotationIssue> annotationIssues;
 
     bool identical() const { return changes.empty(); }
+
+    // At least one "added"/"modified" declaration exists and contradicts the
+    // structural comparison. `--strict-annotations` turns this into exit 1.
+    bool hasAnnotationIssues() const { return !annotationIssues.empty(); }
 
     // The reachability graph is unchanged: labels, kinds, target/error
     // annotations, the strategy and the metadata may differ, but every edge

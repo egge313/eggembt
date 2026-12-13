@@ -262,6 +262,9 @@ static void testCoverageMergesRuns()
     CHECK(s.edgesKnown == 7 && s.edgesCovered == 4);
     CHECK(s.transitionsTotal == 7 && s.transitionsCovered == 4);
     CHECK(s.placesTotal == 6 && s.placesCovered == 4);  // closed, opening, open, closing
+    // DeepSeek V4.1 Flash: the graph-shape fields (v0.2.9, TODO.md item 8).
+    CHECK(s.graphComplete && s.statesOpen == 0 && s.statesIncomplete == 0);
+    CHECK(s.boundViolations == 0);
 
     // --- run 1: ends in the error marking -------------------------------------
     db.beginRun(start, "jam");
@@ -317,6 +320,17 @@ static void testCoverageMergesRuns()
     // Three runs shared the prefix open_cmd, opened, close_cmd:
     // root + initial + 3 shared steps + closed_ev + jam.
     CHECK(db.traceTree().size() == 7);
+
+    // The first error site is kept once per run; a later site does not
+    // overwrite it (v0.2.9, TODO.md item 7).
+    const RunId r3 = db.beginRun(start, "first-error");
+    CHECK(r3 == 3);
+    db.recordFirstError(ErrorSiteKind::Marking, "jammed", 4);
+    db.recordFirstError(ErrorSiteKind::Transition, "closed_ev", 5);
+    CHECK(db.run(r3).firstError.kind == ErrorSiteKind::Marking);
+    CHECK(db.run(r3).firstError.name == "jammed");
+    CHECK(db.run(r3).firstError.stepIndex == 4);
+    db.endRun(RunOutcome::ErrorReached, "jammed");
 }
 
 static void testStepRejectsForeignEdges()

@@ -1405,3 +1405,86 @@ round trip, the slow-test label, and the TeX command note -- remain open.
 Egge's review, commit, and push are the only steps left for this round; the
 tracked changes are staged, and the untracked backup files, the lock file,
 `publication/svg-inkscape/`, and `temp/` are not.
+
+
+## Follow-up: v0.2.9 closes three suggestions and five TODO items
+
+The `v0.2.9` round selected the arc-declaration suggestion, the
+declaration-check open question, and the TeX build suggestion, and it
+answered `TODO.md` items 7, 8, 9, and 10.
+
+- **Arc change declarations.** Arcs accept the same `"added"` and
+  `"modified"` metadata as places, transitions, and named markings. The
+  loader validates the two keys, the JSON writer keeps them, the PNML
+  writer records them as comments, and `diff` reports them on the arc.
+- **Declaration validation.** When the new specification uses any
+  declaration, `diff` checks every place, transition, arc, and marking
+  against the structural result. The console prints an **Annotation
+  check**, the JSON sets `annotations_consistent` and
+  `annotation_issues`, and `--strict-annotations` makes a contradiction
+  exit 1 for CI. The comparison itself still exits 0.
+- **Reproducible publication build.** `publication/build.sh` is the
+  documented entry point. It builds in the required order, refuses an
+  overfull box, and `--check` builds in a temporary directory, reads the
+  version from `src/Version.h`, and verifies it in the PDF. CTest runs
+  the check and skips it with 77 when TeX Live is absent.
+
+### The TODO items
+
+`TODO.md` item 7 asked whether testing can continue after an error and
+whether the trace to the error can still be printed. A run may now pass
+through an error marking or transition and continue. The first certain
+site is recorded as `{kind, name, step}` in the run record, the run log,
+and the run/campaign JSON; `report --trace-to-error` cuts at it, and a
+full `--trace N` marks the same moment in the chain. The console names
+the site under **First errors**, and a `completed` run can still carry a
+found error.
+
+Item 8 asked for the covered percentage of the full RG and of the
+partial RG, including the open markings. The coverage block now says
+whether its percentages describe a complete graph or the known part,
+and a partial graph counts open (not expanded) states, incomplete
+states, and bound violations. The same four facts are
+`coverage.graph` in JSON: `complete`, `states_open`,
+`states_incomplete`, and `bound_violations`. `report` analyzes the model
+before replaying, so a finite model is reported as complete.
+
+Item 9 asked what happens to a specification deadlock or terminal cycle
+the SUT never visits. Both are specification findings, so both are
+reported with their graph state count, definite SUT hits, required
+visits, and target phase. A deadlock with zero hits is still `seeking`,
+not absent. The JSON key is `specification_findings`, with
+`analyzed` and `graph_complete` beside the findings. A replayed report
+uses the current default target policies because the run log does not
+record the campaign's deadlock/livelock policy; the hit counts are
+unaffected.
+
+Item 10 asked where "phase policy veto" and "hard veto" are explained.
+The publication now defines a phase policy (`veto`, `penalise`, or
+`ignore`, chosen with `--satisfied-target-policy`), the phase veto, and
+its synonym the hard veto in the target section. The later suggester
+remark points back to that definition instead of introducing the term
+again.
+
+### Tests and documentation
+
+The unit suite adds the graph-shape fields and first-error retention in
+`tst_coverage`, the first-error JSON round trip in `tst_runlogio`, the
+declaration checks in `tst_netdiff` (including reordered places), the
+arc marks in `tst_jsonnetloader`, the PNML comment in `tst_pnml`, and
+the first-error and graph-summary views in `tst_session`. The CLI test
+now has 71 scenarios. The full CTest run passed 22 of 22.
+
+The manual and the publication carry the new options, views, fields,
+and caveats. The PDF was rebuilt on 13 December 2026 for version
+`v0.2.9`; it is 60 pages with no overfull boxes, and Appendix II is
+byte-for-byte identical to the committed version.
+
+### What remains
+
+The PNML mixed-version round-trip test and the slow-test label from the
+list above remain open, as do the broader validation questions that
+need a policy decision. Egge's review, commit, and push are the only
+steps left for this round; the tracked changes are staged, and the
+untracked backup files, the lock file, `publication/svg-inkscape/`, and
+`temp/` are not.

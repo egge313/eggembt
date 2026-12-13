@@ -301,6 +301,14 @@ add_test(NAME cli_test
     COMMAND ${CMAKE_COMMAND} -E env ${EGGEMBT_CLI_ENV}
         sh ${CMAKE_CURRENT_SOURCE_DIR}/cli_test.sh)
 
+# DeepSeek V4.1 Flash: the publication build check (v0.2.9, TODO.md item 11).
+# The script builds the paper in a temporary directory, checks that the PDF
+# names the version in src/Version.h, and fails on an overfull box. A machine
+# without TeX Live skips it with exit code 77, like the MariaDB and gdb tests.
+add_test(NAME publication_build
+    COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/publication/build.sh --check)
+set_tests_properties(publication_build PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
+
 # DeepSeek V4.1 Flash: the MariaDB backend test starts a private server in a
 # temporary directory (v0.1.2 item 3). It is registered only when the client
 # library and the server tools are all present, so a normal build without a

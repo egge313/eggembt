@@ -2,7 +2,7 @@
 
 Egge stores and communicates his thoughts via this file.
 
-2026-12-10
+2026-12-11
 
 [Rewritten. The new text applies and overrides the old one.]
 
@@ -18,7 +18,11 @@ eggembt parameters to the form "\texttt{-{}-evaporation-attract}". You
 should follow the same convention. This way the double hyphen is not
 converted into a n-hyphen.
 
-4. Standing order: No referring to versions of eggembt in the publication.
+4. Standing order: 
+Below the title of the publication, the current
+version number will be given. (Moved below the email address.) No
+other references to version numbers in the publication, though, other
+than the static one in Appendix II. (Note to self: need to combine §4 and §7.)
 
 5. Standing order: "too" at the end of a sentence requires a preceding ", ".
 
@@ -26,31 +30,70 @@ converted into a n-hyphen.
 a copy of the task in the journal. As TODO.md is edited for all new
 git branches, no history is saved.
 
+
 ## Today's tasks
 
-6. The campaign-log view for `report`.
+7. Upon reaching an error (transition or marking), is it possible to
+continue testing? It should be. However, we need to be able to print
+the trace to the error afterwards. Perhaps a new feature.
 
-7. The stored-note size policy.
+8. In reports, also show the percentage of the RG covered, if the RG
+has been completely generated. Also show the percentage of the partial
+RG (and naturally the number of unresolved/open markings).
 
-8. The MariaDB schema migration story.
+9. What happens in the following? There is a deadlock in the
+specification but it does not occur in the SUT. Is this reported and
+how? Equally well, there is a strongly connected component but it is
+never traversed in the SUT. Is it reported and how?
 
-## Added before doing git commit & push
+10. In the publication, "phase policy veto" is mentioned but is it
+defined or explained anywhere? At least it comes out of the blue the
+first time. "Hard veto", too, needs some explaining. In some cases, it is stylistically better to
 
-9. Just checking: In a campaign, are the markings and edges stored?
-Are they in the database, too? Can they be used in the next campaign,
-even if the specification has changed? If the specification has
-changed, some of the markings and edges would not be realizable but
-most of the old RG could be useful. This might be a cause for a
-feature, especially with pruning feature.
+11. Select three new tasks from your own favourite suggestions.
 
-10. Can a log created with pairing (T-suffixes) be used as a baseline
-for a vanilla run/campaign (which has no T-suffixes)? How about vice
-versa? Make this a feature?
+## A longterm task
 
-11. Yet another termination class: Usage cap, meaning runtime, number of markings, etc.
+12. Using the long-running test for a huge state space, do a daily
+campaign with the following objective: Try to reach full coverage with
+a daily effort of, say, max 5000 markings under a wall-clock cap. The
+next day you will continue with today's pheromones and markings. My
+hypothesis is that after a while the advance is going to be slow. IMHO
+we may need to find a way to run eggembt as quickly as possible to the
+unresolved markings first (this is a candidate for a new feature,
+something like --expansionist), and only then resume to normal
+vanilla/T-suffix order of things. Describe the longterm task test
+setup verbatim. Report daily about the findings and progress.
 
-12. Standing order: Below the title of the publication, the current
-version number will be given. No other references to version numbers
-in the publication, though.
+## More tasks
+
+13. Regarding "report --dot FILE", a better wording for
+"The drawing" would "Visualization". To be fixed in the publication
+and userdoc.md.
+
+14. Regarding "The edge channel saturates, and a sought target
+outshouts it". This is something we have to put some signifant effort
+on. (1) Can we change the weight on sought targets, so that for some
+particular instance of the problem, we would overcome it? (2) Can we
+recognize the problem programmatically, especially with a new command
+line feature? Something like "--edge-channel-saturation-detection T1
+T2 T3". This is definitely worth a section in the publication, even if
+it could not be solved." -- Thank you, AI, this was a good find.
+
+15. New feature: P-tail, short for "predecessor tail". Goes under
+--ptail <N>, where the default is 3. Instead calculating the T-suffix
+using all of the trace, we only use N previous transitions on the
+trace. This should solve the T-suffix problem of considering any
+difference in the trace as distinctive, which make life harder for
+pheromones. Question: Is there any case where T-suffix is more
+beneficial than P-tail?  IMHO --ptail and --tsuffix are mutually
+exclusive.
+
+16. Suppose we have a large part of the RG explored, and we are only
+interested in what happens in the unexplored frontier. One of the
+options is to make one of the frontier markings a priority target and
+label the trace to it as milestones. If need be, mark the transitions
+on the trace to the frontier as prelude. Create a test for this and
+document your findings in the user manual.
 
 

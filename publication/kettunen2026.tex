@@ -64,11 +64,11 @@
 \title{\textbf{Ant Colony Optimization for Coverage in Model-Based Testing}}
 \author{Esa Kettunen \\
         The \texttt{eggembt} Project \\
-        Version v0.2.8 \\
+        Version v0.2.9 \\
         \texttt{esa.kettunen@gmx.com}
        }
   
-\date{Draft of 11 December 2026}
+\date{Draft of 13 December 2026}
 
 \begin{document}
 
@@ -419,7 +419,7 @@ the two are opposite claims about the same bug, and the loader refuses a
 specification that asserts both.
 
 A second family of annotations describes the specification's own evolution.
-A place, a transition, or a named marking may carry
+A place, a transition, an arc, or a named marking may carry
 $\mathsf{added}\in\bool$ or $\mathsf{modified}\in\bool$ (not both).  These are
 declarations about the version, not about the behaviour: like
 $\mathsf{fixed}$, they change no token game, no coverage, and no graph
@@ -433,6 +433,18 @@ view names the mode too: \texttt{check} and \texttt{explore} append a
 target's or error marking's non-exact match mode, so a reader need not run a
 comparison to learn that a marking is \texttt{covers} or
 \texttt{incomplete}.
+
+When the new specification uses a declaration at all, the comparison checks
+every place, transition, arc, and named marking against the structural
+result.  A declared $\mathsf{modified}$ must name a changed element, a
+changed element must declare itself, a new element must say
+$\mathsf{added}$, and an existing element must not.  A contradiction is
+printed as an annotation check and written as \texttt{annotations\_consistent}
+and \texttt{annotation\_issues} in JSON.  The switch
+\texttt{-{}-strict-annotations} turns it into exit code 1 for a CI job,
+while the comparison itself still succeeds.  A model with no declarations
+keeps the old quiet behaviour, so an old specification is not required to
+adopt the metadata.
 
 \subsection{Belief sets}\label{sec:belief}
 
@@ -508,6 +520,21 @@ million markings) is a hard cap.  When it is hit, new nodes are not created,
 the source marking is flagged incomplete, and the graph is marked truncated.
 Analyses must never confuse the resulting frontier with a deadlock.  Bound
 violations are recorded beside the graph and never become edges.
+
+Coverage is reported with the shape of the graph it describes.  Let
+$S_{\mathrm{open}}=S_{\mathrm{known}}\setminus S_{\mathrm{exp}}$ be the
+frontier, $k$ the number of expanded states flagged incomplete, and $b$ the
+number of recorded bound violations.  The report calls the graph
+\emph{complete} exactly when $S_{\mathrm{open}}=\emptyset$, no successor
+was cut by the marking limit, and $b=0$; otherwise it is \emph{partial} and
+the coverage block prints $|S_{\mathrm{open}}|$, $k$, and $b$ and says that
+its percentages are of the known part.  The same four facts are written as
+\texttt{coverage.graph} in JSON: \texttt{complete},
+\texttt{states\_open}, \texttt{states\_incomplete}, and
+\texttt{bound\_violations}.  A campaign can honestly report ``coverage
+complete'' over a truncated graph, because that statement describes the
+explored graph; whether the explored graph is the full state space is a
+separate question, and the graph line answers it.
 
 \subsection{Coverage and saturation}
 
@@ -619,6 +646,40 @@ the expensive post-mortem and restart.  A deadlock or terminal cycle that has
 been confirmed is treated the same way.  The run outcome still reports the
 situation when it happens; only the planner's preference changes.
 \end{remark}
+
+The phase is a fact about coverage; what the planner does with a satisfied
+target is a policy.  A \emph{phase policy} is one of \textsf{veto},
+\textsf{penalise}, or \textsf{ignore}, selected with
+\texttt{-{}-satisfied-target-policy}.  The default phase policy,
+\textsf{veto}, imposes the \emph{phase veto}, also called the \emph{hard
+veto}: a candidate input is refused when every edge it can take from the
+current belief leads into a marking of class $\cls=\mathsf{Forbidden}$, and
+the plan search never routes through such a marking.  If only some of the
+input's edges enter a forbidden marking, the input is not vetoed; that
+fraction is the hazard term of Section~\ref{sec:suggester}.  The
+\textsf{penalise} policy keeps the hazard but allows the move and the plan;
+\textsf{ignore} treats forbidden markings as ordinary.  The
+$\mathsf{Seeking}\to\mathsf{Satisfied}$ transition itself is unchanged: only
+the planner's reaction to an already satisfied target changes.
+
+\paragraph{Findings the SUT has not visited.}
+The deadlock target and each certain terminal cycle target exist because the
+reachability graph contains them, not because a run has reached them.  A
+campaign report therefore prints a \emph{Specification findings} block after
+the runs.  For the deadlock target and for each certain terminal cycle it
+gives the number of graph states, the number $h$ of definite SUT hits, the
+required visits $r$, and the phase of Definition~\ref{def:phase}.  A
+deadlock with $h=0$ is still a specification deadlock and its target is still
+$\mathsf{Seeking}$; the SUT has simply not taken that path.  A cycle with
+$h\ge r$ is $\mathsf{Satisfied}$, and under the phase policy its states are
+forbidden.  The JSON key \texttt{specification\_findings} carries the same
+numbers, with \texttt{analyzed} and \texttt{graph\_complete} beside them.
+If the model was not analyzed or the graph is incomplete, the block says so:
+a finding drawn from a truncated graph may be missing rather than absent.  A
+replayed report uses the current default target policies, because the run
+log records the runs, not the campaign's
+\texttt{-{}-deadlock-policy} and \texttt{-{}-livelock-policy}; the hit
+count $h$ is a recorded fact and does not depend on the policy.
 
 \subsection{The off-target region}\label{sec:offtarget}
 
@@ -1104,9 +1165,9 @@ Equation~\eqref{eq:suggester} is the coupling between the two halves of the
 heuristic.  The ants learn on the model; the suggester spends that knowledge
 on the next real input.  The static off-target channel $G(t)$ enters with the
 repellent pheromone, so an input whose every belief edge leads into the
-off-target region is as unattractive as one that leads into a catastrophe.  A
-hard veto can still refuse a candidate whose every effect is forbidden; the
-phase policy \texttt{veto} is the default.
+off-target region is as unattractive as one that leads into a catastrophe.  The
+phase veto of Section~\ref{sec:targets} can still refuse a candidate whose
+every effect is forbidden; the phase policy \texttt{veto} is the default.
 \end{remark}
 
 \section{Abstract algorithms}\label{sec:algorithms}
@@ -1555,6 +1616,12 @@ selection rule.
         \centering
         \includegraphics[width=15.5cm]{figures/figure2-aco-crash-suggester-300dpi.png}
 \end{figure}
+
+\section{Shortcomings of using pheromones}
+
+\begin{sloppypar}
+\texttt{*** Egge: This section should cover the subject matter of userdoc.ms §12.1 ``The edge channel saturates, and a sought target outshouts it''. *** }
+\end{sloppypar}
 
 \section{Application: what the campaigns found}\label{sec:application}
 
@@ -2902,10 +2969,11 @@ even against the same model.
         seeds, the stop reason, and the campaign log.  The parameters are
         part of the result, because a different rate or schedule is a
         different experiment.
-  \item \emph{Occasional exploratory testing.}  The goal is to find something unexpected:
-        Run a long campaign or set of campaigns with unusual parameters and untried seeds. 
-        Surprisingly this approach  often leads to unexpected errors, which will then be
-        objects of the more disciplined sides of the software process. Some detected errors
+  \item \emph{Occasional exploratory testing.}  The goal is to find something unexpected.
+        This is accomplished by e.g.~running a long campaign or set of campaigns with unusual,
+        ``random'', parameters and untried seeds. 
+        Not surprisingly, this approach  often leads to unexpected errors, which will then be
+        treated with the more disciplined part of the software process. Some detected errors
         may lead to adopting the particular run or campaign into the mainstream testing.
 \end{itemize}
 
@@ -2942,7 +3010,7 @@ the first kind of fact likely and the second kind honest.
 
 \begin{enumerate}[leftmargin=2.2em]
   \item State the test hypothesis and the decision it informs.  Write down
-        what a finding would change.
+        what you expect to find and what the consequences of such a  finding would be.
   \item Fix the model, and run \texttt{check} and \texttt{explore} before
         tuning anything.  A parameter cannot repair a wrong model.
   \item Record the baseline: seeds, rates, schedule, budget, run length,
@@ -2956,7 +3024,7 @@ the first kind of fact likely and the second kind honest.
   \item Keep the change only if it survives the seeds and serves the
         decision; otherwise revert it.  A parameter set that is merely
         different is not an improvement.
-  \item Before reusing pheromone, run the comparison and read the
+  \item Before reusing pheromones, run the comparison and read the
         fingerprint, the semantic-review flag, and the replay count.  In a
         pipeline, add \texttt{-{}-require-identical} when an unreviewed
         specification edit must be rejected.
@@ -2999,6 +3067,23 @@ death, the second an infrastructure or timing failure.  A \texttt{livelock}
 outcome is a run-time progress heuristic, not a fairness verdict.  The command
 returns 1 for the faults it treats as faults; that is a testing policy, not a
 theorem.
+
+\paragraph{The first error of a run.}
+An error marking or an error transition need not end a run.  Once the first
+certain arrival is recorded---and any post-mortem its declaration asks
+for---the run may leave the site and continue, and its outcome then follows
+where it ends.  The first certain site is kept as a pair $(\kappa,\iota)$
+with a step index $j$: $\kappa\in\{\mathsf{marking},
+\mathsf{transition}\}$, $\iota$ is the marking name or transition
+identifier, and $j$ is the number of credited steps, or of recorded events
+for an event run, at the arrival.  The console names the record under
+\emph{First errors}.  A full trace inserts \texttt{[error: ...]} at $j$,
+and \texttt{report -{}-trace-to-error} cuts each run after it.  The run log
+and the per-run JSON carry \texttt{first\_error}; the JSON of a replayed
+report also lists them as \texttt{first\_errors}, with a 1-based run
+number.  The outcome remains the run's ending, so a \texttt{completed} run
+can still carry a found error.  The record is evidence, not a second
+verdict.
 
 \subsection{Input-output transition systems}
 
@@ -3317,22 +3402,23 @@ changes and then stamps every named log with the version it wrote, and a
 database written by a newer tool is refused before any statement touches it.
 A migration never drops a run.
 
-\subsection{What is not in this document}
+\subsection{What is not covered in this document}
 
-The document defines the model and the exploration heuristic, not the testing
-theory around them.  The plug-in wire protocol, the details of the run-log
-format, the post-mortem machinery, the crash-credibility experiment, the
-temporal-logic open item and the command hooks are described in the
-project's engineering record and plug-in protocol documentation.  The
-publication is intentionally implementation-faithful: the defaults and the
-edge cases quoted here are the ones in the current implementation.
-If a definition here and the code ever disagree, the code is the ground truth
-and this document should be corrected.
+The document defines the model and the exploration heuristic, not the
+testing theory around them.  The plug-in wire protocol, the details of
+the run-log format, the post-mortem machinery, the crash-credibility
+experiment, the temporal-logic open item and the command hooks are
+described in the project's engineering record and plug-in protocol
+documentation.  This report is intentionally implementation-faithful:
+the defaults and the edge cases quoted here are the ones in the
+current implementation.  If a definition here and the code ever
+disagree, the code is the ground truth and this document should be
+corrected.
 
 
 \section{Having an AI agent as one's assistant test engineer}\label{sec:ai-assistant}
 
-By now it is obvious that any form of testing will not be run by
+By now it is obvious that most of any form of testing will not be run by
 humans only any longer. We somehow feel this section is of more importance than the
 relatively technical content in the rest of the report. Artificial
 intelligence is becoming a major factor on the planet, and we need to

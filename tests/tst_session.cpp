@@ -152,6 +152,11 @@ static void testACampaignReachesFullCoverageAndRestoresLater()
     CHECK(rep.runs[0].outcome == RunOutcome::Completed && rep.runs[0].coverageDone);
     CHECK(rep.runs[0].stimuli == 3 && rep.runs[0].events == 6);
     CHECK(rep.summary.transitionsCovered == 6 && rep.summary.statesCovered == 4);
+    // DeepSeek V4.1 Flash: a complete graph says so and has no open or cut
+    // states (v0.2.9, TODO.md item 8).
+    CHECK(rep.summary.graphComplete);
+    CHECK(rep.summary.statesOpen == 0 && rep.summary.statesIncomplete == 0);
+    CHECK(rep.summary.boundViolations == 0);
 
     const auto received = sut.stimuliReceived();
     CHECK(received.size() == 3);
@@ -230,11 +235,19 @@ static void testAJamIsFoundByQuiescenceAndDumpedExactlyOnce()
     CHECK(r1.dumps == 1);
     CHECK((r1.errorsReached == std::vector<std::string>{"jammed"}));
     CHECK(r1.events == 4);
+    // DeepSeek V4.1 Flash: the site and step of the first error (v0.2.9,
+    // TODO.md item 7) agree with the dump taken at that same moment.
+    CHECK(r1.firstError.kind == ErrorSiteKind::Marking);
+    CHECK(r1.firstError.name == "jammed");
+    CHECK(r1.firstError.stepIndex == 4);
+    CHECK(r1.firstError.stepIndex == saved[0].dumps[0].stepIndex);
 
     // Run 2 enters the error again, but the dump budget (max_dumps = 1) is used up.
     const RunReport &r2 = rep.runs[1];
     CHECK(r2.outcome == RunOutcome::ErrorReached);
     CHECK(r2.dumps == 0);
+    CHECK(r2.firstError.kind == ErrorSiteKind::Marking);
+    CHECK(r2.firstError.name == "jammed");
 
     CHECK(session.coverage().errorMarkingHits(0) == 2);
     CHECK(session.coverage().errorMarkingDumps(0) == 1);
@@ -722,6 +735,8 @@ static void testAnErrorTransitionIsCaughtLikeAnErrorMarking()
     CHECK(r2.outcome == RunOutcome::Completed);
     CHECK(r2.errorsReached.size() == 1 && r2.errorsReached[0] == "c1");
     CHECK(r2.dumps == 0);
+    CHECK(r2.firstError.kind == ErrorSiteKind::Transition);
+    CHECK(r2.firstError.name == "c1");
     CHECK(session.coverage().errorTransitionDumps(c1) == 1);
 }
 
@@ -1082,6 +1097,13 @@ static void testAStateLimitTruncatesTheGraphWithoutFalseFindings()
     CHECK(rep.summary.transitionsCovered == 1);
     CHECK(rep.summary.statesCovered == 4);
     CHECK(rep.summary.edgesCovered == 3);
+    // DeepSeek V4.1 Flash: the coverage summary tells the same truth as the
+    // graph: every existing state was expanded, but one was cut by the limit,
+    // so the graph is not complete (v0.2.9, TODO.md item 8).
+    CHECK(!rep.summary.graphComplete);
+    CHECK(rep.summary.statesOpen == 0);
+    CHECK(rep.summary.statesIncomplete == 1);
+    CHECK(rep.summary.boundViolations == 0);
 }
 
 // With the up-front exploration switched off, nothing is known before the

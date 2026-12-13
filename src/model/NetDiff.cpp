@@ -130,14 +130,34 @@ std::string crashFixedSwapText(const Transition &a, const Transition &b)
     return "fixed \"" + fixedTextOf(a.fixed) + "\" -> crash \"" + crashText(b.crashPrediction) + "\"";
 }
 
-using CanonicalArc = std::pair<std::string, TokenCount>;
+// DeepSeek V4.1 Flash: an arc's review declaration is part of the compared
+// side (v0.2.9, TODO.md item 11): otherwise a mark-only edit would be
+// invisible, and an arc that was unchanged but declared modified could not be
+// checked.
+struct CanonicalArc {
+    std::string place;
+    TokenCount weight = 0;
+    ChangeMark mark = ChangeMark::None;
+    bool operator<(const CanonicalArc &other) const
+    {
+        if (place != other.place)
+            return place < other.place;
+        if (weight != other.weight)
+            return weight < other.weight;
+        return static_cast<int>(mark) < static_cast<int>(other.mark);
+    }
+    bool operator==(const CanonicalArc &other) const
+    {
+        return place == other.place && weight == other.weight && mark == other.mark;
+    }
+};
 
 std::vector<CanonicalArc> canonicalArcs(const Net &net, const std::vector<WeightedArc> &arcs)
 {
     std::vector<CanonicalArc> out;
     out.reserve(arcs.size());
     for (const WeightedArc &a : arcs)
-        out.emplace_back(net.places[a.place].id, a.weight);
+        out.push_back({net.places[a.place].id, a.weight, a.changeMark});
     std::sort(out.begin(), out.end());
     return out;
 }
@@ -147,10 +167,64 @@ std::string arcsText(const Net &net, const std::vector<WeightedArc> &arcs)
     if (arcs.empty())
         return "-";
     std::vector<std::string> parts;
-    for (const WeightedArc &a : arcs)
-        parts.push_back(net.places[a.place].id + "*" + std::to_string(a.weight));
+    for (const WeightedArc &a : arcs) {
+        std::string text = net.places[a.place].id + "*" + std::to_string(a.weight);
+        if (a.changeMark != ChangeMark::None)
+            text += std::string(" (") + toString(a.changeMark) + ")";
+        parts.push_back(std::move(text));
+    }
     std::sort(parts.begin(), parts.end());
     return join(parts, ", ");
+}
+
+// A declaration is checked against the changes the comparison found. The
+// "annotation" field is the declaration itself, not evidence of a change.
+bool substantivelyChanged(const std::vector<NetChangeField> &fields)
+{
+    return std::any_of(fields.begin(), fields.end(),
+                       [](const NetChangeField &f) { return f.field != "annotation"; });
+}
+
+void validateDeclaration(NetDiff &diff, const std::string &element, ChangeMark mark,
+                         bool existsInOld, bool changed)
+{
+    if (!existsInOld) {
+        if (mark != ChangeMark::Added) {
+            diff.annotationIssues.push_back(
+                {element, mark == ChangeMark::Modified
+                              ? "new but declared modified; use added"
+                              : "new but not declared added"});
+        }
+        return;
+    }
+    if (mark == ChangeMark::Added)
+        diff.annotationIssues.push_back({element, "declared added but also exists in OLD"});
+    else if (mark == ChangeMark::Modified && !changed)
+        diff.annotationIssues.push_back(
+            {element, "declared modified but no change found"});
+    else if (mark == ChangeMark::None && changed)
+        diff.annotationIssues.push_back({element, "changed but not declared modified"});
+}
+
+bool usesDeclarations(const Net &net)
+{
+    for (const Place &p : net.places)
+        if (p.changeMark != ChangeMark::None)
+            return true;
+    for (const Transition &t : net.transitions) {
+        if (t.changeMark != ChangeMark::None)
+            return true;
+        for (const std::vector<WeightedArc> *arcs : {&t.pre, &t.post, &t.inhibit})
+            for (const WeightedArc &a : *arcs)
+                if (a.changeMark != ChangeMark::None)
+                    return true;
+    }
+    for (const std::vector<NamedMarking> *markings :
+         {&net.initialMarkings, &net.targetMarkings, &net.errorMarkings})
+        for (const NamedMarking &m : *markings)
+            if (m.changeMark != ChangeMark::None)
+                return true;
+    return false;
 }
 
 // DeepSeek V4.1 Flash: every compared aspect is added in both forms -- the
@@ -491,6 +565,89 @@ NetDiff diffNets(const Net &oldNet, const Net &newNet)
     metadata("spec_version", oldNet.specVersion, newNet.specVersion);
     metadata("sut_version", oldNet.sutVersion, newNet.sutVersion);
     metadata("log_file", oldNet.logFile, newNet.logFile);
+
+    // --- declaration validation (v0.2.9, TODO.md item 11) -------------------------------------
+    // When the new specification uses review declarations at all, check every
+    // element: a declared "modified" must have a change, a changed element
+    // must say so, a new element must say "added", and an existing element
+    // must not claim to be added. Without any declaration the diff stays
+    // quiet, so the check does not demand metadata from old specifications.
+    if (usesDeclarations(newNet)) {
+        const auto placeName = [](const std::string &id) { return "place " + id; };
+        const auto transitionName = [](const std::string &id) { return "transition " + id; };
+        for (const auto &entry : newPlaces) {
+            const auto old = oldPlaces.find(entry.first);
+            const bool exists = old != oldPlaces.end();
+            const bool changed = exists && old->second->bound != entry.second->bound;
+            validateDeclaration(diff, placeName(entry.first), entry.second->changeMark, exists, changed);
+        }
+        for (const auto &entry : newTransitions) {
+            const auto old = oldTransitions.find(entry.first);
+            const bool exists = old != oldTransitions.end();
+            bool changed = false;
+            if (exists) {
+                std::vector<std::string> details;
+                std::vector<NetChangeField> fields;
+                compareTransition(oldNet, newNet, *old->second, *entry.second, details, fields);
+                changed = substantivelyChanged(fields);
+            }
+            validateDeclaration(diff, transitionName(entry.first), entry.second->changeMark, exists,
+                                changed);
+        }
+
+        const auto validateMarkings = [&](const std::vector<NamedMarking> &oldList,
+                                          const std::vector<NamedMarking> &newList, bool error,
+                                          bool target, const char *role) {
+            const auto before = markingsByName(oldList);
+            for (const auto &entry : markingsByName(newList)) {
+                const auto old = before.find(entry.first);
+                const bool exists = old != before.end();
+                bool changed = false;
+                if (exists) {
+                    std::vector<std::string> details;
+                    std::vector<NetChangeField> fields;
+                    compareMarking(oldNet, newNet, *old->second, *entry.second, error, target, details,
+                                   fields);
+                    changed = substantivelyChanged(fields);
+                }
+                validateDeclaration(diff, std::string(role) + " marking " + entry.first,
+                                    entry.second->changeMark, exists, changed);
+            }
+        };
+        validateMarkings(oldNet.initialMarkings, newNet.initialMarkings, false, false, "initial");
+        validateMarkings(oldNet.targetMarkings, newNet.targetMarkings, false, true, "target");
+        validateMarkings(oldNet.errorMarkings, newNet.errorMarkings, true, false, "error");
+
+        const auto validateArcs = [&](const Transition &oldT, const Transition &newT) {
+            const auto check = [&](const char *role, const std::vector<WeightedArc> &oldArcs,
+                                   const std::vector<WeightedArc> &newArcs, bool intoPlace) {
+                // Place indices are local to a net; match the arcs by place id
+                // so a reordered or extended place list cannot pair two
+                // different arcs.
+                std::map<std::string, const WeightedArc *> before;
+                for (const WeightedArc &a : oldArcs)
+                    before[oldNet.places[a.place].id] = &a;
+                for (const WeightedArc &a : newArcs) {
+                    const std::string placeId = newNet.places[a.place].id;
+                    const auto old = before.find(placeId);
+                    const bool exists = old != before.end();
+                    const bool changed = exists && old->second->weight != a.weight;
+                    const std::string element = intoPlace ? newT.id + " -> " + placeId
+                                                          : placeId + " -> " + newT.id;
+                    validateDeclaration(diff, "arc " + element + " (" + role + ")", a.changeMark,
+                                        exists, changed);
+                }
+            };
+            check("pre", oldT.pre, newT.pre, false);
+            check("post", oldT.post, newT.post, true);
+            check("inhibit", oldT.inhibit, newT.inhibit, false);
+        };
+        for (const auto &entry : newTransitions) {
+            const auto old = oldTransitions.find(entry.first);
+            if (old != oldTransitions.end())
+                validateArcs(*old->second, *entry.second);
+        }
+    }
 
     return diff;
 }

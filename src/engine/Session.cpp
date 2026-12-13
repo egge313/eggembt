@@ -1276,6 +1276,13 @@ RunReport Session::runOnce(ISutPlugin &plugin)
             inError = inErrorNow;
             const NamedMarking &m = net_.errorMarkings[*inErrorNow];
             rep.errorsReached.push_back(m.name);
+            // DeepSeek V4.1 Flash: remember where the run first reached an
+            // error (v0.2.9, TODO.md item 7). The run may continue; a later
+            // report can print the trace up to this step.
+            const RunRecord &now = db_.run(rep.id);
+            db_.recordFirstError(ErrorSiteKind::Marking, m.name,
+                                 static_cast<std::uint32_t>(now.events.empty() ? now.steps.size()
+                                                                               : now.events.size()));
             if (m.crashDump != DumpMode::None && db_.dumpAllowed(*inErrorNow)) {
                 if (takeDump(m.crashDump)) {
                     sutGone = true;  // GLM-5.3-Flash: the SUT was crashed here
@@ -1326,6 +1333,12 @@ RunReport Session::runOnce(ISutPlugin &plugin)
             inErrorTransition = inErrorTransNow;
             const Transition &t = net_.transitions[*inErrorTransNow];
             rep.errorsReached.push_back(t.label.empty() ? t.id : t.label);
+            // DeepSeek V4.1 Flash: the transition site of the first error
+            // (v0.2.9, TODO.md item 7), with the same step convention.
+            const RunRecord &now = db_.run(rep.id);
+            db_.recordFirstError(ErrorSiteKind::Transition, t.label.empty() ? t.id : t.label,
+                                 static_cast<std::uint32_t>(now.events.empty() ? now.steps.size()
+                                                                               : now.events.size()));
             if (t.crashDump != DumpMode::None && db_.errorTransitionDumpAllowed(*inErrorTransNow)) {
                 if (takeDump(t.crashDump)) {
                     sutGone = true;  // the SUT was crashed here
@@ -1646,6 +1659,10 @@ RunReport Session::runOnce(ISutPlugin &plugin)
     rep.outcome = outcome;
     rep.usageCap = capped;
     rep.detail = detail;
+    // DeepSeek V4.1 Flash: the site the run first reached an error, if any
+    // (v0.2.9, TODO.md item 7). Kept even when the run continued and ended
+    // in an ordinary outcome.
+    rep.firstError = rec.firstError;
     rep.events = rec.events.size();
     rep.dumps = rec.dumps.size();
     rep.newStates = rec.newStates;

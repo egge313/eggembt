@@ -34,6 +34,14 @@ pn::JsonValue netDiffJson(const pn::NetDiff &diff);
 void printCoverage(const Console &con, const pn::Net &net, const pn::CoverageDb &db);
 void printRunsAndFindings(const Console &con, const pn::CoverageDb &db);
 
+// DeepSeek V4.1 Flash: the static findings of the specification and whether
+// the SUT ever hit them (v0.2.9, TODO.md item 9). A deadlock in the model is
+// a target even when the SUT never deadlocks; every certain terminal cycle
+// is a livelock target even when no run traversed it. The status uses the
+// session's target policies.
+void printSpecificationFindings(const Console &con, const pn::Session &session);
+pn::JsonValue specificationFindingsJson(const pn::Session &session);
+
 // DeepSeek V4.1 Flash: the fixed claims a spontaneous crash disproved (doku
 // section 46). The run records carry the crash attribution, so a report
 // re-derives the disproofs from the log without any extra persistence.
@@ -88,7 +96,7 @@ pn::JsonValue transitionWindowJson(const pn::RunLogWindow &window,
 // steps behind a "...". Uses the run log's own `steps` (transition ids) or,
 // for event runs, the recorded events.
 void printTraces(const Console &con, const pn::Net &net, const std::vector<pn::PersistedRun> &runs,
-                 int onlyRun, bool full);
+                 int onlyRun, bool full, bool toError = false);
 
 // Machine-readable counterpart for CI.
 // `elements` adds every known state and edge with its hit counts (the
