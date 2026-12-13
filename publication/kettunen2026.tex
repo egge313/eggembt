@@ -78,7 +78,7 @@
 
 We give a mathematical account of the modelling language and
 exploration heuristic used by Egge's Model-Based Tester
-(abbr.~\texttt{eggembt}), a Petri-net tool
+(abbr.~\texttt{eggembt}), a Petri net based tool
 optimized for model coverage.  We define the class of nets the tool
 accepts (basically places with bounds, weighted arcs, inhibitor arcs),
 augmented with types and labels for transitions, several named initial
@@ -88,11 +88,11 @@ predictions, fixed claims, and the per-element change declarations of
 a new specification version. We also define the lazy reachability
 graph---the state space of the net---which the tool builds during
 testing, the coverage and target machinery that turns the graph into a
-testing plan, and the ant-colony optimisation (ACO) that steers the
+testing plan, and the ant-colony optimization (ACO) that steers the
 plan.  The heuristic is a randomised search over walks of the graph,
 not a single stochastic process ``on the graph'' in the loose sense:
 its probability model is stated explicitly below, and the object that
-carries the randomness is the pheromone field together with the walk
+carries the randomness is the ant colony's pheromone field together with the walk
 it modulates.  The field has two learned channels, one static
 \emph{off-target} channel, novelty weighting, back-propagating
 deposits, evaporation, and an optional finer store indexed by a
@@ -103,7 +103,7 @@ movement, pheromone updates, and event selection.  Every definition is
 taken from the implementation, not invented for the paper; the default
 parameters quoted here are the ones in the current implementation.
 
-The tool is intended as a proof of concept but it also has some
+The tool is intended as a proof of concept, but it also has some
 characteristics that show how model-based testing can be integrated into
 the software process of a real-world organization.
 
@@ -112,7 +112,7 @@ artificial intelligence. Curiously enough, the original idea,
 prompting, nudging, hand-waving, and overall project oversight
 (including but not limited to this very sentence) were the
 responsibility of the author, a human, and so will be any errors to be
-found herein.
+found in this report and the \texttt{eggembt} tool.
 
 A significant role for artificial intelligence as assistant test
 engineer was recognized and outlined.
@@ -3738,11 +3738,12 @@ the two drawings & command layer: graph and net drawings \\
 \end{tabular}
 \end{center}
 
+\newpage
 
 \section{APPENDIX II: Proof of origin and time of origin}
 
 {\tt
-{\small
+{\tiny
 \begin{lstlisting}[breaklines=true]
 PROOF OF ORIGIN BY TIMESTAMP AND CRYPTOGRAPHIC SIGNATURE
 
