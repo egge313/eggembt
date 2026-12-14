@@ -195,6 +195,15 @@ bool parsePolicy(const std::string &s, TargetPolicy &out)
     return false;
 }
 
+// CoPilot (T0, v0.3.0): the colony's trail rule. `classic` is a synonym for
+// the historical primitive colony, so the manual's wording works at the prompt.
+bool parseAntAlgorithm(const std::string &s, AntAlgorithm &out)
+{
+    if (s == "primitive" || s == "classic") { out = AntAlgorithm::PrimitiveACO; return true; }
+    if (s == "mmas")                        { out = AntAlgorithm::MMAS;         return true; }
+    return false;
+}
+
 // DeepSeek V4.1 Flash: --satisfied-target-policy (doku section 28).
 bool parseSatisfiedTargetPolicy(const std::string &s, SatisfiedTargetPolicy &out)
 {
@@ -783,6 +792,11 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             << "                          deterministic order, the same seed reproduces a campaign\n"
             << "    --no-ants             no ant-colony guidance\n"
             << "    --ant-seed N          seed of the ants' random choices\n"
+            << "    --ant-algorithm A     primitive | mmas: the colony's trail rule; mmas\n"
+            << "                          starts every attractive trail at its maximum and\n"
+            << "                          keeps it above the floor (default primitive)\n"
+            << "    --mmas-tau-min-ratio R  the mmas floor as a fraction of the maximum,\n"
+            << "                          0..1 (default 0.05)\n"
             << "    --unexplored-attraction N  the ants' deposit when they reach an\n"
             << "                          unexplored marking or an uncovered edge (default\n"
             << "                          1.0, or the model's strategy.frontier_deposit);\n"
@@ -906,7 +920,8 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             << "              [--no-color]\n"
             << "              [--dot FILE] [--net-dot FILE] [--net-coverage FILE]\n"
             << "              [--coverage-elements]\n"
-            << "              [--transitions] [--dump-pheromone FILE] [--tsuffix N]\n\n"
+            << "              [--transitions] [--dump-pheromone FILE] [--tsuffix N]\n"
+            << "              [--ant-algorithm A] [--mmas-tau-min-ratio R]\n\n"
             << "Replays the run log into the model and shows the coverage reached, what is still uncovered,\n"
             << "the error markings with their budgets, the crash kinds, and the findings of the recorded\n"
             << "runs. A multi-run log also gets the cumulative equal-run coverage curve.\n"
@@ -946,6 +961,9 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             << "                       includes that day. Undated runs are left out and counted.\n"
             << "  --dump-pheromone FILE  write the colony's pheromone (per edge and T-suffix pair) as JSON\n"
             << "  --tsuffix N            rebuild the (marking, T-suffix) pairs at length N; give the campaign's --tsuffix\n"
+            << "  --ant-algorithm A      rebuild the edge channels with primitive (default) or mmas;\n"
+            << "                         give the campaign's rule\n"
+            << "  --mmas-tau-min-ratio R the mmas floor as a fraction of the maximum, 0..1\n"
             << "  --campaign-log FILE    add the --log-file diary (header, campaigns, runs); alone, show only it\n";
     } else if (command == "logs") {
         // DeepSeek V4.1 Flash: database maintenance (v0.1.3 item 1.2).
@@ -1789,7 +1807,8 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
     // item 1, the file-log statistics suggestion).
     spec.flags.insert({"runs", "trace-to-error", "coverage-elements", "transitions"});
     spec.valued.insert({"log", "campaign-log", "json", "trace", "dot", "net-dot", "net-coverage",
-                        "dump-pheromone", "tsuffix", "attempt", "since", "until"});
+                        "dump-pheromone", "tsuffix", "ant-algorithm", "mmas-tau-min-ratio",
+                        "attempt", "since", "until"});
     Args args;
     std::string error;
     Console plain{out, err};
@@ -1810,7 +1829,8 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
         // run-log views still require the log they read.
         for (const char *option : {"attempt", "since", "until", "transitions", "runs", "trace",
                                    "trace-to-error", "coverage-elements", "dot", "net-dot",
-                                   "net-coverage", "dump-pheromone", "tsuffix"}) {
+                                   "net-coverage", "dump-pheromone", "tsuffix", "ant-algorithm",
+                                   "mmas-tau-min-ratio"}) {
             if (args.given(option))
                 return usageError(con, std::string("--") + option + " needs --log", "report");
         }
@@ -1881,6 +1901,18 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
     long long tsuffix = 0;
     if (args.given("tsuffix") && !args.getInt("tsuffix", tsuffix, 0, 8, &error))
         return usageError(con, error, "report");
+    // CoPilot (T0, v0.3.0): the rebuilt edge channels need the campaign's
+    // trail rule, exactly as the pair store needs its --tsuffix.
+    AntAlgorithm antAlgorithm = AntAlgorithm::PrimitiveACO;
+    if (args.given("ant-algorithm")
+        && !parseAntAlgorithm(args.get("ant-algorithm"), antAlgorithm))
+        return usageError(con, "--ant-algorithm needs primitive or mmas, not \""
+                                   + args.get("ant-algorithm") + "\"",
+                          "report");
+    double mmasTauMinRatio = 0.05;
+    if (args.given("mmas-tau-min-ratio")
+        && !args.getDouble("mmas-tau-min-ratio", mmasTauMinRatio, 0.0, 1.0, &error))
+        return usageError(con, error, "report");
 
     // DeepSeek V4.1 Flash: one attempt, or all of them (v0.1.8 item 1). The
     // default keeps the old union view; the option selects the runs of one
@@ -1909,6 +1941,8 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
 
     SessionConfig cfg;
     cfg.ants.tsuffixLength = static_cast<std::size_t>(tsuffix);
+    cfg.ants.algorithm = antAlgorithm;
+    cfg.ants.mmasTauMinRatio = mmasTauMinRatio;
     Session session(*net, cfg);
     // DeepSeek V4.1 Flash: the report's static findings (v0.2.9, TODO.md item
     // 9) need the whole graph. Expanding it before the replay also makes the
@@ -2610,7 +2644,8 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
                        "merge-good-only", "merge-bad-only"});  // DeepSeek V4.1 Flash
     spec.valued.insert({"agent", "connect", "listen", "accept-timeout", "hello-timeout", "max-runs", "max-events",
                         "quiescence", "livelock-timeout", "livelock-min-events", "idle-timeout", "ack-timeout", "poll",
-                        "threshold", "initial", "seed", "ant-seed", "unexplored-attraction", "max-states",
+                        "threshold", "initial", "seed", "ant-seed", "ant-algorithm", "mmas-tau-min-ratio",
+                        "unexplored-attraction", "max-states",
                         "evaporation-attract", "evaporation-repel",  // DeepSeek V4.1 Flash: the rates (v0.2.4)
                         "deadlock-policy", "livelock-policy",
                         "satisfied-target-policy",  // DeepSeek V4.1 Flash: the phase veto (doku section 28)
@@ -2669,6 +2704,8 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
     // DeepSeek V4.1 Flash: the evaporation rates themselves (v0.2.4), in the
     // same fraction-per-aging-step form as AntConfig.
     double evaporationAttract = 0.10, evaporationRepel = 0.02;
+    // CoPilot: the trail rule and its MMAS floor (T0, v0.3.0).
+    double mmasTauMinRatio = 0.05;
     bool ok = args.getInt("max-runs", maxRuns, 1, 100000000, &error) &&
               args.getInt("max-events", maxEvents, 1, 1000000000, &error) &&
               args.getInt("quiescence", quiescence, 1, 3600000, &error) &&
@@ -2689,10 +2726,18 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
               args.getDouble("unexplored-attraction", unexploredAttraction, 0.0, 1000.0, &error) &&
               args.getDouble("evaporation-attract", evaporationAttract, 0.0, 1.0, &error) &&
               args.getDouble("evaporation-repel", evaporationRepel, 0.0, 1.0, &error) &&
+              args.getDouble("mmas-tau-min-ratio", mmasTauMinRatio, 0.0, 1.0, &error) &&
               args.getInt("crash-attempts", crashAttempts, 1, 1000000, &error) &&  // GLM-5.3-Flash
               args.getInt("hook-timeout", hookTimeout, 1, 3600, &error);  // GLM-5.3-Flash
     if (!ok)
         return usageError(log, error, command);
+    // CoPilot: the primitive rule is the historical default.
+    AntAlgorithm antAlgorithm = AntAlgorithm::PrimitiveACO;
+    if (args.given("ant-algorithm")
+        && !parseAntAlgorithm(args.get("ant-algorithm"), antAlgorithm))
+        return usageError(log, "--ant-algorithm needs primitive or mmas, not \""
+                                   + args.get("ant-algorithm") + "\"",
+                          command);
     // DeepSeek V4.1 Flash: keep the file's own model for `--previous`; a
     // command-line wait override is a campaign setting, not a specification
     // edit (v0.2.5).
@@ -2763,6 +2808,10 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
     // the aging happens per suggestion or at the run boundary.
     cfg.ants.evaporationAttract = evaporationAttract;
     cfg.ants.evaporationRepel = evaporationRepel;
+    // CoPilot: the trail rule (T0, v0.3.0). The default is the historical
+    // primitive colony; MMAS is opt-in.
+    cfg.ants.algorithm = antAlgorithm;
+    cfg.ants.mmasTauMinRatio = mmasTauMinRatio;
     // GLM-5.3-Flash: how much of the inherited pheromone teaching a continued
     // campaign starts with (doku section 16). 100 keeps the old full
     // strength, 0 ignores it; the merge of the earlier runs is unchanged.
@@ -3183,7 +3232,12 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
     log.out << "\n" << log.bold("Guidance") << "  ";
     if (session.antsEnabled()) {
         const pn::AntStats &ants = session.ants().stats();
-        log.out << "ant colony: " << ants.iterations << " round(s), " << ants.ants << " ant walk(s)\n";
+        const AntConfig &antsCfg = session.config().ants;
+        log.out << "ant colony: " << ants.iterations << " round(s), " << ants.ants
+                << " ant walk(s), " << toString(antsCfg.algorithm);
+        if (antsCfg.algorithm == AntAlgorithm::MMAS)
+            log.out << " (attract floor " << antsCfg.tauMin() << ")";
+        log.out << "\n";
     } else {
         log.out << "suggester only: the ant colony is switched off (--no-ants)\n";
     }

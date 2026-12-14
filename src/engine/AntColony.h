@@ -84,11 +84,42 @@
 
 namespace pn {
 
+// CoPilot (finished by DeepSeek V4.1 Flash): the colony's trail rule. The
+// primitive rule is the historical one: both channels start at zero and only
+// deposits raise them. MMAS adds Max-Min Ant System's optimistic start and
+// bounds to the attractive channel: every edge starts at tauMax, evaporation
+// never takes it below tauMin = mmasTauMinRatio * tauMax, and deposits clamp
+// to [tauMin, tauMax]. The repellent channel keeps its historical [0, tauMax]
+// range, because its floor is zero by meaning: an edge that taught nothing
+// bad must stay unrepellent. The sparse (marking, T-suffix) pair store keeps
+// its own [0, tauMax] rule as well; a tauMin floor there would retain every
+// pair ever deposited and make the store grow without bound.
+enum class AntAlgorithm {
+    PrimitiveACO,
+    MMAS
+};
+
+inline const char *toString(AntAlgorithm algorithm)
+{
+    return algorithm == AntAlgorithm::MMAS ? "mmas" : "primitive";
+}
+
 struct AntConfig {
     std::uint64_t seed = 1;
     std::size_t antsPerIteration = 20;
     std::size_t maxSteps = 40;           // steps an ant may take
     std::size_t expansionBudget = 200;   // states the ants may expand per iteration
+
+    // CoPilot: the original colony is the primitive ACO (the default): both
+    // channels start at zero and are learned by deposits and evaporation.
+    // MMAS is the bounded variant described above the enum.
+    AntAlgorithm algorithm = AntAlgorithm::PrimitiveACO;
+    double mmasTauMinRatio = 0.05;
+    double tauMin() const
+    {
+        const double ratio = std::clamp(mmasTauMinRatio, 0.0, 1.0);
+        return tauMax * ratio;
+    }
 
     unsigned backpropDepth = 5;          // previous RG nodes marked per event; never below 5
     double depthDecay = 0.7;             // pheromone factor per step of distance
@@ -225,6 +256,12 @@ public:
     void depositAttract(StateId at, double amount);
     void depositRepel(StateId at, double amount);
 
+    // CoPilot: the trail rule this colony was built with, for the console and
+    // JSON views. tauMin() is the MMAS floor; it is meaningless under the
+    // primitive rule, where the attract channel may reach zero.
+    AntAlgorithm algorithm() const { return cfg_.algorithm; }
+    double tauMin() const { return cfg_.tauMin(); }
+
     double attract(EdgeId e) const { return e < attract_.size() ? attract_[e] : 0.0; }
     double repel(EdgeId e) const { return e < repel_.size() ? repel_[e] : 0.0; }
     // GLM-5.3-Flash: the static off-target region (doku section 12 item 5). Set,
@@ -313,7 +350,9 @@ private:
         float repel = 0.0f;
     };
 
-    void deposit(StateId at, double amount, std::vector<float> &channel);
+    // CoPilot: `attractive` selects the MMAS floor for an attractive deposit;
+    // a repellent deposit is always bounded by [0, tauMax].
+    void deposit(StateId at, double amount, std::vector<float> &channel, bool attractive);
 
     // DeepSeek V4.1 Flash: whether this edge may carry pheromone (doku section
     // 45). A prelude or interlude transition is transparent: ants walk it,

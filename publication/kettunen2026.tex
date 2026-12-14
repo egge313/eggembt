@@ -68,7 +68,7 @@
         \texttt{esa.kettunen@gmx.com}
        }
   
-\date{Draft of 13 December 2026}
+\date{Draft of 14 December 2026}
 
 \begin{document}
 
@@ -139,24 +139,29 @@ Petri \cite{petri1962kommunikation}, are a classical model of
 concurrent and distributed systems \cite{murata1989petri}, and
 deriving tests from a model is the subject of model-based testing
 \cite{utting2007practical,utting2012taxonomy}.  The net supplies an
-oracle: a step of the SUT that the net cannot explain is either a bug
-candidate or a specification error, and the part of the net that no
-run has visited is untested.  The tool explores the reachability graph
-(RG) of the net---the graph of every marking the net can reach, also
-called its state space---while it drives the SUT, records coverage,
-and suggests the next input.  The suggestion (which can be considered
-as the selection of the next test step) is the place where the ant
-colony enters: virtual ants walk the \emph{model}, never the SUT, and while doing so
-leave traces of pheromone making productive or promising routes more
-likely in later walks.  The heuristic we have adopted is an ant-colony optimisation
-\cite{dorigo1996ants,dorigo2004aco} over the reachability graph.
+oracle, so that a step of the system under test (abbr.~SUT), which the
+net cannot explain, is either a bug candidate or a specification
+error, and the part of the net that no run has visited is untested.
+The tool explores the reachability graph (abbr.~RG) of the net---the
+graph of every marking (the vector of petri net places and their
+contents) the net can reach, also called its state space---while it
+drives the SUT, records coverage against the RG, and suggests the next
+input.  The suggestion (which can be considered as the selection of
+the next test step) is the place where the ant colony enters: virtual
+ants walk the \emph{model}, never the SUT, and while doing so leave
+traces of pheromone making productive or promising routes more likely
+in later walks.  The heuristic we have adopted is an ant-colony
+optimization \cite{dorigo1996ants,dorigo2004aco} over the reachability
+graph, which can best be explained as a computer analogy of real world
+ants exploring their surroundings and leaving pheromone trails based
+on their findings.
 
 It should be emphasized that the state space (in our case: the
 reachability graph) is often very large or infinite, which means that
 there is only so much any tool can test. More than that: There are
 usually upper bounds for available wall-time, CPU cycles, computer
 memory (RAM, SSD, or hard disk), etc. Most often model based testing
-is not the only testing that needs to be done.
+is not, and should not be, the only testing that needs to be done.
 
 This document is an attempt to formalise exactly that pipeline.  It is
 deliberately close to the code.  Where the implementation makes a
@@ -784,6 +789,23 @@ $a(e)=r(e)=0$; $g$ is computed by Definition~\ref{def:offtarget-channel}.
 The cap is $\Tau=10$ by default.  The channels are not persisted: edge
 identifiers belong to one session's graph, and the colony re-learns quickly
 from the coverage that the run log restores.
+
+The default colony is the \emph{primitive} rule: only deposits raise $a$
+and $r$.  The optional \emph{MMAS} rule
+(\texttt{-{}-ant-algorithm mmas}) applies the optimistic start and the
+bounds of the Max-Min Ant System \cite{stutzle2000maxmin} to the attractive
+channel: $a(e)=\Tau$ initially, and evaporation and saturation keep
+$\tau_{\min}\le a(e)\le\Tau$ with
+$\tau_{\min}=\rho_{\min}\Tau$, where $\rho_{\min}$ is
+\texttt{-{}-mmas-tau-min-ratio} (0.05 by default).  A saturated edge falls
+to $\tau_{\min}$ instead of zero.  The repellent channel keeps its
+$[0,\Tau]$ range, because zero is its meaning: no catastrophe was taught
+there.  The pair store also keeps $[0,\Tau]$: a floor there would retain
+every pair ever deposited.  The rule changes the arithmetic the event
+deposits live in, not the deposits themselves; it is the bound-and-start
+part of MMAS, not its best-ant-only selection.  On the fork benchmark of
+Section~\ref{sec:fork} the two rules give the same campaign outcome, so the
+primitive rule stays the default.
 
 At a marking $s$, the outgoing edges split into the tester's inputs and the
 SUT's own moves:
@@ -1741,7 +1763,7 @@ traced internal step: the announcement narrows the belief before the
 observable \texttt{confiscate} step, so that error transition is caught
 certainly.
 
-\subsection{The fork benchmark: what one edge channel cannot learn}
+\subsection{The fork benchmark: what one edge channel cannot learn}\label{sec:fork}
 
 The central negative result is the fork benchmark.  A short
 corridor leads to a fork.  One branch is a single input, \texttt{mine}, that

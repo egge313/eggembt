@@ -614,6 +614,84 @@ static void testPheromoneStaysWithinBounds()
     CHECK(inBounds);
 }
 
+// CoPilot (T0, v0.3.0): MMAS starts every attractive trail at tauMax, keeps
+// it at or above tauMin through evaporation, and raises it by deposits; the
+// repellent channel keeps its [0, tauMax] range and no floor.
+static void testMMASStartsAtTheCeilingAndKeepsItsFloor()
+{
+    const Net net = makeChain(false);
+    ReachabilityGraph rg(net);
+    rg.addInitial(0);
+    rg.exploreAll();
+    CoverageDb db(rg);
+
+    AntConfig cfg;
+    cfg.algorithm = AntAlgorithm::MMAS;
+    cfg.tauMax = 10.0;
+    cfg.mmasTauMinRatio = 0.1;
+    cfg.evaporationAttract = 0.5;
+    cfg.evaporationRepel = 0.5;
+    cfg.antsPerIteration = 0;
+    AntColony colony(rg, db, cfg);
+    CHECK(colony.algorithm() == AntAlgorithm::MMAS);
+    CHECK(near(colony.tauMin(), 1.0));
+    for (EdgeId e = 0; e < rg.numEdges(); ++e) {
+        CHECK(near(colony.attract(e), 10.0));  // optimistic start
+        CHECK(near(colony.repel(e), 0.0));
+    }
+
+    colony.age();
+    CHECK(near(colony.attract(0), 5.0));
+    for (int i = 0; i < 10; ++i)
+        colony.age();
+    for (EdgeId e = 0; e < rg.numEdges(); ++e)
+        CHECK(near(colony.attract(e), 1.0));  // never below tauMin
+
+    colony.depositAttract(7, 0.5);
+    CHECK(near(colony.attract(6), 1.5));  // a deposit raises the floor
+    colony.depositAttract(7, 100.0);
+    CHECK(near(colony.attract(6), 10.0));  // and is still capped
+
+    colony.depositRepel(7, 1.0);
+    CHECK(near(colony.repel(6), 1.0));
+    for (int i = 0; i < 100; ++i)
+        colony.age();
+    CHECK(colony.repel(6) >= 0.0 && colony.repel(6) < 0.01);  // no repel floor
+}
+
+static void testMMASSaturationLeavesTheFloorAndEraseReturnsToIt()
+{
+    const Net net = makeChain(false);
+    ReachabilityGraph rg(net);
+    rg.addInitial(0);
+    rg.exploreAll();
+    CoverageDb db(rg);
+
+    AntConfig cfg;
+    cfg.algorithm = AntAlgorithm::MMAS;
+    cfg.tauMax = 10.0;
+    cfg.mmasTauMinRatio = 0.1;
+    cfg.evaporationAttract = 0.0;
+    cfg.antsPerIteration = 0;
+    AntColony colony(rg, db, cfg);
+    colony.depositAttract(7, 10.0);
+
+    pathRun(db, rg, 0, {"t0", "t1", "t2", "t3", "t4", "t5"});  // saturates edges 0..5
+    colony.iterate({});
+    CHECK(near(colony.attract(5), 1.0));   // saturated: the floor, not zero
+    CHECK(near(colony.attract(6), 10.0));  // still worth reaching
+
+    // Erasing a transition removes its lesson and returns its trails to the
+    // MMAS floor, the lowest value the rule allows.
+    colony.depositAttract(7, 10.0);
+    const TransitionIndex t5 = *net.findTransition("t5");
+    const AntColony::EraseResult erased = colony.eraseTransition(t5);
+    CHECK(erased.edges == 1);
+    for (EdgeId e = 0; e < rg.numEdges(); ++e)
+        if (rg.edge(e).transition == t5)
+            CHECK(near(colony.attract(e), 1.0));
+}
+
 // ---------------------------------------------------------------------------
 // The colony's influence on the suggester
 // ---------------------------------------------------------------------------
@@ -1012,6 +1090,50 @@ static void testPairsSeparateRoutesAndAreCapped()
     }
 }
 
+// CoPilot (T0, v0.3.0): a pair repel must never raise the pair's attract.
+// The pair store is sparse and keeps its own [0, tauMax] rule, so an MMAS
+// colony's edge floor does not leak into it.
+static void testMMASPairRepelDoesNotRaiseAttract()
+{
+    const Net net = makeTwoRouteNet();
+    ReachabilityGraph rg(net);
+    const StateId start = rg.addInitial(0);
+    rg.exploreAll();
+    const TransitionIndex tx = *net.findTransition("x");
+    const EdgeId ex = *rg.findEdge(start, tx);
+    const StateId s1 = rg.edge(ex).target;
+
+    AntConfig cfg;
+    cfg.algorithm = AntAlgorithm::MMAS;
+    cfg.tsuffixLength = 4;
+    cfg.tauMax = 10.0;
+    cfg.mmasTauMinRatio = 0.1;
+    CoverageDb db(rg);
+    AntColony colony(rg, db, cfg);
+
+    TraceCascade viaX;
+    viaX.setLength(4);
+    viaX.push(stepHashOf(net.transitions[tx]));
+
+    colony.depositPairRepel(s1, viaX, 2.0);
+    CHECK(near(colony.pairRepel(s1, viaX), 2.0));
+    CHECK(near(colony.pairAttract(s1, viaX), 0.0));
+
+    colony.depositPairAttract(s1, viaX, 1.5);
+    CHECK(near(colony.pairAttract(s1, viaX), 1.5));  // not optimistically raised
+    colony.depositPairRepel(s1, viaX, 100.0);
+    CHECK(near(colony.pairRepel(s1, viaX), 10.0));
+    CHECK(near(colony.pairAttract(s1, viaX), 1.5));
+
+    // The pair store keeps ordinary evaporation and pruning under MMAS: the
+    // MMAS floor belongs to the edge channel, not to this sparse store.
+    for (int i = 0; i < 700; ++i)
+        colony.age();
+    CHECK(colony.pairCount() == 0);
+    CHECK(near(colony.pairAttract(s1, viaX), 0.0));
+    CHECK(near(colony.pairRepel(s1, viaX), 0.0));
+}
+
 static void testErasingATransitionDropsItsEdgeAndPairTeaching()
 {
     const Net net = makeTwoRouteNet();
@@ -1280,12 +1402,16 @@ int main()
         {"inputWeightCombinesPheromoneAndNovelty", testInputWeightCombinesPheromoneAndNovelty},
         {"sameSeedSameColony", testSameSeedSameColony},
         {"pheromoneStaysWithinBounds", testPheromoneStaysWithinBounds},
+        {"MMASStartsAtTheCeilingAndKeepsItsFloor", testMMASStartsAtTheCeilingAndKeepsItsFloor},  // CoPilot
+        {"MMASSaturationLeavesTheFloorAndEraseReturnsToIt",
+         testMMASSaturationLeavesTheFloorAndEraseReturnsToIt},  // CoPilot
         {"pheromoneSteersTheSuggester", testPheromoneSteersTheSuggester},
         {"statesWithoutATargetMarkingRepel", testStatesWithoutATargetMarkingRepel},  // GLM-5.3-Flash
         {"theRegionSparesUnknownTerritory", testTheRegionSparesUnknownTerritory},  // GLM-5.3-Flash
         {"theRegionSteersTheSuggester", testTheRegionSteersTheSuggester},  // GLM-5.3-Flash
         {"traceCascadeFollowsTheRecurrence", testTraceCascadeFollowsTheRecurrence},  // GLM-5.3-Flash
         {"pairsSeparateRoutesAndAreCapped", testPairsSeparateRoutesAndAreCapped},  // GLM-5.3-Flash
+        {"MMASPairRepelDoesNotRaiseAttract", testMMASPairRepelDoesNotRaiseAttract},  // CoPilot
         {"erasingATransitionDropsItsEdgeAndPairTeaching",
          testErasingATransitionDropsItsEdgeAndPairTeaching},  // DeepSeek V4.1 Flash
         {"pairsEvaporateAndArePruned", testPairsEvaporateAndArePruned},  // GLM-5.3-Flash

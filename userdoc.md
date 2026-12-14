@@ -1135,7 +1135,40 @@ What the ants find changes the landscape the next real run is steered by:
 - everything **evaporates** per iteration: attract loses 10%, repel loses
   2%; no deposit exceeds the ceiling `tauMax` 10;
 - edges covered to the threshold are **saturated** and lose their attraction
-  — the colony moves the campaign on instead of flogging covered ground.
+  — outright under the primitive rule, down to `tauMin` under MMAS; the
+  colony moves the campaign on instead of flogging covered ground.
+
+**Primitive and MMAS trails.** The default colony is the *primitive* rule:
+both channels start at zero, only deposits raise them, and a saturated edge
+loses its attraction outright. `--ant-algorithm mmas` applies the Max-Min Ant
+System's optimistic start and bounds to the attractive channel: every edge
+starts at `tauMax`, and evaporation and saturation keep it between `tauMin`
+and `tauMax`. The floor is `--mmas-tau-min-ratio R` (default 0.05, so
+`tauMin` is 0.5 with the default `tauMax` 10). The repel channel keeps its
+`[0, tauMax]` range, because zero means "no catastrophe was taught here";
+the sparse `(marking, T-suffix)` pair store also keeps `[0, tauMax]`, because
+a floor there would retain every pair ever deposited. `classic` is accepted
+as a synonym for `primitive`.
+
+The rule does not change which events deposit: every ant still lays its
+lessons at arrival. It changes the arithmetic those lessons live in. Both
+rules are visible in the output: the `Guidance` block ends the colony line
+with `primitive` or `mmas (attract floor N)`, the campaign JSON carries
+`ant_algorithm` and `mmas_tau_min_ratio`, and the pheromone dump carries
+`algorithm` and `tau_min`.
+
+The measurement is the reason MMAS stays opt-in. On the 1000-state fork
+benchmark behind §7.4 it produces exactly the same crashes, productive runs,
+and coverage as the primitive rule, with and without the T-suffix: the pair
+layer and the event deposits dominate the initial edge values. On the
+readers-writers model, twenty seeds of eight 300-event runs with the T-suffix
+give 64.9 covered edges on average for MMAS and 64.6 for primitive, with a
+paired standard deviation of 18 edges: ten wins, nine losses, and one tie,
+which is noise, not an improvement. A zero floor and a 0.005 floor move the
+mean by less than one standard error. The 32,252-state long-running pipeline
+is likewise mixed (primitive 280/272/278 edges over three seeds, MMAS
+283/285/276). The option is therefore a way to test the trail rule, not a
+replacement for the default.
 
 The colony steers through the **suggester**, the part that decides which
 input the next run sends; `--seed N` seeds the run's random tie-breaks
@@ -1639,6 +1672,8 @@ Guidance (the ant colony, §7):
 |--------|---------|---------|
 | `--no-ants` | off | switch the colony off |
 | `--ant-seed N` | 1 | seed of the colony's walks |
+| `--ant-algorithm A` | primitive | `primitive` \| `classic` \| `mmas`; MMAS starts the attractive channel at `tauMax` and keeps it above the floor (§7.1) |
+| `--mmas-tau-min-ratio R` | 0.05 | the MMAS floor as a fraction of `tauMax`, 0–1 (§7.1) |
 | `--unexplored-attraction N` | 1, or the model's `strategy.frontier_deposit` | the ants' deposit on an unexplored marking or an uncovered edge; 0–1000, higher values push the campaign toward the unresolved frontier (§7.1) |
 | `--flat-catastrophe` | off | catastrophe deposits stay flat instead of growing with the way in |
 | `--tsuffix N` | 0 (off) | the (marking, T-suffix) pair layer; list length 0..8 (§7.2) |
@@ -1815,6 +1850,8 @@ Inspection (`report` only; §10.5):
 | `--net-dot FILE` | write the Petri net itself for Graphviz, coloured by which places and transitions the campaign reached |
 | `--net-coverage FILE` | write the same counts as JSON: every place with its visits and every transition with its hits (§10.5) |
 | `--tsuffix N` | rebuild the pair store at the campaign's `--tsuffix`, so `--dump-pheromone` can show it |
+| `--ant-algorithm A` | rebuild the edge channels with the campaign's trail rule (`primitive` or `mmas`) |
+| `--mmas-tau-min-ratio R` | the MMAS floor used by that rebuild, 0–1 |
 
 `report` also accepts `--coverage-elements` and `--dump-pheromone` from the
 output table above — the same switches, applied to the rebuilt campaign.
@@ -2796,7 +2833,8 @@ transition's definite steps, the same number the drawing colours by.
 what steered the ants:
 
 ```
-{"model": "atm", "tsuffix": 4, "tau_max": 10, "iterations": 37, "ant_walks": 740,
+{"model": "atm", "algorithm": "primitive", "tsuffix": 4, "tau_max": 10,
+ "tau_min": 0, "iterations": 37, "ant_walks": 740,
  "edges": [{"from": "...", "transition": "insert_card", "label": "card.insert",
             "to": "...", "attract": 0, "repel": 0.5007, "region": 0}],
  "pairs": [{"state": "confiscated:1, cassette:1, tries:2",
@@ -2806,13 +2844,17 @@ what steered the ants:
 `edges[]` is the per-edge layer (§7), `pairs[]` the (marking, T-suffix) store
 with the key in full (§7.2), empty when the layer is off. Names replace ids on
 purpose: edge ids only mean something inside the session that made them.
+`algorithm` and `tau_min` name the trail rule; `tau_min` is 0 under the
+primitive rule and the MMAS floor otherwise (§7.1).
 
 `report` rebuilds the colony from the log, which records steps but not its
 settings — so give it the campaign's `--tsuffix N`, or the pair store comes out
-empty. The rebuild is the documented approximation of §7.3: the milestone and
-catastrophe deposits, toned down by `--restored-pheromones` (default 50). Its
-`iterations` and `ant_walks` are 0 because the log does not record how many
-rounds ran; the channels show what was learned, not how long it took.
+empty, and for an MMAS campaign also its `--ant-algorithm mmas` and
+`--mmas-tau-min-ratio R`. The rebuild is the documented approximation of §7.3:
+the milestone and catastrophe deposits, toned down by `--restored-pheromones`
+(default 50). Its `iterations` and `ant_walks` are 0 because the log does not
+record how many rounds ran; the channels show what was learned, not how long
+it took.
 
 ### 10.6 The overlap index, Jaccard's, verbatim
 
@@ -2938,8 +2980,8 @@ the log can be replayed and the colony rebuilt. From it:
 - `report --dot FILE` and `--net-dot FILE` draw the reachability graph and
   the Petri net itself, coloured by what the campaign covered;
   `--net-coverage FILE` writes those per-element counts as JSON.
-- `report --dump-pheromone FILE --tsuffix N` writes the rebuilt colony: the
-  per-edge values and the (marking, T-suffix) pairs.
+- `report --dump-pheromone FILE --tsuffix N [--ant-algorithm A]` writes the
+  rebuilt colony: the per-edge values and the (marking, T-suffix) pairs.
 - `compare MODEL --log A --log B` gives the Jaccard overlap (§10.6).
 - `--log FILE` on a new campaign continues from the recorded runs, and
   `--reuse-log OLD` replays old runs against a new specification.
@@ -3192,6 +3234,14 @@ risk is the opposite one, a stale lesson steering a whole run. The
 long-running campaigns price that risk: at equal runs, boundary aging was
 about 10 % behind vanilla on the repair-heavy pipeline. Neither schedule is
 uniformly better; the interval and the staleness decide.
+
+The bounded-trail variant of §7.1 does not change this picture on the
+measured models: with MMAS the fork and the 200-step deep corridor have the
+same crashes and productive runs as with the primitive rule, and the
+readers-writers means differ by less than one standard error. A floor keeps
+a trail from being forgotten, but the decisions here are dominated by the
+pair layer and by the deposits themselves, so a floor alone is not a
+retention mechanism.
 
 ### 12.4 When the target and the catastrophe are indistinguishable
 

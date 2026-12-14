@@ -1449,6 +1449,10 @@ JsonValue campaignJson(const Net &net, const Session &session, const CampaignRep
     // GLM-5.3-Flash: the seeds, so a campaign can be reproduced from the report.
     o.set("seed", JsonValue::number(static_cast<double>(cfg.selectionSeed)));
     o.set("ant_seed", JsonValue::number(static_cast<double>(cfg.ants.seed)));
+    // CoPilot: the colony's trail rule (T0, v0.3.0). Always emitted, so the
+    // schema does not depend on the option.
+    o.set("ant_algorithm", JsonValue::string(toString(cfg.ants.algorithm)));
+    o.set("mmas_tau_min_ratio", JsonValue::number(cfg.ants.mmasTauMinRatio));
     o.set("deadlock_policy", JsonValue::string(toString(cfg.targets.deadlock)));
     o.set("livelock_policy", JsonValue::string(toString(cfg.targets.livelock)));
     // DeepSeek V4.1 Flash: the suggester's reaction to a satisfied target
@@ -1713,8 +1717,10 @@ JsonValue pheromoneJson(const Net &net, const Session &session)
     const AntColony &ants = session.ants();
     JsonValue o = JsonValue::object();
     o.set("model", JsonValue::string(net.name));
+    o.set("algorithm", JsonValue::string(toString(ants.algorithm())));
     o.set("tsuffix", JsonValue::number(static_cast<double>(ants.tsuffixLength())));
     o.set("tau_max", JsonValue::number(ants.tauMax()));
+    o.set("tau_min", JsonValue::number(ants.algorithm() == AntAlgorithm::MMAS ? ants.tauMin() : 0.0));
     o.set("iterations", JsonValue::number(static_cast<double>(ants.stats().iterations)));
     o.set("ant_walks", JsonValue::number(static_cast<double>(ants.stats().ants)));
 

@@ -9,6 +9,10 @@ AntColony::AntColony(ReachabilityGraph &rg, const CoverageDb &db, AntConfig conf
     : rg_(rg), db_(db), cfg_(std::move(config)), board_(rg, db, cfg_.targets), reverse_(rg), rng_(cfg_.seed)
 {
     cfg_.backpropDepth = std::max(cfg_.backpropDepth, kMinBackpropDepth);
+
+    // CoPilot: allocate the channels now so an already explored graph gets
+    // MMAS's optimistic tauMax start before the first walk.
+    ensure();
 }
 
 std::vector<AntColony::PairEntry> AntColony::pairEntries() const
@@ -48,7 +52,13 @@ void AntColony::ensure()
 {
     const std::size_t n = rg_.numEdges();
     if (attract_.size() < n) {
-        attract_.resize(n, 0.0f);
+        // CoPilot: MMAS starts every trail at tauMax, including the edges the
+        // lazy graph adds after the colony was built. The primitive rule keeps
+        // the historical zero start.
+        const auto initial = cfg_.algorithm == AntAlgorithm::MMAS
+                                 ? static_cast<float>(cfg_.tauMax)
+                                 : 0.0f;
+        attract_.resize(n, initial);
         repel_.resize(n, 0.0f);
     }
     // GLM-5.3-Flash: the trace-step hash of every transition (doku section
@@ -137,7 +147,7 @@ bool AntColony::pheromoneEdge(EdgeId e) const
            || !suppressesPheromone(rg_.net().transitions[t].pheromoneRole);
 }
 
-void AntColony::deposit(StateId at, double amount, std::vector<float> &channel)
+void AntColony::deposit(StateId at, double amount, std::vector<float> &channel, bool attractive)
 {
     reverse_.sync();
     ensure();
@@ -148,18 +158,23 @@ void AntColony::deposit(StateId at, double amount, std::vector<float> &channel)
         if (!pheromoneEdge(e))
             return;
         const double value = amount * std::pow(cfg_.depthDecay, static_cast<double>(depth));
-        channel[e] = static_cast<float>(std::min(cfg_.tauMax, static_cast<double>(channel[e]) + value));
+        // CoPilot: every deposit is capped at tauMax; MMAS also keeps an
+        // attractive trail above its floor. Repellent pheromone may fall to
+        // zero, which is what "nothing bad was taught here" means.
+        const double lo = cfg_.algorithm == AntAlgorithm::MMAS && attractive ? cfg_.tauMin() : 0.0;
+        const double next = std::clamp(static_cast<double>(channel[e]) + value, lo, cfg_.tauMax);
+        channel[e] = static_cast<float>(next);
     });
 }
 
 void AntColony::depositAttract(StateId at, double amount)
 {
-    deposit(at, amount, attract_);
+    deposit(at, amount, attract_, true);
 }
 
 void AntColony::depositRepel(StateId at, double amount)
 {
-    deposit(at, amount, repel_);
+    deposit(at, amount, repel_, false);
 }
 
 // GLM-5.3-Flash: the pair store (doku section 16). A deposit lands flat under
@@ -171,16 +186,23 @@ void AntColony::depositPairAttract(StateId at, const TraceCascade &arrival, doub
 {
     if (cfg_.tsuffixLength == 0)
         return;
+
+    // CoPilot: the sparse pair store keeps its own [0, tauMax] rule; MMAS
+    // bounds the edge channels, and a pair floor would retain every entry
+    // forever.
     PairPheromone &p = pairs_[PairKey{at, arrival.elements()}];
-    p.attract = static_cast<float>(std::min(cfg_.tauMax, static_cast<double>(p.attract) + amount));
+    p.attract = static_cast<float>(
+        std::clamp(static_cast<double>(p.attract) + amount, 0.0, cfg_.tauMax));
 }
 
 void AntColony::depositPairRepel(StateId at, const TraceCascade &arrival, double amount)
 {
     if (cfg_.tsuffixLength == 0)
         return;
+    // CoPilot: a repel deposit must never touch the attract channel.
     PairPheromone &p = pairs_[PairKey{at, arrival.elements()}];
-    p.repel = static_cast<float>(std::min(cfg_.tauMax, static_cast<double>(p.repel) + amount));
+    p.repel = static_cast<float>(
+        std::clamp(static_cast<double>(p.repel) + amount, 0.0, cfg_.tauMax));
 }
 
 AntColony::EraseResult AntColony::eraseTransition(TransitionIndex t)
@@ -194,7 +216,9 @@ AntColony::EraseResult AntColony::eraseTransition(TransitionIndex t)
             continue;
         if (attract_[e] != 0.0f || repel_[e] != 0.0f)
             ++result.edges;
-        attract_[e] = 0.0f;
+        // CoPilot: erasing a lesson returns an MMAS trail to its floor, not
+        // below it; the primitive rule returns to zero as before.
+        attract_[e] = static_cast<float>(cfg_.algorithm == AntAlgorithm::MMAS ? cfg_.tauMin() : 0.0);
         repel_[e] = 0.0f;
     }
     const std::uint32_t first = mix(kTraceSeed, stepHashOf(rg_.net().transitions[t]));
@@ -331,11 +355,11 @@ bool AntColony::arrive(StateId s)
 {
     switch (board_.classOf(s)) {
     case TargetBoard::StateClass::Forbidden:
-        deposit(s, cfg_.depositCatastrophe, repel_);
+        depositRepel(s, cfg_.depositCatastrophe);
         ++stats_.died;
         return true;
     case TargetBoard::StateClass::Seeking:
-        deposit(s, cfg_.depositTarget, attract_);
+        depositAttract(s, cfg_.depositTarget);
         ++stats_.foundTarget;
         return true;
     case TargetBoard::StateClass::Normal:
@@ -347,7 +371,7 @@ bool AntColony::arrive(StateId s)
             rg_.expand(s);
             --expansionsLeft_;
         } else {
-            deposit(s, cfg_.depositUnexplored, attract_);  // unexplored and out of budget to look
+            depositAttract(s, cfg_.depositUnexplored);  // unexplored and out of budget to look
             ++stats_.foundUnexplored;
             return true;
         }
@@ -356,7 +380,7 @@ bool AntColony::arrive(StateId s)
     EdgeId e = rg_.firstEdge(s);
     for (const Edge &edge : rg_.successors(s)) {
         if (!board_.forbidden(edge.target) && db_.edge(e).definite == 0) {
-            deposit(s, cfg_.depositUnexplored, attract_);
+            depositAttract(s, cfg_.depositUnexplored);
             ++stats_.foundUnexplored;
             return true;
         }
@@ -449,13 +473,25 @@ void AntColony::age(bool spareMatureTargets)
     const auto keepRepel = static_cast<float>(1.0 - cfg_.evaporationRepel);
     for (std::size_t e = 0; e < attract_.size(); ++e) {
         // Saturation is a coverage rule, not evaporation: even a spared way in
-        // loses its attraction once the edge is covered to the threshold.
-        if (db_.isSaturatedEdge(static_cast<EdgeId>(e)))
-            attract_[e] = 0.0f;
+        // loses its attraction once the edge is covered to the threshold. In
+        // MMAS the trail falls to its floor instead of being wiped, because
+        // every MMAS trail keeps a minimum chance.
+        if (db_.isSaturatedEdge(static_cast<EdgeId>(e))) {
+            attract_[e] = static_cast<float>(cfg_.algorithm == AntAlgorithm::MMAS
+                                                 ? cfg_.tauMin()
+                                                 : 0.0);
+        }
         if (isSparedEdge(static_cast<EdgeId>(e)))
             continue;
         attract_[e] *= keepAttract;
         repel_[e] *= keepRepel;
+        // CoPilot: MMAS bounds the attractive channel after every aging step;
+        // the repellent channel is only capped.
+        if (cfg_.algorithm == AntAlgorithm::MMAS) {
+            attract_[e] = static_cast<float>(std::clamp(static_cast<double>(attract_[e]),
+                                                        cfg_.tauMin(), cfg_.tauMax));
+            repel_[e] = static_cast<float>(std::clamp(static_cast<double>(repel_[e]), 0.0, cfg_.tauMax));
+        }
     }
     // GLM-5.3-Flash: the pair store evaporates with the same per-iteration
     // rates as the edge channels (doku section 16); an entry whose both

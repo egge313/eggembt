@@ -5933,3 +5933,71 @@ date; no other live version reference remains in the publication.
 Egge's review, commit, and push. The tracked changes are staged;
 `TODO.md` itself is not, and the untracked backup files, the lock file,
 `publication/svg-inkscape/`, and `temp/` are not.
+
+## 68. Update: 14 December 2026 (DeepSeek V4.1 Flash)
+
+The task in `TODO.md` for this round was:
+
+T0. There are modifications in the code, marked with a comment
+"CoPilot".  They are about an improved ACO. Can you fix them? If you
+can, check if they work better than our current primitive/classic ACO.
+
+The modifications were an unfinished MMAS variant. The MMAS parts
+were incomplete and partly wrong. The optimistic start was applied only to
+edges present at the first deposit, so a lazy expansion added later
+edges at zero. The floor was applied to the sparse (marking,
+T-suffix) pair store, where it would retain every pair ever deposited;
+worse, `depositPairRepel` raised the pair's attract to `tauMax`
+instead of leaving it alone. Saturation and `eraseTransition` under
+MMAS also erased the trail to zero, below the floor.
+
+The finished rule is opt-in and bounded. `--ant-algorithm primitive`
+(the default, with `classic` as a synonym) is the historical colony.
+`--ant-algorithm mmas` starts every attractive edge at `tauMax`,
+clamps attractive deposits and evaporation to
+[`tauMin`, `tauMax`], and returns a saturated or erased attractive
+edge to `tauMin`. `--mmas-tau-min-ratio` sets the floor as a fraction
+of `tauMax` (default 0.05). The repellent channel and the pair store
+keep [0, `tauMax`]: zero means that nothing bad was taught there, and
+a pair floor would prevent pruning. The console's colony line names
+the rule and, for MMAS, the floor; the campaign JSON carries
+`ant_algorithm` and `mmas_tau_min_ratio`, the pheromone dump carries
+`algorithm` and `tau_min`. `report` accepts the same two options, so
+an MMAS colony can be rebuilt from a log.
+
+`tst_ants` adds three tests: the optimistic start and the floor under
+deposits and evaporation, the floor after saturation and erasure, and
+the pair-repel isolation together with the pair store's pruning. The
+CLI test adds the default and MMAS
+console and JSON forms, the `classic` synonym, the usage errors, and
+the rebuilt dump; it has 72 scenarios. The full CTest run passed 22 of
+22.
+
+The empirical answer is that MMAS is not better on our models. On the
+fork benchmark of `tst_pheromone` (1000-state region, graph seed 7,
+six runs of 200 events, seeds 1--3, T-suffix 0 and 4), primitive and
+MMAS produced identical crashes, productive runs, and coverage; the
+same held on the 200-step deep corridor. On the readers-writers model,
+twenty seeds of eight 300-event runs with the T-suffix gave 64.6
+covered edges on average for primitive and 64.9 for MMAS, a paired
+difference of +0.3 with standard deviation 18 (ten wins, nine losses,
+one tie). A zero floor and a 0.005 floor stayed within one standard
+error. Atm and pots gave identical coverage. The 32,252-state
+long-running pipeline gave 280/272/278 edges over three seeds for
+primitive and 283/285/276 for MMAS, also mixed. The pair layer and
+the event deposits dominate the initial edge values, so the
+optimistic start changes little that the campaign can see.
+
+The manual gains the two options, the primitive/MMAS explanation in
+section 7.1, the output fields and the rebuild caveat in section 10.5,
+and the negative result in section 12.3. The publication defines both
+rules in the ant-colony section, cites Stützle and Hoos, and points the
+fork result at the new paragraph. The PDF is rebuilt for `v0.2.9` (the
+version bump is Egge's), dated 14 December 2026, 59 pages, no overfull
+boxes, no undefined references; Appendix II is byte-for-byte
+identical.
+
+The other tasks T1--T4 and L1 are untouched. Egge's review, commit,
+and push remain. The tracked changes are staged except `TODO.md`; the
+untracked backup files, the lock file, `publication/svg-inkscape/`,
+and `temp/` are not.

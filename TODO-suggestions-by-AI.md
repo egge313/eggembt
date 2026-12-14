@@ -1488,3 +1488,29 @@ need a policy decision. Egge's review, commit, and push are the only
 steps left for this round; the tracked changes are staged, and the
 untracked backup files, the lock file, `publication/svg-inkscape/`, and
 `temp/` are not.
+
+## Follow-up: v0.3.0 closes the CoPilot ACO task
+
+T0 asked for the CoPilot-marked ACO modifications to be fixed and for
+a check whether they beat the primitive/classic colony. The variant
+was an unfinished MMAS. It now compiles and is exposed as
+`--ant-algorithm primitive|classic|mmas` with `--mmas-tau-min-ratio`
+(default 0.05). The optimistic start and the floor apply only to the
+attractive edge channel; the repellent channel and the sparse pair
+store keep [0, `tauMax`], because a pair floor would prevent pruning.
+The pair-repel bug that raised a pair's attract to `tauMax` is fixed.
+
+The check is negative on the measured models. On the fork and deep
+corridor benchmarks the two rules produce the same crashes, productive
+runs, and coverage. On readers-writers, twenty seeds gave 64.6
+covered edges for primitive and 64.9 for MMAS, with a paired standard
+deviation of 18 (10 wins, 9 losses, 1 tie); zero and 0.005 floors
+stayed within one standard error. Long-running was mixed. The
+primitive rule therefore remains the default, and the new option is a
+way to test the trail rule rather than an improvement to adopt.
+
+The manual and the publication document both rules and the negative
+result. `tst_ants` pins the initialization, bounds, saturation,
+erasure, pair isolation, and pair pruning; `cli_test` covers the
+console, JSON and rebuild forms. CTest passed 22 of 22. The publication is 59 pages with
+no overfull boxes and an unchanged Appendix II.

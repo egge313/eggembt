@@ -480,6 +480,46 @@ run 2 "$EGGEMBT" run "$DRINKS" --simulate --evaporation-attract -0.1 \
 run 2 "$EGGEMBT" run "$DRINKS" --simulate --evaporation-repel 1.1 \
     && has "needs a number from 0 to 1"
 
+begin ant-algorithm
+# CoPilot (T0, v0.3.0): the primitive colony stays the default; MMAS is the
+# bounded-trail variant. The console and the JSON name the rule, the
+# pheromone dump carries it, and an unknown name is a usage error.
+run 0 "$EGGEMBT" run "$DRINKS" --simulate --quiescence 40 --no-color \
+    && has ", primitive" && has "coverage complete"
+run 0 "$EGGEMBT" run "$DRINKS" --simulate --quiescence 40 --quiet \
+    --json "$TMP/ant-default.json"
+grep -qF '"ant_algorithm":"primitive"' "$TMP/ant-default.json" \
+    || fail "json does not report the default primitive colony"
+grep -qF '"mmas_tau_min_ratio":0.05' "$TMP/ant-default.json" \
+    || fail "json does not report the default MMAS floor"
+run 0 "$EGGEMBT" run "$DRINKS" --simulate --quiescence 40 \
+    --ant-algorithm mmas --mmas-tau-min-ratio 0.1 --no-color \
+    && has ", mmas (attract floor 1)" && has "coverage complete"
+run 0 "$EGGEMBT" run "$DRINKS" --simulate --quiescence 40 \
+    --ant-algorithm classic --no-color && has ", primitive"
+run 0 "$EGGEMBT" campaign "$DRINKS" --simulate --quiescence 40 \
+    --max-runs 2 --max-events 40 --ant-algorithm mmas \
+    --mmas-tau-min-ratio 0.1 --quiet --json "$TMP/ant-campaign.json"
+grep -qF '"ant_algorithm":"mmas"' "$TMP/ant-campaign.json" \
+    || fail "the campaign json does not report the MMAS colony"
+grep -qF '"mmas_tau_min_ratio":0.1' "$TMP/ant-campaign.json" \
+    || fail "the campaign json does not report the MMAS floor"
+run 0 "$EGGEMBT" run "$DRINKS" --simulate --quiescence 40 --quiet \
+    --ant-algorithm mmas --mmas-tau-min-ratio 0.1 \
+    --json "$TMP/ant-mmas.json" --dump-pheromone "$TMP/ant-mmas-pheromone.json"
+grep -qF '"ant_algorithm":"mmas"' "$TMP/ant-mmas.json" \
+    || fail "json does not report the MMAS colony"
+grep -qF '"mmas_tau_min_ratio":0.1' "$TMP/ant-mmas.json" \
+    || fail "json does not report the MMAS floor"
+grep -qF '"algorithm":"mmas"' "$TMP/ant-mmas-pheromone.json" \
+    || fail "the pheromone dump does not name the MMAS colony"
+grep -qF '"tau_min":1' "$TMP/ant-mmas-pheromone.json" \
+    || fail "the pheromone dump does not report the MMAS floor"
+run 2 "$EGGEMBT" run "$DRINKS" --simulate --ant-algorithm nonsense \
+    && has "needs primitive or mmas"
+run 2 "$EGGEMBT" run "$DRINKS" --simulate --mmas-tau-min-ratio 1.1 \
+    && has "needs a number from 0 to 1"
+
 begin evaporate-restored-pheromones
 # DeepSeek V4.1 Flash: the merge-time aging of restored teaching (doku
 # section 34). The switch is opt-in, the console names it, and the JSON
@@ -1246,10 +1286,17 @@ run 2 "$EGGEMBT" report "$ATM" --log "$TMP/inspect.log" --since 2020-01-01 \
 # the pair store rebuilt at the campaign's --tsuffix.
 run 0 "$EGGEMBT" report "$ATM" --log "$TMP/inspect.log" --dot "$TMP/inspect.dot" \
     --net-dot "$TMP/inspect-net.dot" --net-coverage "$TMP/inspect-net-coverage.json" \
-    --coverage-elements --tsuffix 4 --dump-pheromone "$TMP/inspect-pheromone2.json" \
+    --coverage-elements --tsuffix 4 --ant-algorithm mmas --mmas-tau-min-ratio 0.1 \
+    --dump-pheromone "$TMP/inspect-pheromone2.json" \
     --json "$TMP/inspect-report.json" \
     && has "Graph written" && has "Petri net written" && has "Net coverage written" \
     && has "Pheromone written"
+grep -q '"algorithm":"mmas"' "$TMP/inspect-pheromone2.json" \
+    || fail "the rebuilt pheromone dump does not name the MMAS colony"
+grep -q '"tau_min":1' "$TMP/inspect-pheromone2.json" \
+    || fail "the rebuilt pheromone dump does not report the MMAS floor"
+run 2 "$EGGEMBT" report "$ATM" --log "$TMP/inspect.log" --ant-algorithm nonsense \
+    && has "needs primitive or mmas"
 grep -q 'penwidth=3' "$TMP/inspect.dot" || fail "the coverage drawing has no threshold-reached element"
 grep -q 'color="#2e7d32"' "$TMP/inspect.dot" || fail "the coverage drawing has no green element"
 grep -q 'coverage: green = visited' "$TMP/inspect.dot" || fail "the coverage drawing lacks its legend"
