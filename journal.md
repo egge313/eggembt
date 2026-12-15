@@ -6001,3 +6001,268 @@ The other tasks T1--T4 and L1 are untouched. Egge's review, commit,
 and push remain. The tracked changes are staged except `TODO.md`; the
 untracked backup files, the lock file, `publication/svg-inkscape/`,
 and `temp/` are not.
+
+## 69. Update: 15 December 2026 (DeepSeek V4.1 Flash)
+
+The tasks in `TODO.md` for this round were:
+
+> T0. Let's continue the work on MMAS. Is the ants' best solution
+> selection mechanism also according to MMAS? Was it implemented at all? This may be
+> interesting. Read:
+> docs/Comparative_Analysis_of_Four_Prominent_Ant_Colony_.pdf. I think
+> the benefits of might show in L1.  We need a new section in the
+> publication: "Considering which ACO variants to select". Write a
+> draft. (Somehow I get the feeling we already have one of our own.)
+
+> T1. Regarding "report --dot FILE", a better wording for
+> "The drawing" would "Visualization". To be fixed in the publication
+> and userdoc.md.
+
+> T2. Regarding "The edge channel saturates, and a sought target
+> outshouts it". This is something we have to put some signifant effort
+> on. (1) Can we change the weight on sought targets, so that for some
+> particular instance of the problem, we would overcome it? (2) Can we
+> recognize the problem programmatically, especially with a new command
+> line feature? Something like "--edge-channel-saturation-detection T1
+> T2 T3". This is definitely worth a section in the publication, even if
+> it could not be solved." -- Thank you, AI, this was a good find.
+
+> T3. New feature: P-tail, short for "predecessor tail". Goes under
+> --ptail <N>, where the default is 3. Instead calculating the T-suffix
+> using all of the trace, we only use N previous transitions on the
+> trace. This should solve the T-suffix problem of considering any
+> difference in the trace as distinctive, which make life harder for
+> pheromones. Question: Is there any case where T-suffix is more
+> beneficial than P-tail?  IMHO --ptail and --tsuffix are mutually
+> exclusive.
+
+> T4. Suppose we have a large part of the RG explored, and we are only
+> interested in what happens in the unexplored frontier. One of the
+> options is to make one of the frontier markings a priority target and
+> label the trace to it as milestones. If need be, mark the transitions
+> on the trace to the frontier as prelude. Create a test for this and
+> document your findings in the user manual.
+
+> T5. I did some testing on the reader-writers example, running it like
+> 35 times with vanilla and T-suffix. However, I failed to reach full
+> coverage (which should have happened). Could the reason be that the
+> target is about having the readers and writers in an idle
+> state. Should't there be a target with 1 writer writing, and another
+> with 3 readers reading?
+
+> L1. Using the long-running test for a huge state space, do a daily
+> campaign with the following objective: Try to reach full coverage with
+> a daily effort of, say, max 5000 markings under a wall-clock cap. The
+> next day you will continue with today's pheromones and markings. My
+> hypothesis is that after a while the advance is going to be slow. IMHO
+> we may need to find a way to run eggembt as quickly as possible to the
+> unresolved markings first (this is a candidate for a new feature,
+> something like --expansionist), and only then resume to normal
+> vanilla/T-suffix order of things. Describe the longterm task test
+> setup verbatim. Report daily about the findings and progress.
+
+### T0: the ACO comparison and the missing best-ant rule
+
+The comparison paper is real and its four algorithms are AS, ASRank, MMAS,
+and ACS.  It finds ACS fastest on small TSP instances, MMAS competitive at
+every scale and strongest at 1000 cities or more, and ASRank the weakest.
+It also calls PACS the medium-scale winner although PACS is not one of the
+four algorithms it defines; that sentence is a pointer to the family, not
+a reproduced result.
+
+The best-ant selection of MMAS is **not** implemented, and the code does
+not pretend otherwise.  Our `--ant-algorithm mmas` is the bounded variant:
+the attractive channel starts at `tauMax`, and evaporation, deposits,
+saturation, and erasure keep it in `[tauMin, tauMax]`; the repellent
+channel and the pair store keep `[0, tauMax]`.  There is no iteration-best
+or global-best ant whose tour is the only one allowed to deposit.  A
+coverage campaign has no scalar tour to rank: the ants are local scouts,
+each walk ends at an arrival, and the useful lesson is the target,
+milestone, or catastrophe that the walk found.  Ranking walks by length or
+by new edges would bias the colony toward one kind of lesson.  Full MMAS
+best-ant selection is therefore left as an L1 experiment, not claimed as
+implemented.
+
+The publication gains a new section, "Considering which ACO variants to
+select", with the citation `abdelmoaty2024comparative`.  It separates the
+trail arithmetic that transfers (the optimistic start and the bounds) from
+the best-ant selection that does not, and it names the daily long-term
+campaign as the testbed for the missing experiment.  The empirical result
+of §68 stands: the bounded rule does not beat the primitive rule on the
+measured models, because the event deposits and the pair layer dominate
+the initial values.
+
+### T1: "Visualization", not "The drawing"
+
+`report --dot FILE` now says "Visualization" in both `userdoc.md` and the
+publication.  The remaining occurrences of "drawing" are ordinary English,
+not the name of the output.
+
+### T2: the saturation is real, measurable, and now detectable
+
+`--target-attraction N` sets the ants' deposit when they reach a
+still-sought target: default 2.0, range 0 to 1000.  The deposit is capped
+at `tauMax` like every other one, so the option changes how soon the cap
+arrives, not what happens after both channels have arrived.
+
+The fork sweep is the negative result.  With the edge channel only, target
+attractions 0, 0.25, 0.5, 1, 2, 5, and 10 all give five crashes, one long
+run, 201 covered edges, and 230 stimuli.  The shared edge is at the cap
+under both channels in every row; once the target's attract and the
+catastrophe's repel are both saturated, the suggester's fixed weights
+decide and the deposit size no longer matters.  The unit test now asserts
+that invariance rather than printing it, so a future weight change cannot
+silently break the finding.
+
+`--edge-channel-saturation-detection T...` takes one or more transition
+ids, watches every edge into those transitions, and reports at the end of
+the campaign how many watched edges reached the attract cap, the repel
+cap, or both, with the largest values seen.  The console prints one line
+per transition, the JSON carries `edge_channel_saturation`, and `report`
+accepts the option and rebuilds the channels from the log before applying
+the same watch.  It is a diagnostic, not a fix: it names the lesson that
+is being shouted down.
+
+The readers-writers model makes the conflict visible.  A six-run,
+300-event campaign against the built-in simulator, watching the two grant
+transitions, reports:
+
+```
+Edge-channel saturation
+  writer_grant  20 edge(s), attract capped 19, repel capped 13, both 12;
+                max attract 9, max repel 9.8
+  reader_grant  18 edge(s), attract capped 18, repel capped 17, both 17;
+                max attract 9, max repel 9.8
+```
+
+The `both` count is the number of edges on which the two lessons have
+cancelled each other's information; that count, not the deposit weight,
+is the diagnostic.  The user manual rewrites §12.1 around the fork sweep,
+the saturation table, and the new option; the publication replaces the
+shortcomings placeholder with §9.1.
+
+### T3: the P-tail is a nested suffix family
+
+`--ptail N` (1 to 8; bare `--ptail` means 3) keeps the last N steps and
+stores a lesson under every suffix length 1 to N.  A lookup takes the
+strongest match among those lengths, so a lesson learned under a five-step
+tail is still found by an arrival that shares only its last two steps.
+The layer is off until `--ptail` or `--tsuffix` is given, and the two are
+mutually exclusive; giving both is a usage error.
+
+The pair key and entry carry their `length`, the deposits store every
+length from 1 to N, and a continuation or `report` rebuilds the pairs at
+the campaign's length.  The JSON carries `ptail`, the pheromone dump gives
+each pair's `length`, and `report --ptail N` must be given the campaign's
+value.  The console names the pair layer in `Guidance`.
+
+The answer to whether T-suffix is ever better is yes, in principle.  If a
+good and a bad route share their last three steps and differ only at step
+six, `--ptail 3` cannot separate them while `--tsuffix 6` can.  The fork
+benchmark does not separate the two: `--tsuffix 4`, `--ptail 3`, and
+`--ptail 4` each give 201 covered edges for ten seeds, with the same two
+seeds at 200.  The choice is a claim about how far back the cause lies,
+not a measured win on that model.  The manual gains §7.2.1 and the
+publication gains "The P-tail" after the T-suffix section.
+
+### T4: the frontier recipe works when the approach is already explored
+
+The test `frontierTargetRecipe` builds 600 old branches at a hub, a
+20-step prelude from the initial marking to the hub, and a 50-step
+unexplored corridor whose first marking is the target.  Four runs of 200
+events, seeds 1 and 2:
+
+```
+                         runs  target hit  covered  milestone  prelude
+plain (no target)           4       no          740       -         -
+intentional target          1       yes          21       no        no
+target + milestone+prelude  1       yes          21       yes       0.00
+```
+
+The priority target is the decisive lever: without it every run stays in
+the old branches; with it the first run ends at the frontier before the
+old region is touched.  The modelling claims hold: the frontier step is
+in `milestones_reached`, the prelude edges carry exactly zero attract
+pheromone, and the frontier edge carries 2.25 (the target's and the
+milestone's deposit).  Distance is the limit: a target 50 steps beyond the
+hub is not reached before the old region while the old branches are still
+fresh, because the suggester's step cost grows with the distance and a
+one-step pheromone bonus cannot outweigh a 50-step detour.  The recipe is
+for a target at the edge of the known graph, not a teleport across an
+unexplored region.  The manual documents it in §13.8 and the publication
+in §10.5.
+
+### T5: the idle target was the missing goal, and the SUT decides the rest
+
+Egge's diagnosis was right.  The original target, `critical-section-empty`,
+describes only the idle state; the two active situations had no goal of
+their own.  The model now declares `writer-active` and
+`three-readers-active` as non-intentional targets.  A non-intentional
+target neither ends a run nor legitimizes a terminal cycle; it enters the
+target board and the ants' deposit.  Both added states are safe: the error
+marking needs a writer and a reader at the same time.
+
+The model has 50 reachable states and 148 edges; twelve states are in the
+`writer-and-reader-overlap` error region, the other 38 are safe.  A
+300-run campaign with the buggy mode of the agent covers all 50 states
+(all 38 safe and all 12 error) and 134 edges.  The erroneous SUT enters
+the overlap region even when the suggester avoids it.  The `once` target
+is marked satisfied after the first run, and the phase veto then keeps the
+*planner* out of the region, but it cannot stop the buggy SUT from failing
+on its own; the first six runs cover all twelve error states.  The fixed
+mode, which never overlaps, covers 37 of 50 states and 70 edges: it
+reaches 37 of the 38 safe states, including `three-readers-active` in the
+first run, but it cannot reach the twelve error states because its
+behaviour is correct.  The one safe state the fixed mode misses,
+`writer_queuing:2, reader_idle:3`, is an ordering state that the built-in
+simulator covers; with `--satisfied-target-policy ignore`, the simulator
+covers all 50 states and 147 edges.
+
+So full coverage is possible, but only with a SUT that can actually enter
+the error region; a correct SUT cannot, and its 37/50 is the honest
+result.  Weakening the error target would not change that.  The manual
+rewrites §13.3 and the publication rewrites §10.4 around this finding.
+
+### L1: day 1 of the daily campaign
+
+The setup is deliberately simple: the long-running model, the `both-fixed`
+agent, coverage priority, 40 ms quiescence, a 300-second budget, and a run
+cap chosen to land near 5,000 new markings.  Day 1 was:
+
+```
+./build/eggembt campaign contrib/long-running.json \
+  --agent "./build/long-running-agent both-fixed" \
+  --quiescence 40 --goal-priority coverage \
+  --budget 300s --max-runs 180 \
+  --log contrib/long-running.runs.jsonl \
+  --log-file contrib/long-running.campaign.jsonl \
+  --log-note "L1 daily campaign, 15 December 2026, day 1: about 5000 new markings"
+```
+
+It stopped on the run limit after 180 runs and 91.8 seconds, not on the
+budget.  Coverage rose to 5,032 of 32,252 markings (16%), 5,568 of 43,002
+edges (13%), and all 138 transitions.  The colony walked 11,505 rounds
+and 230,100 ant walks.  A three-run continuation on a copy of the log
+restored the 180 earlier runs and continued from 5,032 to 5,090 markings
+and 5,635 edges, which confirms that `--log` starts a new attempt from
+today's pheromones and coverage.
+
+The 800-run shakedown before the daily series had already calibrated the
+shape: 453 seconds, 12,957 markings and 15,066 edges, 44,086 ant rounds,
+and 881,720 walks.  The daily run cap, not the clock, is the control; the
+next days will use the same command and report the marginal yield as the
+easy frontier is consumed.  The run log is `contrib/long-running.runs.jsonl`
+(untracked because of its size); the tracked campaign log is
+`contrib/long-running.campaign.jsonl`.
+
+### Build and records
+
+The version is `v0.3.1` in `src/Version.h`, the publication title, the
+README, INSTALL, and the CLI test's version pin.  The publication is dated
+15 December 2026 and has 64 pages, no overfull boxes, and no undefined
+references; Appendix II is byte-for-byte identical to the committed
+version.  The full CTest run passed all 22 tests, including `cli_test` and
+`publication_build`.  The tracked changes are staged except `TODO.md`;
+the untracked backup files, the lock file, `publication/svg-inkscape/`,
+`temp/`, and the L1 run log are not staged.  Egge's review, commit, and
+push remain.  The new M1--M5 tasks are left for the next round.

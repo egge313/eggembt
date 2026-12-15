@@ -143,7 +143,7 @@ The three commands under Quick start are enough for a working build.
 `cmake --install build --prefix "$HOME/.local"` installs `eggembt`,
 `ref-agent`, and, on POSIX, `gdb-agent`; `INSTALL.md` has the details,
 including the optional MariaDB and gdb dependencies.  The product version is
-`v0.2.9`.
+`v0.3.1`.
 
 ## Documentation map
 

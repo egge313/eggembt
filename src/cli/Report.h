@@ -118,6 +118,15 @@ pn::JsonValue campaignJson(const pn::Net &net, const pn::Session &session, const
                            const std::optional<pn::SessionConfig::ReuseInfo> &reuse = std::nullopt,
                            const std::vector<std::string> &notes = {});
 
+// DeepSeek V4.1 Flash (T2, v0.3.1): what the edge channels named by
+// --edge-channel-saturation-detection did. The console block is silent when
+// nothing was watched; the JSON array is always emitted (possibly empty) so
+// the schema does not depend on the option.
+void printEdgeChannelSaturation(const Console &con, const pn::Net &net,
+                                const std::vector<pn::AntColony::SaturationRow> &rows);
+pn::JsonValue edgeChannelSaturationJson(const pn::Net &net,
+                                        const std::vector<pn::AntColony::SaturationRow> &rows);
+
 // DeepSeek V4.1 Flash: the colony's pheromone, keyed readably (doku section 21):
 // per edge the source and target markings, the transition, attract, repel and
 // the static region; per (marking, T-suffix) pair its list and both channels.

@@ -18,6 +18,7 @@
 \usepackage{url}
 \usepackage{graphicx} %% egge: PNG picture inclusion
 \usepackage{listings} %% egge: lstlisting
+\usepackage{tocloft}  %% egge: table of contents
 
 \newtheorem{definition}{Definition}[section]
 \newtheorem{proposition}[definition]{Proposition}
@@ -61,14 +62,19 @@
 \newcommand{\ioco}{\operatorname{ioco}}
 \newcommand{\Straces}{\operatorname{Straces}}
 
+%% Table of contents settings
+\cftsetindents{section}{0em}{2.5em}
+\cftsetindents{subsection}{0em}{2.5em}
+\setcounter{tocdepth}{2}
+
 \title{\textbf{Ant Colony Optimization for Coverage in Model-Based Testing}}
 \author{Esa Kettunen \\
         The \texttt{eggembt} Project \\
-        Version v0.2.9 \\
+        Version v0.3.1 \\
         \texttt{esa.kettunen@gmx.com}
        }
   
-\date{Draft of 14 December 2026}
+\date{Draft of 15 December 2026}
 
 \begin{document}
 
@@ -571,7 +577,7 @@ forbidden, it merely stops competing with unexplored ones.  At the coverage
 level, saturation also wipes an edge's attractive pheromone during
 evaporation.
 
-\paragraph{Drawings.}
+\paragraph{Visualization.}
 We provide two Graphviz \cite{gansner2000open} renderings as views to the
 same database. \emph{ The reachability graph view} maps a state $s$ or
 edge $e$ to dark green and width three when its definite count reaches
@@ -658,7 +664,7 @@ target is a policy.  A \emph{phase policy} is one of \textsf{veto},
 \texttt{-{}-satisfied-target-policy}.  The default phase policy,
 \textsf{veto}, imposes the \emph{phase veto}, also called the \emph{hard
 veto}: a candidate input is refused when every edge it can take from the
-current belief leads into a marking of class $\cls=\mathsf{Forbidden}$, and
+current belief leads into a marking of $\cls=\mathsf{Forbidden}$, and
 the plan search never routes through such a marking.  If only some of the
 input's edges enter a forbidden marking, the input is not vetoed; that
 fraction is the hazard term of Section~\ref{sec:suggester}.  The
@@ -878,7 +884,7 @@ state space changes; the Markov statement holds between growth events, and a
 growth step is deterministic given the current walk and the expansion budget.
 The SUT's own moves contribute their own kernel, which is integrated into
 $\Pr(\cdot\mid s)$ when it is fixed.  This is the precise sense in which the
-heuristic is stochastic: the net and its reachability graph are not random;
+heuristic is stochastic: the net and its reachability graph are not random, whereas
 the Markov-modulated walk and the random field it leaves behind are.
 
 \subsection{Arrival, deposits, and back-propagation}\label{sec:deposits}
@@ -1054,6 +1060,39 @@ and a recorded vanilla run can be replayed with he feature on: the
 pair store will be rebuilt from the steps under the campaign's current
 length.
 
+\subsection{The P-tail}\label{sec:ptail}
+
+The T-suffix is an exact-match key.  Two arrivals at the same marking share
+a pair lesson only if their whole $N$-element lists agree; when runs differ
+in their early steps but agree on the recent ones, the lesson does not
+transfer.  The \emph{P-tail} (predecessor tail) truncates the memory: for a
+length $N\in\{1,\dots,8\}$ it keeps the last $N$ steps, deposits a lesson
+under every suffix length $1,\dots,N$, and at lookup takes the strongest
+match among those lengths.  The store is therefore a nested family of
+suffixes rather than one exact list.  A lesson learned under a five-step
+tail is still found by an arrival that shares only its last two steps; the
+shorter the shared tail, the weaker the evidence, but the lesson is not
+lost.
+
+The option is \texttt{-{}-ptail N}, with a bare \texttt{-{}-ptail} meaning
+the default $3$.  It is mutually exclusive with \texttt{-{}-tsuffix}: both
+describe the same trace history, and a campaign that gives both is a usage
+error.  The layer is off until one of the two is given.  The JSON report
+carries \texttt{ptail}, the pheromone dump gives each pair's
+\texttt{length}, and a continued campaign rebuilds the pairs at the same
+length (\texttt{report -{}-ptail N}).
+
+The choice between the two is a claim about how far back the cause lies.
+P-tail is the better default when a run's exact prefix is noise and the
+recent steps carry the lesson.  T-suffix is better when the discriminating
+step is older than $N$: if a good and a bad route share their last three
+steps and differ only at step six, \texttt{-{}-ptail 3} cannot separate
+them, while \texttt{-{}-tsuffix 6} can.  On the fork benchmark the two are
+indistinguishable: \texttt{-{}-tsuffix 4}, \texttt{-{}-ptail 3}, and
+\texttt{-{}-ptail 4} each cover 201 edges for ten seeds, with the same two
+seeds at 200.  The default P-tail is thus a modelling decision, not a
+measured win on that model.
+
 \subsection{One iteration}\label{sec:iteration}
 
 \begin{algorithm}[H]
@@ -1091,6 +1130,58 @@ generator on top of \texttt{std::mt19937\_64}, so the result does not depend
 on the standard library's distribution implementation.  A round may expand at
 most 200 new markings in total, shared by all its ants.  The default number of
 ants is 20 and the default walk length is 40 steps.
+
+\section{Considering which ACO variants to select}
+\label{sec:aco-variants}
+
+The colony in this document is one point in the ACO family, and the choice
+deserves an argument.  A recent comparison of four prominent variants
+\cite{abdelmoaty2024comparative} evaluates Ant System (AS), Rank-Based Ant
+System (ASRank), Max-Min Ant System (MMAS), and Ant Colony System (ACS) on
+TSP instances from fewer than 100 to more than 1000 cities.  Its findings
+agree with the older literature: ACS converges fastest on small instances
+but becomes less consistent on large ones, MMAS is competitive at every
+scale and particularly strong at $n\ge1000$ because its trail bounds and
+best-ant update resist stagnation, and ASRank's ranking and elitism do not
+pay off.  The paper's results section also names PACS as the medium-scale
+winner, although PACS is not among the four algorithms it defines; that
+claim is best read as a pointer to the family, not as a reproduced result.
+
+Those results are about constructing a tour with a scalar cost.  A coverage
+campaign is a different problem: the ``solution'' is a set of covered
+edges, targets, and faults, not a permutation; a run is open-ended; and a
+deposit is a local lesson about an arrival, not a share of a global tour
+length.  Three consequences follow.
+
+First, the part of MMAS that transfers is the \emph{trail arithmetic}: the
+optimistic start at $\Tau$ and the $[\tau_{\min},\Tau]$ bounds keep a
+covered edge from disappearing and a single catastrophe from erasing a
+region.  Both are implemented (Section~\ref{sec:aco}) and both are
+measurable on the fork benchmark; they do not change its outcome, because
+the event deposits dominate the initial values.
+
+Second, the part that does not transfer directly is \emph{best-ant-only
+selection}.  MMAS lets only the iteration-best or global-best ant deposit.
+A coverage campaign has no global best tour to rank ants by: the ants are
+local scouts, each walk ends at an arrival that is itself the lesson, and
+the useful deposit is the target, milestone, or catastrophe the walk found.
+Ranking walks by length or by new edges would bias the colony toward one
+kind of lesson.  Our MMAS option is therefore deliberately the bounded
+variant, and this document says so rather than claiming a full MMAS.
+
+Third, the comparison suggests an experiment rather than an immediate
+switch.  The long-running pipeline (Section~\ref{sec:long-running-scale})
+is large enough for the scale effect to matter, and the daily campaign of
+Section~\ref{sec:longterm} is the natural testbed: add a best-ant mode that
+deposits only from the walk with the best coverage gain, run it beside the
+primitive and bounded rules on the same seeds, and compare the markings per
+wall-clock minute.  Until that experiment exists, the default stays
+primitive, the bounded MMAS rule stays opt-in, and ACS/PACS are candidates
+for the small-graph regime only after their best-ant and local-update
+semantics have been defined for coverage.  The tentative selection rule is
+therefore: bounded MMAS for large graphs when the bounds help, primitive
+for the default, and no claim about ACS or PACS before they are
+implemented.
 
 \section{The suggester}\label{sec:suggester}
 
@@ -1639,11 +1730,73 @@ selection rule.
         \includegraphics[width=15.5cm]{figures/figure2-aco-crash-suggester-300dpi.png}
 \end{figure}
 
-\section{Shortcomings of using pheromones}
+\section{Shortcomings of using pheromones}\label{sec:shortcomings}
 
-\begin{sloppypar}
-\texttt{*** Egge: This section should cover the subject matter of userdoc.ms §12.1 ``The edge channel saturates, and a sought target outshouts it''. *** }
-\end{sloppypar}
+\subsection{The edge channel saturates, and a sought target outshouts it}
+\label{sec:saturation}
+
+Every edge channel is capped at $\Tau=10$ (Section~\ref{sec:aco}).  A
+catastrophe deposits $3.0$ at the shortest way in and grows by
+$0.25\cdot3.0$ per input on the way, up to $9.0$ per lesson; repeated
+lessons add until the cap.  A still-sought target deposits $2.0$ by default
+and every ant that reaches it deposits again.
+Two consequences follow.  First, more walking is not more learning: once
+an edge is at the cap, further deposits change nothing, so the channel
+cannot express ``twice as bad''.  Second, a sought target and a
+catastrophe can saturate the same edge.  While a crash prediction or an
+error is still to be reproduced, the target board keeps it a goal, so its
+attract lands on the same edges as the catastrophe's repel.  When both
+reach the cap, the values stop carrying information and only the fixed
+weights of the choice rule decide.
+
+The fork benchmark (Section~\ref{sec:fork}) shows the first half: an
+edge-only colony is exactly as good as no colony, while the T-suffix layer
+separates the routes and recovers the campaign.  The second half is the
+target-attraction sweep: with the edge channel only, values
+$0,0.25,0.5,1,2,5,10$ all give five crashes, one long run, and 201 covered
+edges.  The shared edge is at the cap under both channels in every case;
+the weight changes how soon the cap arrives, not the saturated balance.
+The answer to whether a weight change can overcome the conflict is
+therefore: only before saturation, and not on this model.
+
+The readers-writers model makes the conflict visible.  The writer's grant
+edge leads to the sought \texttt{writer-active} marking and also to the
+\texttt{writer-and-reader-overlap} error region.  A six-run, 300-event
+campaign against the built-in simulator, watching the two grant
+transitions, reports Table~\ref{tab:rw-saturation}.  The \texttt{both} count is the number of
+edges on which the two lessons have cancelled each other's information;
+that count, not the deposit weight, is the diagnostic.
+
+\begin{table}[H]
+\centering
+\caption{Edge-channel saturation on the readers-writers model (seed 1,
+six runs of 300 events).}
+\label{tab:rw-saturation}
+\begin{tabular}{lrrrrrr}
+\hline
+transition & edges & attract & repel & both & max $a$ & max $r$\\
+\hline
+\texttt{writer\_grant} & 20 & 19 & 13 & 12 & 9 & 9.8\\
+\texttt{reader\_grant} & 18 & 18 & 17 & 17 & 9 & 9.8\\
+\hline
+\end{tabular}
+\end{table}
+
+The feature \texttt{-{}-edge-channel-saturation-detection T...} takes one or
+more transition ids, watches every edge into those transitions, and reports
+at the end of the campaign how many watched edges reached the attract cap,
+the repel cap, or both, together with the largest values seen.  The same
+block is in the JSON report under \texttt{edge\_channel\_saturation}, and
+\texttt{report} accepts the option and rebuilds the channels from the log
+before applying the watch.  It is a diagnostic, not a fix: it names the
+lesson that is being shouted down, so the next step can be a T-suffix or
+P-tail (separate the routes), a modelling change (split the transition or
+add a milestone), or an explicit decision to accept the limit.
+
+The unresolved frontier's deposit has the same ceiling: values 64, 256, and
+1000 produce the same long-running campaign run for run, because the
+five-step halo is already at the cap at every depth.  The default 1.0 is
+the setting to keep (Table~\ref{tab:long-frontier}).
 
 \section{Application: what the campaigns found}\label{sec:application}
 
@@ -1835,17 +1988,112 @@ seeds: the exception is the seed where both configurations stay at 201, and
 the collapse without the pair layer shows that the trap is not an artefact of
 the larger model.
 
-The lesson is not ``ants help''.  It is that one value per state cannot carry
-``this way in is fatal'' while the target walks keep saying ``this state is on
-the way''.  The second memory, keyed by how the state was reached, can.  This
-is exactly the role of the T-suffix layer in Section~\ref{sec:tsuffix}, and it
-is why the layer is optional: on models where the safe and the bad route do
-not share their recent history, the edge channel is enough, and the pair store
+The lesson is not ``ants help''.  It is that one value per state
+cannot carry ``this way in is fatal'' while the target walks keep
+saying ``this state is on the way''.  The second memory gained by
+using T-suffix, keyed on how the state was reached, is able provide
+this vital piece of information.  This is exactly the role of the
+T-suffix layer in Section~\ref{sec:tsuffix}, and it is why the layer
+is optional: on models where the safe and the bad route do not share
+their recent history, the edge channel is enough, and the pair store
 only costs memory.
+
+\subsection{The readers-writers model: what the SUT can reach}
+\label{sec:rw}
+
+The readers-writers model has 50 reachable states and 148 edges.  Twelve
+states lie in the \texttt{writer-and-reader-overlap} error region; the other
+38 are safe.  The original target, \texttt{critical-section-empty}, describes
+only the idle state, so the two active situations had no goal of their own.
+The model now declares \texttt{writer-active} and
+\texttt{three-readers-active} as non-intentional targets: a writer in its
+critical section, and three readers in theirs.  Both are safe, because the
+error marking requires a writer and a reader at the same time.  A
+non-intentional target neither ends a run nor legitimizes a terminal cycle;
+it only enters the target board and the ants' deposit.
+
+The effect is measurable.  A 300-run campaign with the buggy mode of the
+readers-writers agent covers all 50 states (all 38 safe and all 12 error)
+and 134 of 148 edges.  The erroneous SUT enters the overlap region even
+when the suggester avoids it.  The \texttt{once} target is marked satisfied
+after the first run, and the phase veto then keeps the \emph{planner} out
+of the region, but it cannot stop the buggy SUT from failing on its own;
+the first six runs cover all twelve error states.  The fixed mode, which
+never overlaps, covers 37 of 50 states and 70 edges: it reaches 37 of the
+38 safe states, including \texttt{three-readers-active} in the first run,
+but it cannot reach the twelve error states because its behaviour is
+correct.  The one
+safe state the fixed mode misses, \texttt{writer\_queuing:2,
+reader\_idle:3}, is an ordering state that the built-in simulator covers.
+With \texttt{-{}-satisfied-target-policy ignore}, the simulator covers all
+50 states and 147 edges, which isolates the graph from the policy: every
+safe state is reachable by some SUT, and the error states are reachable by
+a faulty one.
+
+The lesson is not to weaken the error target.  If the test question needs
+the error region, use a SUT (or a fault injection) that can actually enter
+it; if the product is fixed, the twelve error states are unreachable by
+design and the fixed mode's 37/50 is the honest result.
+\texttt{-{}-satisfied-target-policy ignore} or \texttt{penalise} is for a
+model whose only route to coverage passes a satisfied target, not a
+substitute for a faulty SUT.
+
+\subsection{The frontier behind a large explored region}
+\label{sec:frontier}
+
+When most of the reachability graph is already known and the next question
+is at its edge, the campaign can spend all its effort on the large old
+part.  The recipe is to make one frontier marking an intentional target,
+label the trace to it as milestones, and mark the setup before the trace
+as a prelude; \texttt{-{}-goal-priority targets} then puts the target and
+the milestones ahead of fresh coverage.
+
+The unit test \texttt{frontierTargetRecipe} builds the smallest version:
+600 old branches at a hub, a 20-step prelude from the initial marking to
+the hub, and a 50-step unexplored corridor whose first marking is the
+target.  Four runs of 200 events, seeds 1 and 2, give
+Table~\ref{tab:frontier}.  Without the target the suggester spends every
+run on the old branches and never enters the corridor.  With it, the first
+run ends at the frontier before the old region is touched.  The milestone
+and the prelude do not change that first reach on this one-step frontier,
+but their claims hold: the frontier step is reported in the run's
+\texttt{milestones\_reached}, the prelude edges carry exactly zero attract
+pheromone, and the frontier edge carries the target's and the milestone's
+deposit (2.25 in the test).
+
+\begin{table}[H]
+\centering
+\caption{The frontier-target recipe (600 old branches, 20-step prelude,
+50-step corridor, four runs of 200 events; seeds 1--2 agree).}
+\label{tab:frontier}
+\begin{tabular}{lrrrr}
+\hline
+configuration & runs & target hit & covered & prelude $a$\\
+\hline
+plain (no target) & 4 & no & 740 & --\\
+intentional target & 1 & yes & 21 & --\\
+target + milestone + prelude & 1 & yes & 21 & 0.00\\
+\hline
+\end{tabular}
+\end{table}
+
+Distance is the limit.  A target 50 steps beyond the hub is not reached
+before the old region when the old branches are still fresh: the
+suggester's step cost grows with the distance, and a one-step pheromone
+bonus cannot outweigh a 50-step detour.  The recipe works when the
+approach is already explored (the target is at the edge of the known
+graph) or when the corridor's milestones are the only fresh thing left.
+It is not a way to teleport across an unexplored region.  To use it,
+declare the frontier marking with \texttt{"intentional": true}, give the
+trace transitions \texttt{"milestone": true} (a rank if the deeper steps
+deserve a louder deposit), give the setup transitions
+\texttt{"prelude": true}, and run with \texttt{-{}-goal-priority targets};
+then inspect the first run's \texttt{milestones\_reached} and the
+pheromone dump.
 
 \subsection{Run length and evaporation}
 
-Two further experiments bound the tuning.  The first is the evaporation
+Two further experiments set a limit to the tuning.  The first is the evaporation
 boundary.  With per-suggestion aging, a run of 200 suggestions
 keeps $0.98^{200}\approx1.8\%$ of the repel lesson its beginning laid; the
 repel half-life is about 34 suggestions.  Moving the aging to the run
@@ -2099,7 +2347,7 @@ reaches 4{,}470 markings and 4{,}925 edges.  Through 134 runs its per-run
 sequence is identical to vanilla.  The wait itself is event-driven: an event
 pushed by the agent wakes the loop at once, so the timeout is only the longest
 idle stretch between the loop's own timer checks.  The gain is the shorter
-idle wait, not a different choice.  The default remains 20ms because a 1ms
+idle wait, not a different choice.  The default remains 20~ms because a 1ms
 timeout adds wake-ups while the SUT is silent, and the gain depends on the
 agent and the machine.  The solo 480-second
 campaign completes 185 runs and reaches 5{,}119 markings and 5{,}667 edges,
@@ -2123,6 +2371,48 @@ seed can understate it badly, so a no-ant comparison needs several seeds.  And
 the 480-second budget still ends before saturation, so the numbers describe a
 budget, not the model's limit.  Three seeds on one model are enough to expose
 these effects, not enough for a statistical claim.
+
+\subsection{The daily long-term campaign}\label{sec:longterm}
+
+The long-running pipeline is also the testbed for a campaign too large for
+one sitting.  The objective is to reach full coverage by a daily effort of
+about 5{,}000 newly seen markings under a wall-clock cap, and to continue
+the next day from today's pheromones and markings.  The setup is
+deliberately simple: the model \texttt{contrib/long-running.json}, the
+\texttt{both-fixed} agent, \texttt{-{}-goal-priority coverage},
+\texttt{-{}-quiescence 40}, a 300-second budget, and a run cap chosen to
+land near the daily marking target.  Day 1 used
+\begin{verbatim}
+eggembt campaign contrib/long-running.json \
+  --agent "./build/long-running-agent both-fixed" \
+  --quiescence 40 --goal-priority coverage \
+  --budget 300s --max-runs 180 \
+  --log contrib/long-running.runs.jsonl \
+  --log-file contrib/long-running.campaign.jsonl \
+  --log-note "L1 daily campaign, 15 December 2026, day 1"
+\end{verbatim}
+and recorded 180 runs, 5{,}032 markings, 5{,}568 edges, and all 138
+transitions, in 91.8 seconds.  The run limit, not the clock, stopped it;
+the graph has 32{,}252 reachable markings and 43{,}002 edges, so the day
+saw 16\% of the states and 13\% of the edges.
+
+The continuation is the same command: \texttt{-{}-log} replays the old
+runs, restores their coverage and their pheromone (50\% carry-over by
+default, Section~\ref{sec:strategy-evolution}), starts a new attempt, and
+appends to the same files.  A three-run check restored the 180 earlier
+runs and continued from 5{,}032 to 5{,}090 markings.  The campaign log is
+the management diary; the run log is the replayable record.  Both are
+append-only, and \texttt{report} can replay either.
+
+Two expectations guide the next days.  First, the same run count will buy
+fewer new markings as the graph fills: the easy frontier is consumed in
+the first days, and the campaign needs either more runs, a longer run
+length, or a sharper frontier signal.  Second, the frontier signal itself
+is the candidate for a new feature: an \emph{expansionist} mode that
+spends the first part of a day's effort on the unresolved frontier and
+only then returns to the normal order.  The daily record in
+\texttt{journal.md} reports the actual numbers; this document will quote
+the series when it has enough days to show the trend.
 
 \subsection{Rare transitions and the hunt}
 
@@ -2415,8 +2705,8 @@ colony off off-target.
 \subsection{Selecting runs, seeds, and effort}
 
 The campaign limits are part of the strategy, not an afterthought.
-\texttt{-{}-max-runs} and \texttt{-{}-max-events} bound the effort,
-\texttt{-{}-budget} bounds the wall clock, and the seeds fix the tie-breaks and
+Both \texttt{-{}-max-runs} and \texttt{-{}-max-events} set a limitto  the effort, and
+\texttt{-{}-budget} bounds the wall clock. The seeds fix the tie-breaks and
 thus provide new routes for the ants.  Two campaigns with different seeds are not a controlled comparison.
 The engineering record's run-length experiment
 (Section~\ref{sec:application}) shows a seed-to-seed spread of $41\%$ inside
@@ -2496,8 +2786,8 @@ When a specification evolves, two questions must be kept apart.
 \begin{enumerate}[leftmargin=2.2em]
   \item \emph{Is the underlying graph the same?}  The comparison computes
         $\FNV(N)$ for both versions.  Equality means that every place, arc,
-        bound and initial marking is unchanged, hence that every old edge
-        still exists.  Labels, kinds, targets, errors, the strategy, and the
+        bound and initial marking is unchanged, hence it means that every old edge
+        still exists.  However, labels, kinds, targets, errors, the strategy, and the
         metadata may still differ.
   \item \emph{Does a recorded run still fit?}  A run log is replayed against
         the new net: its initial marking must exist, and every recorded input
@@ -2652,7 +2942,7 @@ the seeds, the stop reason, and the logs.  Without them a coverage number is an
 anecdote.  With them another person can replay the runs, compare the coverage,
 and decide whether the claim is about the SUT or about the model.
 
-\subsection{A worked strategy}
+\subsection{A strategy for a test campaign}
 
 The following sequence is a defensible default for a new SUT.  It is not a
 religion; a different question may start at a different row.
@@ -2663,13 +2953,13 @@ religion; a different question may start at a different row.
 \toprule
 phase & question and command & evidence and exit criterion \\
 \midrule
-0. Question & What risk or change is being tested?  Write it down. & one sentence, one owner, one decision it informs \\
-1. Model & Does the net say what the question needs?  \texttt{check}, \texttt{explore}. & no unexplained warnings, every target and error reachable, label contract reviewed \\
-2. Simulator & Does the model work end to end?  \texttt{campaign -{}-simulate}. & coverage complete against the simulator, or a named limit \\
-3. Integration & Does the real SUT speak the labels?  one \texttt{run}, then a short \texttt{campaign}. & no infrastructure faults, belief plausible, quiescence timer calibrated \\
-4. Fault hunt & Which targets, errors, and rare moves matter?  \texttt{campaign} with the strategy keys. & every intentional target reached or a named obstruction; post-mortems attributed \\
-5. Evidence & What will be shown to another person?  \texttt{report}, run log, campaign log, \texttt{logs -{}-transitions}. & versions, seeds, stop reason, coverage, definite versus ambiguous, crash notes \\
-6. Regression & What changed, and what may be reused?  \texttt{diff}, replay, merge. & fingerprint verdict, replay count, no crash/fixed swap across the merge, a fresh smoke run \\
+0. Question & What risk or change is being tested?  Write it down. & One sentence, one owner, one decision it informs \\
+1. Model & Does the net say what the question needs?  \texttt{check}, \texttt{explore}. & No unexplained warnings, every target and error reachable, label contract reviewed. \\
+2. Simulator & Does the model work end to end?  \texttt{campaign -{}-simulate}. & Coverage complete against the simulator, or a named limit. \\
+3. Integration & Does the real SUT speak the labels?  one \texttt{run}, then a short \texttt{campaign}. & No infrastructure faults, belief plausible, quiescence timer calibrated. \\
+4. Fault hunt & Which targets, errors, and rare moves matter?  \texttt{campaign} with the strategy keys. & Every intentional target reached or a named obstruction; post-mortems attributed. \\
+5. Evidence & What will be shown to another person?  \texttt{report}, run log, campaign log, \texttt{logs -{}-transitions}. & Versions, seeds, stop reason, coverage, definite versus ambiguous, crash notes. \\
+6. Regression & What changed, and what may be reused?  \texttt{diff}, replay, merge. & Fingerprint verdict, replay count, no crash/fixed swap across the merge, a fresh smoke run. \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -3633,17 +3923,21 @@ of the time I thought genetic algorithms might be the silver bullet,
 yet somehow they did not quite fit the bill. Eventually I came up with the
 idea of employing ant colony optimization instead.
 
-One year ago I became a pensioneer, and wrote up a list of things I
-still wanted to do. This project was the second on the list. I
-estimated the time required to build \texttt{eggembt} as two years; I
-knew I could concentrate on programming for mere two hours a day,
-and that would be on a good day. Naturally, it felt a wee bit desperate and
-improbable. As it happens, the idea of using artificial intelligence
-came up, so one day I scribbled in a Claude prompt, {\em "Write a program, which uses
-  Petri nets with inhibitors as a specification, and uses its
-  reachability graph to run tests against a SUT ..."} Right now, as of
-writing this paragraph, it has taken less than a month, and the
-program and its documentation are ``almost'' ready. My cup runneth over.
+A little more than one year ago I became a pensioneer, and wrote up a
+list of things I still wanted to do. This project was the second on
+the list. I estimated the time required to build \texttt{eggembt} as
+two years; I knew I could concentrate on programming for mere two
+hours a day, and that would be on a good day. Naturally, it felt a wee
+bit desperate and improbable. As it happens, the idea of using
+artificial intelligence came up, so one day I scribbled in a Claude
+prompt, {\em "Write a program, which uses Petri nets with inhibitors
+  as a specification, and uses its reachability graph to run tests
+  against a SUT ..."} Right now, as of writing this paragraph, it has
+taken less than a month, and the program and its documentation are
+``almost'' ready. I truly appreciate the fruitful, engaging,
+cooperation with artificial intelligence, be it in software creation,
+bug hunting, test case drafting, or theory exploration. My cup runneth
+over.
 
 I wish to heartily thank Leo Ojala, Timo Tuuliniemi, Esa Montonen,
 Markus Lindqvist, Heikki Tuominen, Erkki Ruohtula, Antti Valmari,
@@ -3652,9 +3946,10 @@ Laine, Antti Huima, Tero Jyrinki, Jani Koivulainen, and Vesa Luukkala
 for their different, yet often unintended, contributions to my
 individual process.
 
-My wife is a psychotherapist. She asked me, ``Was this work, was this
-research, worth anything at all, if it was done by an AI? Was this research
-worth anything for you?''
+As always, a reality check may sometimes be useful. Coincidentally, my
+wife is a psychotherapist. One if these days she asked me, ``Was this
+work, was this research, worth anything at all, if it was done by an
+AI? Was this research worth anything for you?''
 
 
 \section{Conclusion}
@@ -3665,31 +3960,33 @@ bounded Petri net with target annotations, and a lazily explored
 reachability graph; and (2) an ant colony whose edge weights combine
 attractive pheromone, repellent pheromone, detection of off-target
 regions, novelty, and an optional trace-suffix memory.  The suggester
-turns the colony's learned, i.e. traversed, channels into a one-step
+calculates the colony's learned, i.e. traversed, channels into a one-step
 score for the live system under test, and will be able to propose the
 next test step or wait for an event from the system under test.  The
 definitions are deliberately small enough to check against the
 implementation, and every symbol has a named counterpart in the code.
 
-Our treatise also covers a comparison of our practically inspired
+Our treatise also compares of our practically inspired
 approach with Tretmans's theoretically sound {\bf ioco} semantics for
 conformance testing.
 
-The results are promising. The ants' pheromones do improve the rate of
-achieving acceptable specification coverage in model-based
-testing. (To be exact, we are naturally talking about the coverage
-of the reachability graph of the Petri net specification.) Attaching
+The results are promising. Overall, the ants' pheromones do improve
+the rate of achieving acceptable specification coverage in model-based
+testing. (To be exact, we are naturally talking about the coverage of
+the reachability graph of the Petri net specification.) Attaching
 truncated trace information, i.e. memory, to each marking further
 sharpens the pheromone effect. Our semantical attributes, such as
-target markings, milestones, etc.~also give a definite edge. With our approach, error
-markings, and detected SUT problems, even crashes, do not necessarily prevent the
-testing of the rest of the system. Overall, our approach drafts a
-model-based testing process, which can be convincingly integrated into
-real world software development.
+target markings, milestones, etc.~also give a definite edge. With our
+approach, error markings, and detected SUT problems, even crashes, do
+not necessarily prevent the testing of the rest of the
+system. Overall, our approach drafts a model-based testing process,
+which can be convincingly integrated into real world software
+development. However, we also address the shortcomings and pitfalls of our
+heuristic approach.
 
 The process of producing this research was strongly supported by
-artificial intelligence. It also made us realize the usefulness of AI
-having a crucial role as assistant test engineer.
+artificial intelligence. It also made us realize the imminent usefulness of AI
+in the role of an assistant test engineer.
 
 \bibliographystyle{plain}
 \bibliography{references}

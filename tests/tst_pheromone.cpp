@@ -241,6 +241,10 @@ struct Guidance {
     // DeepSeek V4.1 Flash: the evaporation sweep (doku section 31).
     double evaporationAttract = 0.10;
     double evaporationRepel = 0.02;
+    // DeepSeek V4.1 Flash (T2, v0.3.1): the sought target's deposit.
+    double targetAttraction = 2.0;
+    std::size_t ptail = 0;  // DeepSeek V4.1 Flash (T3, v0.3.1)
+    bool targetPriority = false;  // DeepSeek V4.1 Flash (T4)
 };
 
 struct Outcome {
@@ -251,6 +255,17 @@ struct Outcome {
     std::size_t longRuns = 0;  // runs that reached at least half the event budget
     std::size_t maxStimuli = 0;  // suggestions in the longest run (DeepSeek V4.1 Flash)
     std::int64_t wallMs = 0;
+    // DeepSeek V4.1 Flash (T4, v0.3.1): whether the campaign reached its
+    // intentional target, and why it stopped.
+    bool targetReached = false;
+    std::uint64_t goalHits = 0;
+    std::string stopReason;
+    std::string firstDetail;
+    // DeepSeek V4.1 Flash (T4): the milestone on the frontier step and the
+    // pheromone left on the prelude and frontier edges.
+    bool milestoneReached = false;
+    double preludeAttract = 0.0;
+    double frontierAttract = 0.0;
 };
 
 Outcome runCampaign(const Net &net, const Guidance &guidance, std::uint64_t seed, int maxEvents, int maxRuns)
@@ -261,6 +276,8 @@ Outcome runCampaign(const Net &net, const Guidance &guidance, std::uint64_t seed
     cfg.useAnts = guidance.ants;
     cfg.ants.seed = seed;
     cfg.ants.tsuffixLength = guidance.tsuffix;
+    cfg.ants.ptailLength = guidance.ptail;  // DeepSeek V4.1 Flash (T3)
+    cfg.ants.depositTarget = guidance.targetAttraction;  // DeepSeek V4.1 Flash (T2)
     // DeepSeek V4.1 Flash: the evaporation sweep (doku section 31).
     cfg.ants.evaporationAttract = guidance.evaporationAttract;
     cfg.ants.evaporationRepel = guidance.evaporationRepel;
@@ -273,6 +290,8 @@ Outcome runCampaign(const Net &net, const Guidance &guidance, std::uint64_t seed
     cfg.maxRuns = static_cast<std::size_t>(maxRuns);
     cfg.analyzeModel = true;
     cfg.evaporateBetweenRuns = guidance.betweenRuns;  // DeepSeek V4.1 Flash
+    if (guidance.targetPriority)
+        cfg.goalPriority = GoalPriority::Targets;
 
     Session session(net, cfg);
     const auto t0 = std::chrono::steady_clock::now();
@@ -289,6 +308,24 @@ Outcome runCampaign(const Net &net, const Guidance &guidance, std::uint64_t seed
         o.maxStimuli = std::max(o.maxStimuli, r.stimuli);  // DeepSeek V4.1 Flash: the run interval
     }
     o.covered = rep.summary.edgesCovered;
+    o.targetReached = rep.complete
+                      && rep.stopReason.rfind("the good target marking", 0) == 0;
+    if (!net.targetMarkings.empty())
+        o.goalHits = session.coverage().targetMarkingHits(0);
+    o.stopReason = rep.stopReason;
+    if (!rep.runs.empty())
+        o.firstDetail = rep.runs.front().detail;
+    for (const RunReport &r : rep.runs)
+        for (const std::string &m : r.milestonesReached)
+            if (m == "frontier")
+                o.milestoneReached = true;
+    for (EdgeId e = 0; e < session.graph().numEdges(); ++e) {
+        const Transition &t = net.transitions[session.graph().edge(e).transition];
+        if (t.pheromoneRole == PheromoneRole::Prelude)
+            o.preludeAttract += session.ants().attract(e);
+        if (t.id == "frontier")
+            o.frontierAttract += session.ants().attract(e);
+    }
     return o;
 }
 
@@ -725,6 +762,176 @@ void testPreludeCorridorOnTheForkBenchmark()
     }
 }
 
+// DeepSeek V4.1 Flash (T2, v0.3.1): can a smaller sought-target deposit let
+// the catastrophe repel compete on the shared edge? The fork benchmark is
+// the clean place to ask: the crash is sought, so its way in is attractive,
+// and the catastrophe's later repel lands on the same saturated edge. The
+// sweep changes only --target-attraction and keeps the pair layer off.
+void testTargetAttractionOnTheFork()
+{
+    constexpr int kRegion = 1000;
+    constexpr int kMaxEvents = 200;
+    constexpr int kMaxRuns = 6;
+    constexpr std::uint64_t kGraphSeed = 7;
+    constexpr std::uint64_t kSeed = 1;
+    const Net net = makeDiamondNet(kRegion, kGraphSeed);
+
+    std::printf("target attraction sweep: edge channel only, %d runs of %d events\n",
+                kMaxRuns, kMaxEvents);
+    std::vector<Outcome> rows;
+    for (double attraction : {0.0, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0}) {
+        Guidance g;
+        g.ants = true;
+        g.tsuffix = 0;
+        g.name = "edge-only";
+        g.targetAttraction = attraction;
+        const Outcome o = runCampaign(net, g, kSeed, kMaxEvents, kMaxRuns);
+        std::printf("  target attraction %5.2f: crashes %zu long %zu covered %zu stimuli %zu\n",
+                    attraction, o.crashes, o.longRuns, o.covered, o.stimuli);
+        rows.push_back(o);
+    }
+    // The shared edge is at tauMax under both channels in every row, so the
+    // target's deposit size cannot change the saturated balance.  This is
+    // the measured reason the detection feature exists.
+    for (const Outcome &o : rows) {
+        CHECK(o.crashes == rows.front().crashes);
+        CHECK(o.longRuns == rows.front().longRuns);
+        CHECK(o.covered == rows.front().covered);
+        CHECK(o.stimuli == rows.front().stimuli);
+    }
+}
+
+// DeepSeek V4.1 Flash (T4, v0.3.1): a large, partly explored graph and a
+// frontier behind a long approach. The old ring stands for the part the
+// campaign has already seen; the frontier corridor leads to the only marking
+// the next campaign should care about. The recipe is the one in TODO.md: make
+// the frontier marking an intentional target, mark the milestones on its
+// approach, and mark the setup corridor as a prelude. The test compares the
+// recipe with the same model where the frontier is an ordinary target marking
+// and no transition carries a milestone.
+Net makeFrontierNet(int preludeSteps, int oldRegion, int frontierSteps,
+                    bool intentionalTarget, bool milestones, bool prelude)
+{
+    NetBuilder b("frontier-benchmark");
+    std::vector<PlaceIndex> corridor;
+    for (int i = 0; i < preludeSteps; ++i)
+        corridor.push_back(b.place("p" + std::to_string(i)));
+    const auto hub = b.place("H");
+
+    for (int i = 0; i < preludeSteps - 1; ++i) {
+        const auto t = b.transition("pre" + std::to_string(i), TransitionKind::Controllable,
+                                    "pre" + std::to_string(i));
+        b.input(corridor[static_cast<std::size_t>(i)], t)
+            .output(t, corridor[static_cast<std::size_t>(i) + 1]);
+    }
+    const auto preLast = b.transition("pre" + std::to_string(preludeSteps - 1),
+                                      TransitionKind::Controllable,
+                                      "pre" + std::to_string(preludeSteps - 1));
+    b.input(corridor[static_cast<std::size_t>(preludeSteps - 1)], preLast).output(preLast, hub);
+
+    // The large part: many short branches, so the hub really is a choice
+    // between a lot of old behaviour and the one branch that matters.
+    for (int i = 0; i < oldRegion; ++i) {
+        const auto p = b.place("old" + std::to_string(i));
+        const auto go = b.transition("old" + std::to_string(i) + "_go",
+                                     TransitionKind::Controllable,
+                                     "old" + std::to_string(i) + "_go");
+        b.input(hub, go).output(go, p);
+        const auto back = b.transition("old" + std::to_string(i) + "_back",
+                                       TransitionKind::Controllable,
+                                       "old" + std::to_string(i) + "_back");
+        b.input(p, back).output(back, hub);
+    }
+
+    // The frontier: a long corridor and the marking the campaign seeks.
+    std::vector<PlaceIndex> frontier;
+    for (int i = 0; i < frontierSteps; ++i)
+        frontier.push_back(b.place("f" + std::to_string(i)));
+    const auto front = b.transition("frontier", TransitionKind::Controllable, "frontier");
+    b.input(hub, front).output(front, frontier[0]);
+    if (milestones)
+        b.milestone(front, 1);
+    for (int i = 0; i < frontierSteps - 1; ++i) {
+        const auto t = b.transition("f" + std::to_string(i) + "_next",
+                                    TransitionKind::Controllable,
+                                    "f" + std::to_string(i) + "_next");
+        b.input(frontier[static_cast<std::size_t>(i)], t)
+            .output(t, frontier[static_cast<std::size_t>(i) + 1]);
+    }
+
+    b.initial("start", {{corridor[0], 1}});
+    // The frontier marking is the first state of the unexplored corridor:
+    // the campaign's job is to get there, and the corridor beyond is what the
+    // next campaign continues from.
+    b.targetMarking("frontier-entry", {{frontier[0], 1}},
+                    MatchMode::Exact, intentionalTarget);
+    Net net = b.build();
+    if (prelude)
+        for (Transition &t : net.transitions)
+            if (t.id.rfind("pre", 0) == 0)
+                t.pheromoneRole = PheromoneRole::Prelude;
+    return net;
+}
+
+void testFrontierTargetRecipe()
+{
+    constexpr int kPreludeSteps = 20;
+    constexpr int kOldRegion = 600;
+    constexpr int kFrontierSteps = 50;
+    constexpr int kMaxEvents = 200;
+    constexpr int kMaxRuns = 4;
+    const Guidance ants{true, 0, "ants"};
+    Guidance targetAnts = ants;
+    targetAnts.targetPriority = true;
+    Guidance recipeAnts = targetAnts;
+
+    std::printf("frontier recipe: %d old branches, %d-step prelude, %d-step frontier, "
+                "%d runs of %d events\n",
+                kOldRegion, kPreludeSteps, kFrontierSteps, kMaxRuns, kMaxEvents);
+    for (std::uint64_t seed : {1ull, 2ull}) {
+        const Net plain = makeFrontierNet(kPreludeSteps, kOldRegion, kFrontierSteps,
+                                          false, false, false);
+        const Net target = makeFrontierNet(kPreludeSteps, kOldRegion, kFrontierSteps,
+                                          true, false, false);
+        const Net recipe = makeFrontierNet(kPreludeSteps, kOldRegion, kFrontierSteps,
+                                          true, true, true);
+        const Outcome p = runCampaign(plain, ants, seed, kMaxEvents, kMaxRuns);
+        const Outcome t = runCampaign(target, targetAnts, seed, kMaxEvents, kMaxRuns);
+        const Outcome r = runCampaign(recipe, recipeAnts, seed, kMaxEvents, kMaxRuns);
+        std::printf("  seed %llu plain   runs %zu goal %llu covered %zu stop '%s'\n",
+                    (unsigned long long)seed, p.runs, (unsigned long long)p.goalHits, p.covered,
+                    p.stopReason.c_str());
+        std::printf("          target  runs %zu goal %llu covered %zu stop '%s'\n",
+                    t.runs, (unsigned long long)t.goalHits, t.covered, t.stopReason.c_str());
+        std::printf("          recipe  runs %zu goal %llu covered %zu milestone %d "
+                    "prelude attract %.2f frontier attract %.2f stop '%s'\n",
+                    r.runs, (unsigned long long)r.goalHits, r.covered, r.milestoneReached ? 1 : 0,
+                    r.preludeAttract, r.frontierAttract, r.stopReason.c_str());
+
+        // Without the frontier target the campaign spends its runs on the
+        // large old region and never enters the one-step frontier.
+        CHECK(!p.targetReached);
+        CHECK(p.goalHits == 0);
+        CHECK(p.runs == static_cast<std::size_t>(kMaxRuns));
+        // The priority target is the decisive lever: the suggester routes to
+        // it in the first run, before the old branches' fresh edges win.
+        CHECK(t.targetReached);
+        CHECK(t.runs == 1);
+        CHECK(t.goalHits >= 1);
+        CHECK(!t.milestoneReached);
+        // The recipe reaches it just as fast, and the modelling claims hold:
+        // the frontier step is a milestone, and the prelude corridor teaches
+        // no pheromone while the frontier edge does.
+        CHECK(r.targetReached);
+        CHECK(r.runs == 1);
+        CHECK(r.goalHits >= 1);
+        CHECK(r.milestoneReached);
+        CHECK(r.preludeAttract == 0.0);
+        CHECK(r.frontierAttract > 0.0);
+        CHECK(r.covered == t.covered);
+    }
+}
+
 int main()
 {
     const std::pair<const char *, void (*)()> tests[] = {
@@ -739,6 +946,8 @@ int main()
          testEvaporationParametersSitOnAPlateau},  // DeepSeek V4.1 Flash
         {"preludeCorridorOnTheForkBenchmark",
          testPreludeCorridorOnTheForkBenchmark},  // DeepSeek V4.1 Flash
+        {"targetAttractionOnTheFork", testTargetAttractionOnTheFork},  // DeepSeek V4.1 Flash (T2)
+        {"frontierTargetRecipe", testFrontierTargetRecipe},  // DeepSeek V4.1 Flash (T4)
     };
     for (const auto &t : tests) {
         const int before = g_failures;

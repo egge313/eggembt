@@ -24,6 +24,7 @@ std::vector<AntColony::PairEntry> AntColony::pairEntries() const
     for (const auto &kv : pairs_) {
         PairEntry e;
         e.state = kv.first.state;
+        e.length = kv.first.length;
         e.tsuffix = kv.first.tsuffix;
         e.attract = kv.second.attract;
         e.repel = kv.second.repel;
@@ -32,6 +33,8 @@ std::vector<AntColony::PairEntry> AntColony::pairEntries() const
     std::sort(rows.begin(), rows.end(), [](const PairEntry &a, const PairEntry &b) {
         if (a.state != b.state)
             return a.state < b.state;
+        if (a.length != b.length)
+            return a.length < b.length;
         return a.tsuffix < b.tsuffix;
     });
     return rows;
@@ -51,6 +54,7 @@ double AntColony::uniform01()
 void AntColony::ensure()
 {
     const std::size_t n = rg_.numEdges();
+    const std::size_t oldEdges = attract_.size();
     if (attract_.size() < n) {
         // CoPilot: MMAS starts every trail at tauMax, including the edges the
         // lazy graph adds after the colony was built. The primitive rule keeps
@@ -67,6 +71,51 @@ void AntColony::ensure()
     if (stepHashes_.size() < t)
         for (std::size_t i = stepHashes_.size(); i < t; ++i)
             stepHashes_.push_back(stepHashOf(rg_.net().transitions[i]));
+    // DeepSeek V4.1 Flash (T2): the saturation watch follows the lazy graph.
+    if (satWatched_.size() < t) {
+        satWatched_.resize(t, 0);
+        for (const TransitionIndex watched : cfg_.saturationWatch)
+            if (watched < t)
+                satWatched_[watched] = 1;
+    }
+    if (satFlags_.size() < n) {
+        satFlags_.resize(n, 0);
+        for (std::size_t e = oldEdges; e < n; ++e) {
+            const TransitionIndex tr = rg_.edge(static_cast<EdgeId>(e)).transition;
+            if (tr < satWatched_.size() && satWatched_[tr] != 0)
+                satFlags_[e] |= 1;  // watched; no channel has reached its cap yet
+        }
+    }
+}
+
+// DeepSeek V4.1 Flash (T2, v0.3.1): the watched channels at the end of the
+// session. The rows follow the command line's order, so a report reads like
+// the request; a transition the graph never used still gets a zero row.
+std::vector<AntColony::SaturationRow> AntColony::saturationReport() const
+{
+    std::vector<SaturationRow> rows;
+    rows.reserve(cfg_.saturationWatch.size());
+    for (const TransitionIndex watched : cfg_.saturationWatch) {
+        SaturationRow row;
+        row.transition = watched;
+        for (EdgeId e = 0; e < rg_.numEdges(); ++e) {
+            if (rg_.edge(e).transition != watched)
+                continue;
+            ++row.edges;
+            if (e < satFlags_.size()) {
+                if ((satFlags_[e] & 2) != 0)
+                    ++row.attractCapped;
+                if ((satFlags_[e] & 4) != 0)
+                    ++row.repelCapped;
+                if ((satFlags_[e] & 6) == 6)
+                    ++row.bothCapped;
+            }
+            row.maxAttract = std::max(row.maxAttract, attract(e));
+            row.maxRepel = std::max(row.maxRepel, repel(e));
+        }
+        rows.push_back(row);
+    }
+    return rows;
 }
 
 // DeepSeek V4.1 Flash: renamed to `off-target` in journal §36; the computation
@@ -164,6 +213,12 @@ void AntColony::deposit(StateId at, double amount, std::vector<float> &channel, 
         const double lo = cfg_.algorithm == AntAlgorithm::MMAS && attractive ? cfg_.tauMin() : 0.0;
         const double next = std::clamp(static_cast<double>(channel[e]) + value, lo, cfg_.tauMax);
         channel[e] = static_cast<float>(next);
+        // DeepSeek V4.1 Flash (T2): record a watched edge whose deposit
+        // reached the cap. The channel can then say no more, which is the
+        // saturation the report is about.
+        if (e < satFlags_.size() && (satFlags_[e] & 1) != 0 && value > 0.0
+            && next >= cfg_.tauMax - 1e-9)
+            satFlags_[e] |= attractive ? 2 : 4;
     });
 }
 
@@ -184,25 +239,44 @@ void AntColony::depositRepel(StateId at, double amount)
 // what they already say.
 void AntColony::depositPairAttract(StateId at, const TraceCascade &arrival, double amount)
 {
-    if (cfg_.tsuffixLength == 0)
+    if (!cfg_.pairLayerOn())
         return;
 
     // CoPilot: the sparse pair store keeps its own [0, tauMax] rule; MMAS
     // bounds the edge channels, and a pair floor would retain every entry
     // forever.
-    PairPheromone &p = pairs_[PairKey{at, arrival.elements()}];
-    p.attract = static_cast<float>(
-        std::clamp(static_cast<double>(p.attract) + amount, 0.0, cfg_.tauMax));
+    const auto lay = [&](std::size_t length) {
+        PairPheromone &p = pairs_[PairKey{at, length, arrival.elements()}];
+        p.attract = static_cast<float>(
+            std::clamp(static_cast<double>(p.attract) + amount, 0.0, cfg_.tauMax));
+    };
+    if (cfg_.ptailLength == 0) {
+        lay(cfg_.tsuffixLength);
+        return;
+    }
+    // DeepSeek V4.1 Flash (T3): a P-tail lesson lands under every suffix
+    // length, so it can be met by a later arrival that shares only the
+    // shorter tail.
+    for (std::size_t n = 1; n <= cfg_.ptailLength; ++n)
+        lay(n);
 }
 
 void AntColony::depositPairRepel(StateId at, const TraceCascade &arrival, double amount)
 {
-    if (cfg_.tsuffixLength == 0)
+    if (!cfg_.pairLayerOn())
         return;
     // CoPilot: a repel deposit must never touch the attract channel.
-    PairPheromone &p = pairs_[PairKey{at, arrival.elements()}];
-    p.repel = static_cast<float>(
-        std::clamp(static_cast<double>(p.repel) + amount, 0.0, cfg_.tauMax));
+    const auto lay = [&](std::size_t length) {
+        PairPheromone &p = pairs_[PairKey{at, length, arrival.elements()}];
+        p.repel = static_cast<float>(
+            std::clamp(static_cast<double>(p.repel) + amount, 0.0, cfg_.tauMax));
+    };
+    if (cfg_.ptailLength == 0) {
+        lay(cfg_.tsuffixLength);
+        return;
+    }
+    for (std::size_t n = 1; n <= cfg_.ptailLength; ++n)
+        lay(n);
 }
 
 AntColony::EraseResult AntColony::eraseTransition(TransitionIndex t)
@@ -233,20 +307,42 @@ AntColony::EraseResult AntColony::eraseTransition(TransitionIndex t)
     return result;
 }
 
+// DeepSeek V4.1 Flash (T3): the pair lookup. A T-suffix matches the complete
+// list only. A P-tail consults every stored length 1..N and returns the
+// strongest match, so an arrival that shares only the last steps still meets
+// the lesson; the exact N-step key, when present, is one of those matches.
 double AntColony::pairAttract(StateId at, const TraceCascade &arrival) const
 {
-    if (cfg_.tsuffixLength == 0)
+    if (!cfg_.pairLayerOn())
         return 0.0;
-    const auto it = pairs_.find(PairKey{at, arrival.elements()});
-    return it == pairs_.end() ? 0.0 : static_cast<double>(it->second.attract);
+    if (cfg_.ptailLength == 0) {
+        const auto it = pairs_.find(PairKey{at, cfg_.tsuffixLength, arrival.elements()});
+        return it == pairs_.end() ? 0.0 : static_cast<double>(it->second.attract);
+    }
+    double best = 0.0;
+    for (std::size_t n = 1; n <= cfg_.ptailLength; ++n) {
+        const auto it = pairs_.find(PairKey{at, n, arrival.elements()});
+        if (it != pairs_.end())
+            best = std::max(best, static_cast<double>(it->second.attract));
+    }
+    return best;
 }
 
 double AntColony::pairRepel(StateId at, const TraceCascade &arrival) const
 {
-    if (cfg_.tsuffixLength == 0)
+    if (!cfg_.pairLayerOn())
         return 0.0;
-    const auto it = pairs_.find(PairKey{at, arrival.elements()});
-    return it == pairs_.end() ? 0.0 : static_cast<double>(it->second.repel);
+    if (cfg_.ptailLength == 0) {
+        const auto it = pairs_.find(PairKey{at, cfg_.tsuffixLength, arrival.elements()});
+        return it == pairs_.end() ? 0.0 : static_cast<double>(it->second.repel);
+    }
+    double best = 0.0;
+    for (std::size_t n = 1; n <= cfg_.ptailLength; ++n) {
+        const auto it = pairs_.find(PairKey{at, n, arrival.elements()});
+        if (it != pairs_.end())
+            best = std::max(best, static_cast<double>(it->second.repel));
+    }
+    return best;
 }
 
 std::uint32_t AntColony::edgeStepHash(EdgeId e) const
@@ -262,7 +358,7 @@ std::uint32_t AntColony::edgeStepHash(EdgeId e) const
 // the power, the repulsion joins the exponent of the decay.
 double AntColony::inputWeight(EdgeId e, const TraceCascade &trace) const
 {
-    if (cfg_.tsuffixLength == 0)
+    if (!cfg_.pairLayerOn())
         return inputWeight(e);
     const StateId target = rg_.edge(e).target;
     // DeepSeek V4.1 Flash: a prelude/interlude step does not extend the
@@ -322,7 +418,7 @@ EdgeId AntColony::choose(StateId at, const TraceCascade &trace)
             // layer (doku section 16) -- the SUT's own moves have no arrival
             // context an input trace could describe.
             w = cfg_.environmentWeight ? cfg_.environmentWeight(e) : 1.0;
-        } else if (cfg_.tsuffixLength == 0) {
+        } else if (!cfg_.pairLayerOn()) {
             w = inputWeight(e);
         } else {
             // GLM-5.3-Flash: the (marking, T-suffix) pair consult (doku
@@ -397,7 +493,7 @@ void AntColony::runAnt(StateId start)
     // the ant's own arrival history, exactly the trace from which it arrived
     // wherever it stands.
     TraceCascade trace;
-    trace.setLength(cfg_.tsuffixLength);
+    trace.setLength(cfg_.ptailLength > 0 ? cfg_.ptailLength : cfg_.tsuffixLength);
     StateId cur = start;
     for (std::size_t step = 0; step < cfg_.maxSteps; ++step) {
         if (!rg_.isExpanded(cur)) {

@@ -1122,6 +1122,16 @@ so once a large value saturates the whole five-step back-propagation halo, a
 still larger one changes nothing. The console's `Guidance` block and the
 JSON report both name the effective value.
 
+The sought target's deposit is 2.0 by default. `--target-attraction N` sets
+it anywhere from 0 to 1000; `--goal-priority targets` multiplies the
+effective deposit by 1.5. The deposit is capped by `tauMax` like every other
+one, so a larger value mostly makes the cap arrive sooner. The fork sweep in
+§12.1 shows the consequence: 0, 0.25, 0.5, 1, 2, 5 and 10 give the same
+six-run campaign, because the target's attract and the catastrophe's repel
+both reach the cap on the shared edge. Lower the value when the target's
+pull should lose to a catastrophe *before* the edge saturates; after
+saturation the weight no longer decides.
+
 What the ants find changes the landscape the next real run is steered by:
 
 - **sought targets** deposit 2.0;
@@ -1251,6 +1261,36 @@ context it would create, so a catastrophe suffered via one route repels only
 that route. The edge channels stay exactly as they were: the pairs are a
 finer layer *beside* them. And a continued campaign replays the recorded
 steps over the same cascade, so the rebuilt pair keys match the live ones.
+
+### 7.2.1 The P-tail — a shorter, nested suffix
+
+The T-suffix is an exact-match key: two arrivals at a marking share a
+lesson only if their whole N-element lists agree. When runs differ in their
+early steps but share the recent ones, the full list treats them as
+different situations and the lesson never transfers. The **P-tail**
+("predecessor tail") is the truncation: `--ptail N` (1..8; bare `--ptail`
+means 3) keeps the last N steps, and the store is *nested*. A deposit lands
+under every suffix length 1..N, and a lookup takes the strongest match
+among those lengths. A lesson learned under a five-step tail is therefore
+still found by an arrival that shares only its last two steps; the shorter
+the shared tail, the weaker the evidence, but the lesson is not lost.
+
+The layer is off until `--ptail` or `--tsuffix` is given. The two describe
+the same trace history and are mutually exclusive: a campaign that gives
+both is a usage error. `--ptail` without a value means 3, so `--ptail` and
+`--ptail 3` are the same. The JSON report carries `ptail`, and the
+pheromone dump gives each pair's `length`. A continued campaign rebuilds the pairs at the same length;
+`report --ptail N` must be given the campaign's value.
+
+Which one to choose is a claim about how far back the cause lies. P-tail is
+the better default when a run's exact prefix is noise and the recent steps
+carry the lesson. T-suffix is better when the discriminating step is older
+than N: if a good and a bad route share their last three steps and differ
+only at step six, `--ptail 3` cannot separate them, while `--tsuffix 6`
+(or a P-tail of at least six) can. The fork benchmark does not separate
+them: `--tsuffix 4`, `--ptail 3` and `--ptail 4` each give 201 covered
+edges for ten seeds, with the same two runs at 200 edges. The choice is
+therefore a modelling decision, not a measured win on that model.
 
 ### 7.3 The carry-over — several rounds saved, merged, toned down, optionally aged
 
@@ -1675,8 +1715,10 @@ Guidance (the ant colony, §7):
 | `--ant-algorithm A` | primitive | `primitive` \| `classic` \| `mmas`; MMAS starts the attractive channel at `tauMax` and keeps it above the floor (§7.1) |
 | `--mmas-tau-min-ratio R` | 0.05 | the MMAS floor as a fraction of `tauMax`, 0–1 (§7.1) |
 | `--unexplored-attraction N` | 1, or the model's `strategy.frontier_deposit` | the ants' deposit on an unexplored marking or an uncovered edge; 0–1000, higher values push the campaign toward the unresolved frontier (§7.1) |
+| `--target-attraction N` | 2.0 | the ants' deposit when they reach a still-sought target; 0–1000, capped at `tauMax` like every deposit (§7.1, §12.1) |
 | `--flat-catastrophe` | off | catastrophe deposits stay flat instead of growing with the way in |
 | `--tsuffix N` | 0 (off) | the (marking, T-suffix) pair layer; list length 0..8 (§7.2) |
+| `--ptail N` | 3 when given | the (marking, P-tail) pair layer: learn under every suffix length 1..N; 1..8, mutually exclusive with `--tsuffix`; the layer is off until either is given (§7.2.1) |
 | `--restored-pheromones N` | 50 | percent of the earlier rounds' pheromone strength a continued campaign starts with (§7.3) |
 | `--evaporate-restored-pheromones` | off | age the rebuilt teaching once between restored runs; deposits into matured targets and errors are spared (§7.3) |
 | `--goal-priority P` | the model's `strategy.goals`, else balanced | `balanced` \| `targets` \| `coverage` — whether targets and milestones or fresh coverage should win (§8.5) |
@@ -1708,6 +1750,7 @@ Output:
 |--------|---------|
 | `--log FILE` | append every run to FILE; if it exists, continue from it and start a new attempt (§4). FILE may be a `mariadb://` URL (below) |
 | `--json FILE` | write a machine-readable report |
+| `--edge-channel-saturation-detection T...` | watch the incoming edges of the named transitions and report how many reached the attract cap, the repel cap, or both (§12.1) |
 | `--coverage-elements` | add every known state and edge with its hit counts to `--json` (§10.5) |
 | `--dump-pheromone FILE` | write the colony's pheromone — per edge and per (marking, T-suffix) pair — as JSON (§10.5) |
 | `--require-complete` | exit 4 if coverage is not complete |
@@ -2800,10 +2843,10 @@ from an ambiguous stretch (§4); the run numbers are 1-based, matching
 `--runs`. Leave the switch off for a compact report — a large graph makes
 this big.
 
-**The drawing.** `report --dot FILE` writes the reachability graph for
+**Visualization.** `report --dot FILE` writes the reachability graph for
 Graphviz, coloured by coverage: dark green and thick for covered (`definite >=
 threshold`), light green for visited below the threshold, orange for possibly
-visited only, grey for known but never visited. The drawing includes the
+visited only, grey for known but never visited. The visualization includes the
 legend. `explore --dot` stays plain: it runs before any campaign.
 
 **The Petri net itself.** `report --net-dot FILE` draws the specification,
@@ -3126,23 +3169,23 @@ last ones concern the graph, the model's time, and the strategy.
 
 The colony caps every edge channel at `tauMax` (10.0). A catastrophe's
 deposit is 3.0 at the shortest way in and grows by 0.25 × 3.0 per input on
-the way (up to 8 inputs), i.e. up to 9.0. A still-sought target deposits
-2.0, and every ant that reaches it deposits again. Two consequences:
+the way (up to 8 inputs), i.e. up to 9.0 per lesson; repeated lessons add
+until the cap. A still-sought target deposits 2.0 by default, and every ant
+that reaches it deposits again. The consequences
+are sharper than "the target wins":
 
-- **More walking is not more learning.** Once the edges into a target are
-  saturated, further deposits change nothing; the channel cannot say
-  "twice as bad".
-- **A sought target can cancel the catastrophe.** While a crash prediction
-  or an error is still to be reproduced, TargetBoard keeps it a goal — the
-  campaign must go back. Its attract lands on the same edges as the
-  catastrophe's repel (the same marking, the same prefix), and attract
-  enters the choice weight multiplicatively while repel enters in a decaying
-  exponential. If the history does not separate the two ways in, the attract
-  wins.
+- **More walking is not more learning.** Once an edge is at the cap,
+  further deposits change nothing; the channel cannot say "twice as bad".
+- **A sought target and a catastrophe can both saturate the same edge.**
+  While a crash prediction or an error is still to be produced, TargetBoard
+  keeps it a goal, so its attract lands on the same edges as the
+  catastrophe's repel. When both reach the cap, the *values* stop carrying
+  information; only the choice rule's fixed weights decide. Raising or
+  lowering the target's deposit changes how soon the cap arrives, not the
+  saturated balance.
 
-This is not theory. The benchmark in `tst_pheromone` (1008 states, 2010
-edges; six runs of 200 events; one crashing shortcut and one safe two-step
-way into the region) gives, seed after seed:
+The fork benchmark (1008 states, 2010 edges; six runs of 200 events) shows
+the first half. An edge-only colony is exactly as good as no colony:
 
 ```
 no ants            crashes 5  long runs 1  covered 201
@@ -3150,21 +3193,60 @@ ants, no T-suffix  crashes 5  long runs 1  covered 201
 ants, T-suffix 4   crashes 3  long runs 3  covered 586
 ```
 
-The edge-only colony is *exactly* as good as no colony on this model. Only
-the (marking, T-suffix) layer can say "the crash is the way in *via the
-shortcut*, not the way in via the safe route" and keep both lessons alive.
-So: **pheromones guided only by markings do not work when the good and the
-bad route share their recent history** — which is precisely the interesting
-case for a crash near the start of a run.
+Only the (marking, T-suffix) layer can say "the crash is the way in *via the
+shortcut*, not via the safe route". The second half is the T2 sweep: with
+the edge channel only, target attractions 0, 0.25, 0.5, 1, 2, 5 and 10 all
+give five crashes, one long run, and 201 covered edges. The shared edge is
+at the cap under both channels in every case; once that happens, the
+suggester's fixed attract and repel weights decide and the deposit size no
+longer matters. The answer to "can a weight change overcome it" is
+therefore: only before saturation, and not on this model.
 
-The same saturation bounds the unresolved frontier's deposit. The ants'
-default is 1.0; `--unexplored-attraction N` can raise it to 1000, but 64,
-256, and 1000 produce the same campaign run for run on the long-running
-pipeline, because the five-step back-propagation halo is already at `tauMax`
-at every depth when N is 64. At equal runs, values 4 and 16 stay within
-about 1 % of the default, while 0 has about 28 % fewer markings and 25 %
-fewer edges at 200 runs. The default is the setting to keep; an exceptional
-value is not a tuning win.
+The readers-writers model makes the conflict visible and measurable. The
+writer's grant edge leads to the sought `writer-active` marking and also to
+the `writer-and-reader-overlap` error region. A six-run, 300-event campaign
+against the built-in simulator, with the two grant transitions watched,
+reports:
+
+```
+Edge-channel saturation
+  writer_grant  20 edge(s), attract capped 19, repel capped 13, both 12;
+                max attract 9, max repel 9.8
+  reader_grant  18 edge(s), attract capped 18, repel capped 17, both 17;
+                max attract 9, max repel 9.8
+```
+
+The `both` count is the number of edges on which the two lessons have
+cancelled each other's information. That count, not the deposit weight, is
+the diagnostic.
+
+**Detecting it.** `--edge-channel-saturation-detection T...` takes one or
+more transition ids. It watches every edge *into* those transitions (the
+incoming edges, because that is where a deposit lands) and, at the end of
+the campaign, reports per transition:
+
+- how many watched edges exist;
+- how many reached `tauMax` on the attract channel;
+- how many reached it on the repel channel;
+- how many reached it on both (the irreducible conflict);
+- the largest attract and repel values seen.
+
+The same block is in the JSON under `edge_channel_saturation`, with one
+object per transition. It is a diagnostic, not a fix: it tells the test
+engineer which lesson is being shouted down, so the next step can be a
+T-suffix or P-tail (separate the routes), a modelling change (split the
+transition or introduce a milestone), or an explicit decision to accept the
+limit. The command is also accepted by `report`, which rebuilds the channels
+from the log and then applies the same watch.
+
+The unresolved frontier's deposit has the same ceiling. The ants' default
+is 1.0; `--unexplored-attraction N` can raise it to 1000, but 64, 256, and
+1000 produce the same campaign run for run on the long-running pipeline,
+because the five-step back-propagation halo is already at `tauMax` at every
+depth when N is 64. At equal runs, values 4 and 16 stay within about 1 % of
+the default, while 0 has about 28 % fewer markings and 25 % fewer edges at
+200 runs. The default is the setting to keep; an exceptional value is not a
+tuning win.
 
 ### 12.2 The pair layer matches exactly, so it is only as good as the repetition
 
@@ -3477,6 +3559,41 @@ target's markings are forbidden to the suggester. `--satisfied-target-policy
 penalise` and `ignore` trade that safety for reachability, and the price is
 paid in whole runs, not only in suggestion steps (§8.5, §12.8).
 
+**Full coverage is possible, but the SUT decides what it can reach.** The
+readers-writers model has 50 reachable states and 148 edges; twelve states
+lie in the `writer-and-reader-overlap` error region, the other 38 are safe.
+The original target, `critical-section-empty`, describes only the idle
+state, so the two active situations had no goal of their own. The model now
+declares `writer-active` and `three-readers-active` as non-intentional
+targets: a writer in its critical section, and three readers in theirs.
+Both are safe; the error marking needs a writer and a reader at the same
+time. A non-intentional target neither ends a run nor legitimizes a terminal
+cycle; it only enters the target board and the ants' deposit.
+
+The effect is measurable. A 300-run campaign with the buggy mode of the
+agent covers all 50 states (all 38 safe and all 12 error) and 134 of 148
+edges. The erroneous SUT enters the overlap region even when the suggester
+avoids it. The `once` target is marked satisfied after the first run, and
+the phase veto then keeps the *planner* out of the region, but it cannot
+stop the buggy SUT from failing on its own; the first six runs cover all
+twelve error states. The fixed mode, which never overlaps, covers 37 of
+50 states and 70 edges: it reaches 37 of the 38 safe states, including
+`three-readers-active` in the first run, but it cannot reach the twelve
+error states because its behaviour is correct. The one safe state the
+fixed mode misses, `writer_queuing:2, reader_idle:3`, is an ordering state
+that the built-in
+simulator covers; with `--satisfied-target-policy ignore`, the simulator
+covers all 50 states and 147 edges. Every safe state is therefore reachable
+by some SUT, and the error states are reachable by a faulty one.
+
+The lesson is not to weaken the error target. If the test question needs
+the error region, use a SUT (or a fault injection) that can actually enter
+it; if the product is fixed, the twelve error states are unreachable by
+design and the fixed mode's 37/50 is the honest result.
+`--satisfied-target-policy ignore` or `penalise` is for a model whose only
+route to coverage passes a satisfied target, not a substitute for a faulty
+SUT.
+
 ### 13.4 Evolving a specification: structure and meaning
 
 When the specification changes, keep two questions apart:
@@ -3601,7 +3718,57 @@ deciding step in the pair key and the prelude keeps the boilerplate out;
 that is the combination the benchmark supports. Mark a prelude when the step
 is boilerplate to the decision, not to hide inconvenient pheromone.
 
-### 13.8 The record and the budget
+### 13.8 A frontier target behind a large explored region
+
+When most of the reachability graph is already known and the next question
+is at its edge, the campaign can spend all its effort on the large old part.
+The recipe is to make one frontier marking an intentional **target**, label
+the trace to it as **milestones**, and mark the setup before the trace as a
+**prelude**; `--goal-priority targets` then puts the target and the
+milestones ahead of fresh coverage.
+
+The unit test `frontierTargetRecipe` builds the smallest version: 600 old
+branches at a hub, a 20-step prelude from the initial marking to the hub,
+and a 50-step unexplored corridor whose first marking is the target. Four
+runs of 200 events, seeds 1 and 2:
+
+```
+                         runs  target hit  covered  milestone  prelude
+plain (no target)           4       no          740       -         -
+intentional target          1       yes          21       no        no
+target + milestone+prelude  1       yes          21       yes       0.00
+```
+
+Three findings:
+
+1. **The priority target is the decisive lever.** Without it the suggester
+   spends every run on the old branches and never enters the corridor. With
+   it, the first run ends at the frontier before the old region is touched.
+   The milestone and prelude do not change that first reach on this
+   one-step frontier.
+2. **The modelling claims hold.** The frontier step is reported in the run's
+   `milestones_reached`, and the prelude edges carry exactly zero attract
+   pheromone after the campaign while the frontier edge carries the target's
+   and the milestone's deposit (2.25 in the test). A prelude is not a
+   shortcut around coverage: the steps still count, they only teach nothing
+   (§13.7).
+3. **Distance is the limit.** A target 50 steps beyond the hub is not
+   reached before the old region when the old branches are still fresh: the
+   suggester's step cost grows with the distance, and a one-step pheromone
+   bonus cannot outweigh a 50-step detour. The recipe works when the
+   approach is *already explored* (the target is at the edge of the known
+   graph) or when the corridor's milestones are the only fresh thing left.
+   It is not a way to teleport across an unexplored region.
+
+To use it: declare the frontier marking with `"intentional": true` in the
+model's target list, give the trace transitions `"milestone": true` (a rank
+if the deeper steps deserve a louder deposit), give the setup transitions
+`"prelude": true`, and run with `--goal-priority targets`. Inspect the first
+run's `milestones_reached` and the pheromone dump; if the target is not
+reached, check the graph distance and the
+`--edge-channel-saturation-detection` report before raising any deposit.
+
+### 13.9 The record and the budget
 
 A result is only as useful as the record that ties it to a specification and
 a product revision. Declare `spec_version` and `sut_version` in the model,
@@ -3622,7 +3789,28 @@ real control, and an unreachable rare transition keeps the campaign alive
 until a hard limit. A wall-clock budget truncates the campaign wherever it
 happens to be; the stop reason and the campaign log record that it did.
 
-### 13.9 A checklist
+**A daily long-term campaign.** A campaign too large for one sitting can be
+split by a wall-clock or run cap and continued the next day from the log.
+The setup used for the long-running pipeline is:
+
+    ./build/eggembt campaign contrib/long-running.json \
+      --agent "./build/long-running-agent both-fixed" \
+      --quiescence 40 --goal-priority coverage \
+      --budget 300s --max-runs 180 \
+      --log contrib/long-running.runs.jsonl \
+      --log-file contrib/long-running.campaign.jsonl \
+      --log-note "L1 daily campaign, 15 December 2026, day 1"
+
+Day 1 stopped on the run limit after 180 runs and 91.8 seconds, at 5,032 of
+32,252 markings and 5,568 of 43,002 edges. A three-run continuation from a
+copy of the log restored those runs and reached 5,090 markings and 5,635
+edges. `--log` replays the old runs, restores their coverage and their
+pheromone (50 % carry-over by default), and starts a new attempt; the
+campaign log is the day's management record. The easy frontier is consumed
+first, so the marginal yield per run falls; the series is reported in
+`journal.md` §69 and continued daily.
+
+### 13.10 A checklist
 
 1. Run `check` and `explore`; read the warnings, the deadlocks, the livelocks,
    and the off-target region before testing.

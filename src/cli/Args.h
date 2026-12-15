@@ -13,8 +13,10 @@
 namespace cli {
 
 struct ArgSpec {
-    std::set<std::string> flags;   // options without a value
-    std::set<std::string> valued;  // options with a value
+    std::set<std::string> flags;          // options without a value
+    std::set<std::string> valued;         // options with one value
+    std::set<std::string> multiValued;    // options taking one or more values
+    std::set<std::string> optionalValued; // a value if one follows, else empty
 };
 
 struct Args {
@@ -121,6 +123,31 @@ inline bool parseArgs(const std::vector<std::string> &argv, const ArgSpec &spec,
                 return false;
             }
             out.flags.insert(name);
+        } else if (spec.multiValued.count(name)) {
+            // DeepSeek V4.1 Flash (T2): take every following token up to the
+            // next option, so `--watch a b c` reads as three values. The
+            // model file conventionally comes before such an option.
+            if (hasValue) {
+                out.values[name].push_back(value);
+            } else {
+                const std::size_t before = i;
+                while (i + 1 < argv.size()
+                       && !(argv[i + 1].size() > 1 && argv[i + 1][0] == '-'))
+                    out.values[name].push_back(argv[++i]);
+                if (i == before) {
+                    if (error)
+                        *error = "--" + name + " needs at least one value";
+                    return false;
+                }
+            }
+        } else if (spec.optionalValued.count(name)) {
+            // DeepSeek V4.1 Flash (T3): an option whose own default is the
+            // usual value takes an argument when one follows and the empty
+            // string otherwise, so `--ptail` alone means `--ptail 3`.
+            if (!hasValue && i + 1 < argv.size()
+                && !(argv[i + 1].size() > 1 && argv[i + 1][0] == '-'))
+                value = argv[++i];
+            out.values[name].push_back(value);
         } else if (spec.valued.count(name)) {
             if (!hasValue) {
                 if (i + 1 >= argv.size()) {

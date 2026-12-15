@@ -30,12 +30,17 @@ S6. Standing order: When writing a journal entry on a TODO task, write
 a copy of the task in the journal. As TODO.md is edited for all new
 git branches, no history is saved.
 
+S7. Standing order: Always update the publication to match the current date and version.
 
 ## Today's tasks
 
-T0. There are modifications in the code, marked with a comment
-"CoPilot".  They are about an improved ACO. Can you fix them? If you
-can, check if they work better than our current primitive/classic ACO.
+T0. Let's continue the work on MMAS. Is the ants' best solution
+selection mechanism also according to MMAS? Was it implemented at all? This may be
+interesting. Read:
+docs/Comparative_Analysis_of_Four_Prominent_Ant_Colony_.pdf. I think
+the benefits of might show in L1.  We need a new section in the
+publication: "Considering which ACO variants to select". Write a
+draft. (Somehow I get the feeling we already have one of our own.)
 
 T1. Regarding "report --dot FILE", a better wording for
 "The drawing" would "Visualization". To be fixed in the publication
@@ -66,6 +71,12 @@ label the trace to it as milestones. If need be, mark the transitions
 on the trace to the frontier as prelude. Create a test for this and
 document your findings in the user manual.
 
+T5. I did some testing on the reader-writers example, running it like
+35 times with vanilla and T-suffix. However, I failed to reach full
+coverage (which should have happened). Could the reason be that the
+target is about having the readers and writers in an idle
+state. Should't there be a target with 1 writer writing, and another
+with 3 readers reading?
 
 ## A longterm task
 
@@ -82,5 +93,20 @@ setup verbatim. Report daily about the findings and progress.
 
 ## More tasks
 
+M1. Change the expression "primitive" regarding ACO into "classic"
+throughout in documentation and code. The command line flag, too.
+
+M2. In the ACO algorithms comparison, MMAS excels for graphs larger
+than 1000. There is yet another algorthm, called PACS, which is said
+to be the best for graphs < 1000. We need to explore it as well.
+
+M3. A combination of different strategies in the ant walk may prove to
+be useful, too.
+
+M4. If we already do not have a usage cap for markings, implement it.
+
+M5. Publication: The subsection "Scaling the longrunning campaign"
+needs results for MMAS. Each of the results needs to have the CPU time
+used.
 
 

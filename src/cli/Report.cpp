@@ -1469,10 +1469,19 @@ JsonValue campaignJson(const Net &net, const Session &session, const CampaignRep
     // lists, 0 when the layer is off; always emitted so the schema does not
     // depend on the setting.
     o.set("tsuffix", JsonValue::number(static_cast<double>(cfg.ants.tsuffixLength)));
+    // DeepSeek V4.1 Flash (T3): the P-tail length, 0 when that layer is off.
+    o.set("ptail", JsonValue::number(static_cast<double>(cfg.ants.ptailLength)));
     // DeepSeek V4.1 Flash: the ants' deposit on an unexplored marking or an
     // uncovered edge (v0.2.3), always emitted so the report says how strongly
     // the campaign was pushed toward the unresolved coverage frontier.
     o.set("unexplored_attraction", JsonValue::number(cfg.ants.depositUnexplored));
+    // DeepSeek V4.1 Flash (T2): the same for a still-sought target, so a run
+    // with a raised or lowered --target-attraction is reproducible.
+    o.set("target_attraction", JsonValue::number(cfg.ants.depositTarget));
+    // DeepSeek V4.1 Flash (T2): the watched edge channels. Always emitted
+    // (possibly empty), so the schema does not depend on the option.
+    o.set("edge_channel_saturation",
+          edgeChannelSaturationJson(net, report.saturation));
     // GLM-5.3-Flash: how much of the earlier rounds' pheromone teaching a
     // continued campaign starts with, in percent (doku section 16).
     o.set("restored_pheromones", JsonValue::number(static_cast<double>(cfg.restoredPheromonePercent)));
@@ -1711,6 +1720,51 @@ void printTraces(const Console &con, const Net &net, const std::vector<Persisted
     }
 }
 
+// DeepSeek V4.1 Flash (T2, v0.3.1): the watched edge channels. A cap is a
+// dead end for the channel: once attract or repel sits at tauMax, another
+// deposit cannot make it any stronger, which is exactly the conflict the
+// option exists to expose. `both` counts an edge where both channels have
+// reached the cap at some point, so a sought target and a catastrophe fought
+// over the same edge.
+void printEdgeChannelSaturation(const Console &con, const Net &net,
+                                const std::vector<AntColony::SaturationRow> &rows)
+{
+    if (rows.empty())
+        return;
+    con.out << "\n" << con.bold("Edge-channel saturation") << "\n";
+    for (const AntColony::SaturationRow &row : rows) {
+        const std::string name =
+            row.transition < net.transitions.size() ? net.transitions[row.transition].id
+                                                    : std::string("?");
+        con.out << "  " << padRight(name, 22) << row.edges << " edge(s), attract capped "
+                << row.attractCapped << ", repel capped " << row.repelCapped << ", both "
+                << row.bothCapped << "; max attract " << row.maxAttract << ", max repel "
+                << row.maxRepel << "\n";
+    }
+}
+
+JsonValue edgeChannelSaturationJson(const Net &net,
+                                    const std::vector<AntColony::SaturationRow> &rows)
+{
+    JsonValue out = JsonValue::array();
+    for (const AntColony::SaturationRow &row : rows) {
+        JsonValue j = JsonValue::object();
+        const bool known = row.transition < net.transitions.size();
+        j.set("transition", JsonValue::string(known ? net.transitions[row.transition].id
+                                                    : std::string()));
+        if (known && !net.transitions[row.transition].label.empty())
+            j.set("label", JsonValue::string(net.transitions[row.transition].label));
+        j.set("edges", JsonValue::number(static_cast<double>(row.edges)));
+        j.set("attract_capped", JsonValue::number(static_cast<double>(row.attractCapped)));
+        j.set("repel_capped", JsonValue::number(static_cast<double>(row.repelCapped)));
+        j.set("both_capped", JsonValue::number(static_cast<double>(row.bothCapped)));
+        j.set("max_attract", JsonValue::number(row.maxAttract));
+        j.set("max_repel", JsonValue::number(row.maxRepel));
+        out.push(std::move(j));
+    }
+    return out;
+}
+
 JsonValue pheromoneJson(const Net &net, const Session &session)
 {
     const ReachabilityGraph &rg = session.graph();
@@ -1719,6 +1773,7 @@ JsonValue pheromoneJson(const Net &net, const Session &session)
     o.set("model", JsonValue::string(net.name));
     o.set("algorithm", JsonValue::string(toString(ants.algorithm())));
     o.set("tsuffix", JsonValue::number(static_cast<double>(ants.tsuffixLength())));
+    o.set("ptail", JsonValue::number(static_cast<double>(ants.ptailLength())));
     o.set("tau_max", JsonValue::number(ants.tauMax()));
     o.set("tau_min", JsonValue::number(ants.algorithm() == AntAlgorithm::MMAS ? ants.tauMin() : 0.0));
     o.set("iterations", JsonValue::number(static_cast<double>(ants.stats().iterations)));
@@ -1752,7 +1807,8 @@ JsonValue pheromoneJson(const Net &net, const Session &session)
         JsonValue j = JsonValue::object();
         j.set("state", JsonValue::string(formatMarking(net, rg.marking(p.state))));
         JsonValue list = JsonValue::array();
-        for (std::size_t k = 0; k < ants.tsuffixLength() && k < kMaxTSuffix; ++k)
+        j.set("length", JsonValue::number(static_cast<double>(p.length)));
+        for (std::size_t k = 0; k < p.length && k < kMaxTSuffix; ++k)
             list.push(JsonValue::number(static_cast<double>(p.tsuffix[k])));
         j.set("tsuffix", list);
         j.set("attract", JsonValue::number(p.attract));

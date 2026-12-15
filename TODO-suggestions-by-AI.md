@@ -1514,3 +1514,92 @@ result. `tst_ants` pins the initialization, bounds, saturation,
 erasure, pair isolation, and pair pruning; `cli_test` covers the
 console, JSON and rebuild forms. CTest passed 22 of 22. The publication is 59 pages with
 no overfull boxes and an unchanged Appendix II.
+
+## Follow-up: v0.3.1 closes T0--T5 and starts the daily campaign
+
+The round closed the six TODO items T0--T5 and started the long-term
+campaign (L1): the ACO-variant section and the missing MMAS best-ant answer
+(T0), the "Visualization" wording (T1), target attraction and edge-channel
+saturation detection (T2), the P-tail (T3), the frontier recipe (T4), and
+the readers-writers targets (T5).  The details and the verbatim tasks are in `journal.md` §69.
+The measured headline is that the bounded MMAS rule still does not beat the
+primitive rule, the P-tail is a modelling choice rather than a measured win,
+and the readers-writers model reaches all 50 states with the buggy SUT but
+only 37 with the fixed one.
+
+Four gaps are worth naming before the next round.
+
+1. **The non-intentional target hits are invisible.**  The campaign console
+   lists the error targets, and a run's `good_target` is filled only when an
+   intentional target ends the run.  A non-intentional target such as
+   `three-readers-active` can be covered without any target counter moving.
+   T5 therefore had to infer the hit from the state's `first_run`, not from
+   the target report.  Add a per-target hit count (and first/last run) for
+   every board class to the console and the campaign JSON, and keep
+   `good_target` as the run-ending target only.
+2. **Full MMAS best-ant selection is still absent.**  It is the natural L1
+   experiment: deposit only from the walk with the largest new-coverage
+   gain, run it beside the primitive and bounded rules on the same seeds,
+   and compare markings per wall-clock minute.
+3. **The L1 series has one day.**  The next days must use the same command
+   and report the marginal yield; a run cap is only a proxy for the daily
+   marking budget.
+4. **The publication's T5 subsection now says "what the SUT can reach".**
+   It should stay that way: the fixed SUT's 37/50 is a property of the SUT,
+   not a coverage failure of the colony.
+
+### M1: primitive becomes classic
+
+Rename the canonical value to `classic` in the enum, the console, the JSON,
+the help text, the manual, the publication, and the tests.  Keep
+`primitive` as a deprecated alias for at least one release: every v0.3.1
+run log and campaign log spells it `primitive`, and a reader that refuses
+the old spelling cannot replay the record.  The alias should be accepted
+silently but printed as `classic`, or with a one-line deprecation note; do
+not rewrite old logs in place.  The choice between a hard rename and a
+permanent alias is a compatibility decision, not a code detail.
+
+### M2: PACS needs a definition before it needs a benchmark
+
+The comparison paper names PACS as the medium-scale winner but does not
+define it among its four algorithms, so the first task is to find the
+original PACS description and write down what it would mean for coverage.
+A plausible translation is a probabilistic best-ant update: with some
+probability deposit only from the best walk, otherwise from the ordinary
+set.  That is close to the missing MMAS experiment and should be measured
+on the same seeds, not on TSP tours.  Until the definition exists, the
+publication's sentence about PACS should remain a pointer, not a claim.
+
+### M3: combining strategies needs a protocol
+
+"Combine different strategies" can mean a portfolio (run A for half the
+budget, B for the other half), an alternation (A/B/A/B), or a per-run
+choice.  Each changes what "equal effort" means.  Pick two strategies with
+different failure modes (for example classic + T-suffix and bounded MMAS +
+P-tail), fix the total run and wall-clock budgets, and compare states,
+edges, and crashes per minute on the same seeds.  A combination that only
+wins on one seed is not a result; the run-length experiment already showed
+that seed spread can exceed the effect.
+
+### M4: a marking cap is the L1 control the run cap approximates
+
+A campaign stop that counts new markings is the direct form of the daily
+budget: `--max-new-markings N` (or `--max-markings N` if the name is kept
+short) stops when the campaign's cumulative first visits reach N, with the
+stop reason "marking limit reached" in the console, the campaign log, and
+the JSON.  It is not `--max-states`: that option bounds the explored graph,
+not the campaign's learning.  Implement it before day 2 if the series is to
+be compared across days, and keep `--max-runs` as the secondary guard.
+
+### M5: the long-running scaling table needs MMAS rows and CPU time
+
+Rerun the scaled long-running table with `--ant-algorithm mmas` beside the
+default, and report the CPU time of each campaign, not only wall time.  The
+campaign's `time` block already carries the elapsed milliseconds; add the
+process CPU time (user + system) from `getrusage` or `/usr/bin/time` to the
+same record.  The current table's rows are not comparable across machines
+without it, and the MMAS question is exactly a scale question: the bounded
+rule may matter more at 32,252 states than on the 50-state readers-writers
+model.  Report the stop reason and the run count beside every timing, or
+the CPU number invites the same equal-wall-clock mistake the earlier
+long-running section warns about.

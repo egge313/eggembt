@@ -1090,6 +1090,108 @@ static void testPairsSeparateRoutesAndAreCapped()
     }
 }
 
+// DeepSeek V4.1 Flash (T3, v0.3.1): the P-tail stores every suffix length
+// 1..N and a lookup takes the strongest match. Two arrivals that agree on
+// their last two steps but differ in the third therefore share a lesson under
+// --ptail 3, while the exact T-suffix of the same length keeps them apart.
+static void testPTailMatchesShorterSuffixes()
+{
+    const Net net = makeTwoRouteNet();
+    ReachabilityGraph rg(net);
+    const StateId start = rg.addInitial(0);
+    rg.exploreAll();
+    const TransitionIndex tx = *net.findTransition("x");
+    const TransitionIndex ty = *net.findTransition("y");
+    const TransitionIndex tox = *net.findTransition("ox");
+    const EdgeId ex = *rg.findEdge(start, tx);
+    const StateId s1 = rg.edge(ex).target;
+
+    const std::uint32_t hx = stepHashOf(net.transitions[tx]);
+    const std::uint32_t hy = stepHashOf(net.transitions[ty]);
+    const std::uint32_t hox = stepHashOf(net.transitions[tox]);
+
+    // A = x, y, ox; B = y, ox. They share the one- and two-step suffixes.
+    TraceCascade a, b;
+    a.setLength(3);
+    b.setLength(3);
+    a.push(hx);
+    a.push(hy);
+    a.push(hox);
+    b.push(hy);
+    b.push(hox);
+
+    AntConfig cfg;
+    cfg.ptailLength = 3;
+    CoverageDb db(rg);
+    AntColony colony(rg, db, cfg);
+    colony.depositPairAttract(s1, a, 1.5);
+    colony.depositPairRepel(s1, a, 2.5);
+    CHECK(colony.pairCount() == 3);  // one entry for each length 1..3
+    CHECK(near(colony.pairAttract(s1, a), 1.5));  // the exact window matches
+    CHECK(near(colony.pairRepel(s1, a), 2.5));
+    CHECK(near(colony.pairAttract(s1, b), 1.5));  // the shared two-step tail matches
+    CHECK(near(colony.pairRepel(s1, b), 2.5));
+    CHECK(near(colony.pairAttract(s1, TraceCascade{}), 0.0));  // no step shared
+
+    // The exact T-suffix of the same length does not transfer the lesson.
+    AntConfig exact;
+    exact.tsuffixLength = 3;
+    CoverageDb db2(rg);
+    AntColony tsuffix(rg, db2, exact);
+    TraceCascade ta, tb;
+    ta.setLength(3);
+    tb.setLength(3);
+    ta.push(hx);
+    ta.push(hy);
+    ta.push(hox);
+    tb.push(hy);
+    tb.push(hox);
+    tsuffix.depositPairAttract(s1, ta, 1.5);
+    CHECK(tsuffix.pairCount() == 1);
+    CHECK(near(tsuffix.pairAttract(s1, ta), 1.5));
+    CHECK(near(tsuffix.pairAttract(s1, tb), 0.0));
+}
+
+// DeepSeek V4.1 Flash (T2, v0.3.1): the watched edge channels. A deposit
+// that reaches tauMax sets the per-channel cap bit; the report counts the
+// edges of the named transition and says when both channels hit the cap.
+static void testSaturationReportNamesTheConflict()
+{
+    const Net net = makeTwoRouteNet();
+    ReachabilityGraph rg(net);
+    const StateId start = rg.addInitial(0);
+    rg.exploreAll();
+    const TransitionIndex tx = *net.findTransition("x");
+    const EdgeId ex = *rg.findEdge(start, tx);
+
+    AntConfig cfg;
+    cfg.saturationWatch = {tx};
+    CoverageDb db(rg);
+    AntColony colony(rg, db, cfg);
+    CHECK(colony.saturationReport().size() == 1);
+
+    colony.depositAttract(rg.edge(ex).target, 100.0);
+    colony.depositRepel(rg.edge(ex).target, 100.0);
+    const std::vector<AntColony::SaturationRow> rows = colony.saturationReport();
+    CHECK(rows.size() == 1);
+    if (rows.size() != 1)
+        return;
+    CHECK(rows[0].transition == tx);
+    CHECK(rows[0].edges == 1);
+    CHECK(rows[0].attractCapped == 1);
+    CHECK(rows[0].repelCapped == 1);
+    CHECK(rows[0].bothCapped == 1);
+    CHECK(near(rows[0].maxAttract, cfg.tauMax));
+    CHECK(near(rows[0].maxRepel, cfg.tauMax));
+
+    // A transition not named on the command line is not in the report.
+    AntConfig none;
+    CoverageDb db2(rg);
+    AntColony quiet(rg, db2, none);
+    quiet.depositAttract(rg.edge(ex).target, 100.0);
+    CHECK(quiet.saturationReport().empty());
+}
+
 // CoPilot (T0, v0.3.0): a pair repel must never raise the pair's attract.
 // The pair store is sparse and keeps its own [0, tauMax] rule, so an MMAS
 // colony's edge floor does not leak into it.
@@ -1411,6 +1513,8 @@ int main()
         {"theRegionSteersTheSuggester", testTheRegionSteersTheSuggester},  // GLM-5.3-Flash
         {"traceCascadeFollowsTheRecurrence", testTraceCascadeFollowsTheRecurrence},  // GLM-5.3-Flash
         {"pairsSeparateRoutesAndAreCapped", testPairsSeparateRoutesAndAreCapped},  // GLM-5.3-Flash
+        {"pTailMatchesShorterSuffixes", testPTailMatchesShorterSuffixes},  // DeepSeek V4.1 Flash
+        {"saturationReportNamesTheConflict", testSaturationReportNamesTheConflict},  // DeepSeek V4.1 Flash
         {"MMASPairRepelDoesNotRaiseAttract", testMMASPairRepelDoesNotRaiseAttract},  // CoPilot
         {"erasingATransitionDropsItsEdgeAndPairTeaching",
          testErasingATransitionDropsItsEdgeAndPairTeaching},  // DeepSeek V4.1 Flash

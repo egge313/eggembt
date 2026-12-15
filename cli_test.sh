@@ -58,7 +58,7 @@ hasnt() { ! grep -q -- "$1" "$TMP/out" || fail "output unexpectedly has \"$1\"";
 
 begin version
 # DeepSeek V4.1 Flash: the version follows the git branch (doku section 20).
-run 0 "$EGGEMBT" version && has "^eggembt v0[.]2[.]9$"
+run 0 "$EGGEMBT" version && has "^eggembt v0[.]3[.]1$"
 
 # GLM-5.3-Flash: the credits, byte for byte as Egge asked for them.
 begin credits
@@ -325,6 +325,35 @@ grep -q '"catastrophe_time_pricing":false' "$TMP/flat.json" \
     || fail "json does not report the switched-off catastrophe pricing"
 grep -q '"catastrophe_time_pricing":true' "$TMP/r.json" \
     || fail "json does not report the default catastrophe pricing"
+
+begin ptail
+# DeepSeek V4.1 Flash (T3, v0.3.1): the P-tail stores and matches every suffix
+# length 1..N.  `--ptail` alone is the default 3; the pair store and the
+# report's rebuild must both carry that length.  The file-server model has
+# milestones, so a campaign fills the pair store.
+run 0 "$EGGEMBT" campaign "$FILE_SERVER" --simulate --max-runs 4 --max-events 300 \
+    --seed 1 --ant-seed 1 --ptail --log "$TMP/ptail.log" --quiet --no-color \
+    --json "$TMP/ptail.json" --dump-pheromone "$TMP/ptail-pheromone.json" \
+    && has "Pheromone written to"
+grep -q '"ptail":3' "$TMP/ptail.json" || fail "the campaign JSON lacks the default P-tail 3"
+grep -q '"tsuffix":0' "$TMP/ptail.json" || fail "the P-tail campaign also reports a T-suffix"
+grep -q '"length":1' "$TMP/ptail-pheromone.json" \
+    || fail "the P-tail store has no one-step suffix"
+grep -q '"length":2' "$TMP/ptail-pheromone.json" \
+    || fail "the P-tail store has no two-step suffix"
+grep -q '"length":3' "$TMP/ptail-pheromone.json" \
+    || fail "the P-tail store has no three-step suffix"
+run 0 "$EGGEMBT" report "$FILE_SERVER" --log "$TMP/ptail.log" --ptail \
+    --dump-pheromone "$TMP/ptail-rebuilt.json" --quiet --no-color \
+    && has "Pheromone written to"
+grep -q '"ptail":3' "$TMP/ptail-rebuilt.json" \
+    || fail "the report rebuild lost the default P-tail length"
+grep -q '"length":3' "$TMP/ptail-rebuilt.json" \
+    || fail "the report rebuild lost the three-step suffix"
+run 2 "$EGGEMBT" campaign "$FILE_SERVER" --simulate --max-runs 1 --tsuffix 3 --ptail 3 \
+    && has "mutually exclusive"
+run 2 "$EGGEMBT" campaign "$FILE_SERVER" --simulate --max-runs 1 --ptail 9 \
+    && has "whole number"
 
 begin unexplored-attraction
 # DeepSeek V4.1 Flash: the ants' deposit on the unresolved coverage frontier
@@ -814,11 +843,11 @@ run 0 "$EGGEMBT" compare "$ELEVATOR" "$TMP/cmp-a.jsonl" "$TMP/cmp-b.jsonl" --no-
     --json "$TMP/cmp.json" \
     && has "Overlap" && has "run against run" && has "transition overlap" \
     && has "Timing split" && has "in-out" && has "e2e" \
-    && has "tool v0.2.9" && has "command eggembt campaign"
+    && has "tool v0.3.1" && has "command eggembt campaign"
 grep -q '^group,i,j,transitions,states,edges' "$TMP/ov.csv" || fail "csv lacks its header"
 grep -q '^cross,0,0,' "$TMP/ov.csv" || fail "csv lacks cross rows"
 grep -q '^within-a,0,1,' "$TMP/ov.csv" || fail "csv lacks within rows"
-grep -q '"tool":"v0.2.9","command":"eggembt campaign' "$TMP/cmp.json" \
+grep -q '"tool":"v0.3.1","command":"eggembt campaign' "$TMP/cmp.json" \
     || fail "compare json lacks the session metadata"
 grep -q '"timing":{"upper":{"measured":[1-9]' "$TMP/cmp.json" \
     || fail "compare json lacks the timing split"
@@ -1001,10 +1030,29 @@ begin readers-writers
 # model.  Its grant transition is allowed to overlap, and the reachable error
 # marking declares the overlap.  The agent's buggy mode takes the overlap;
 # the fixed mode checks readerActive_ == 0 and never reaches it.
+# DeepSeek V4.1 Flash (T5, v0.3.1): the two active-state targets give the
+# campaign legitimate safe destinations besides the all-idle marking.
 run 0 "$EGGEMBT" check "$RW_READERS_WRITERS" --no-color \
     && has "8 places, 6 transitions" \
     && has "50 states, 148 edges" \
+    && has "target markings:  critical-section-empty, writer-active, three-readers-active" \
     && has "writer-and-reader-overlap"
+# DeepSeek V4.1 Flash (T2, v0.3.1): the watched edge channels and the
+# attract/repel conflict on the grant transitions.
+run 0 "$EGGEMBT" campaign "$RW_READERS_WRITERS" --simulate --max-runs 6 \
+    --max-events 300 --seed 1 --ant-seed 1 --quiet --no-color \
+    --edge-channel-saturation-detection writer_grant reader_grant \
+    --json "$TMP/rw-saturation.json" \
+    && has "Edge-channel saturation" && has "writer_grant" && has "reader_grant"
+grep -q '"transition":"writer_grant"' "$TMP/rw-saturation.json" \
+    || fail "the saturation JSON lacks the watched writer grant"
+grep -q '"both_capped":' "$TMP/rw-saturation.json" \
+    || fail "the saturation JSON lacks the both-channels count"
+grep -q '"edge_channel_saturation":\[\]' "$TMP/rw-saturation.json" \
+    && fail "an un-watched campaign still reports saturation rows"
+run 2 "$EGGEMBT" campaign "$RW_READERS_WRITERS" --simulate --max-runs 1 \
+    --edge-channel-saturation-detection no_such_transition \
+    && has "the model has no transition"
 if [ -n "$RW_READERS_WRITERS_AGENT" ] && [ -x "$RW_READERS_WRITERS_AGENT" ]; then
     run 0 "$EGGEMBT" campaign "$RW_READERS_WRITERS" \
         --agent "$RW_READERS_WRITERS_AGENT buggy" \

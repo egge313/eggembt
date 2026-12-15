@@ -76,6 +76,7 @@
 #include "engine/TargetBoard.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <random>
@@ -131,6 +132,10 @@ struct AntConfig {
     double evaporationAttract = 0.10;    // fraction lost per iteration
     double evaporationRepel = 0.02;
     double depositUnexplored = 1.0;
+    // DeepSeek V4.1 Flash (T2, v0.3.1): the attract an ant lays when it
+    // reaches a still-sought target. Lowering it lets a catastrophe's repel
+    // compete on an edge the two share; raising it makes the campaign hunt
+    // the target harder. 2.0 is the historical value.
     double depositTarget = 2.0;
     double depositCatastrophe = 3.0;
     double tauMax = 10.0;                // pheromone is capped here
@@ -207,6 +212,23 @@ struct AntConfig {
     // 0 switches the layer off (the default, so the pinned pheromone amounts
     // keep their exact values).
     std::size_t tsuffixLength = 0;
+
+    // DeepSeek V4.1 Flash (T3, v0.3.1): the P-tail layer. Instead of storing
+    // and matching only the complete N-step suffix, a P-tail stores every
+    // suffix length 1..N under its own key and the lookup takes the strongest
+    // matching one. A lesson therefore transfers to an arrival that shares
+    // only the last one or two steps, not just to one that repeats the whole
+    // window. The trace is the same bounded cascade as the T-suffix; only the
+    // store and the lookup differ. 0 switches the layer off. Mutually
+    // exclusive with tsuffixLength, which the command line enforces.
+    std::size_t ptailLength = 0;
+
+    bool pairLayerOn() const { return tsuffixLength > 0 || ptailLength > 0; }
+
+    // DeepSeek V4.1 Flash (T2, v0.3.1): the transitions whose incoming edge
+    // channels are watched for saturation. The command line fills this from
+    // --edge-channel-saturation-detection; the report names the transitions.
+    std::vector<TransitionIndex> saturationWatch;
 
     TargetPolicies targets;              // deadlock / livelock policies (error markings come from the model)
 };
@@ -288,6 +310,14 @@ public:
     double pairAttract(StateId at, const TraceCascade &arrival) const;
     double pairRepel(StateId at, const TraceCascade &arrival) const;
     std::size_t tsuffixLength() const { return cfg_.tsuffixLength; }
+    std::size_t ptailLength() const { return cfg_.ptailLength; }
+    // DeepSeek V4.1 Flash (T3): the trace length the live run and the ants
+    // keep. Both layers use the same bounded cascade; only the store differs.
+    std::size_t traceLength() const
+    {
+        return cfg_.ptailLength > 0 ? cfg_.ptailLength : cfg_.tsuffixLength;
+    }
+    bool pairLayerOn() const { return cfg_.pairLayerOn(); }
     std::size_t pairCount() const { return pairs_.size(); }
 
     // DeepSeek V4.1 Flash: erase the teaching a transition carries (v0.2.5).
@@ -309,11 +339,28 @@ public:
     // the first tsuffixLength() elements are meaningful.
     struct PairEntry {
         StateId state = kNoState;
+        std::size_t length = 0;
         std::array<std::uint32_t, kMaxTSuffix> tsuffix{};
         double attract = 0.0;
         double repel = 0.0;
     };
     std::vector<PairEntry> pairEntries() const;
+
+    // DeepSeek V4.1 Flash (T2, v0.3.1): what the watched edge channels did.
+    // `attractCapped` and `repelCapped` count edges on which a deposit
+    // reached tauMax at least once; `bothCapped` is the diagnostic for the
+    // conflict in which a sought target's attract and a catastrophe's repel
+    // saturate the same edge. The maxima are the current channel values.
+    struct SaturationRow {
+        TransitionIndex transition = kNoTransition;
+        std::size_t edges = 0;
+        std::size_t attractCapped = 0;
+        std::size_t repelCapped = 0;
+        std::size_t bothCapped = 0;
+        double maxAttract = 0.0;
+        double maxRepel = 0.0;
+    };
+    std::vector<SaturationRow> saturationReport() const;
 
     const AntStats &stats() const { return stats_; }
     const TargetBoard &targets() const { return board_; }
@@ -328,15 +375,27 @@ private:
     // carries the whole raw element array; entries at or beyond the configured
     // length stay kTraceSeed, so the key is determined by the length alone.
     struct PairKey {
+        PairKey(StateId s, std::size_t n, const std::array<std::uint32_t, kMaxTSuffix> &elements)
+            : state(s), length(n), tsuffix(elements)
+        {
+            // A shorter suffix is padded with the empty-suffix seed, so a
+            // P-tail entry at length k is not accidentally the full key.
+            if (length < kMaxTSuffix)
+                std::fill(tsuffix.begin() + static_cast<std::ptrdiff_t>(length), tsuffix.end(), kTraceSeed);
+        }
         StateId state;
+        std::size_t length;  // meaningful elements of tsuffix; a P-tail stores 1..N
         std::array<std::uint32_t, kMaxTSuffix> tsuffix;
-        bool operator==(const PairKey &o) const { return state == o.state && tsuffix == o.tsuffix; }
+        bool operator==(const PairKey &o) const
+        {
+            return state == o.state && length == o.length && tsuffix == o.tsuffix;
+        }
     };
     struct PairKeyHash {
         std::size_t operator()(const PairKey &k) const
         {
             // Order-independent fold over the key's words; no std::hash.
-            std::uint64_t h = k.state;
+            std::uint64_t h = k.state ^ (static_cast<std::uint64_t>(k.length) << 32);
             for (const std::uint32_t w : k.tsuffix) {
                 h ^= w;
                 h *= 0x9E3779B97F4A7C15ull;  // golden ratio, 64-bit
@@ -376,6 +435,11 @@ private:
 
     std::vector<float> attract_;
     std::vector<float> repel_;
+    // DeepSeek V4.1 Flash (T2): per-edge watch/saturation bits. Bit 0 says
+    // the edge's transition is watched; bits 1 and 2 say an attract or repel
+    // deposit reached the cap at least once.
+    std::vector<unsigned char> satFlags_;
+    std::vector<unsigned char> satWatched_;  // per transition, 1 when watched
     std::vector<float> region_;         // GLM-5.3-Flash: the static off-target region
     std::size_t regionStatesSeen_ = 0;  // graph size at the last region refresh
     std::size_t regionEdgesSeen_ = 0;

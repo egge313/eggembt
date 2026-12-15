@@ -338,7 +338,7 @@ Suggestion Suggester::suggest(const BeliefTracker &tracker)
                 // GLM-5.3-Flash: the (marking, T-suffix) pair pheromone of the
                 // arrival context this edge would create (doku section 16):
                 // the run's trace so far, extended by the edge's own step.
-                if (trace_ && ants_->tsuffixLength() > 0) {
+                if (trace_ && ants_->pairLayerOn()) {
                     // DeepSeek V4.1 Flash: a prelude/interlude step does not
                     // extend the cascade (doku section 45).
                     const Transition &edgeTransition = net.transitions[ed.transition];

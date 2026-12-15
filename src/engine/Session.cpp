@@ -124,8 +124,10 @@ Session::Session(const Net &net, SessionConfig config)
 {
     // GLM-5.3-Flash: the T-suffix layer (doku section 16). The run cascade's
     // length comes from the ant configuration; the suggester reads it for its
-    // pair consults. With tsuffixLength 0 both are inert.
-    run_.setLength(cfg_.ants.tsuffixLength);
+    // pair consults. With both pair layers off they are inert.
+    run_.setLength(cfg_.ants.pairLayerOn()
+                       ? (cfg_.ants.ptailLength > 0 ? cfg_.ants.ptailLength : cfg_.ants.tsuffixLength)
+                       : 0);
     suggester_.setTraceCascade(&run_);
     if (cfg_.useAnts)
         suggester_.setAntColony(&ants_);
@@ -324,7 +326,7 @@ void Session::rebuildPheromones(const PersistedRun &run, const RunRecord &rec)
     // back-propagation: the edge channels still do the propagating, the
     // pairs only refine what they already say.
     TraceCascade trace;
-    trace.setLength(cfg_.ants.tsuffixLength);
+    trace.setLength(cfg_.ants.ptailLength > 0 ? cfg_.ants.ptailLength : cfg_.ants.tsuffixLength);
     for (const RunStep &step : rec.steps) {
         const TransitionIndex t = rg_.edge(step.edge).transition;
         if (t >= net_.transitions.size())
@@ -1621,7 +1623,7 @@ RunReport Session::runOnce(ISutPlugin &plugin)
     // layer is off (doku section 18).
     hookGuardBelief = finalBelief;
     advanceCascade();
-    if (cfg_.ants.tsuffixLength > 0) {
+    if (cfg_.ants.pairLayerOn()) {
         if (catastropheAmount > 0.0) {
             const StateId at = rec.steps.empty() ? rec.initial : rec.steps.back().target;
             ants_.depositPairRepel(at, run_, catastropheAmount);
@@ -1762,6 +1764,8 @@ CampaignReport Session::runCampaign(ISutPlugin &plugin)
         report.usageCapReason = "state limit reached";
     }
     report.summary = db_.summary();
+    // DeepSeek V4.1 Flash (T2, v0.3.1): what the watched channels did.
+    report.saturation = ants_.saturationReport();
     // GLM-5.3-Flash: wall-clock time of the whole campaign, so campaigns (e.g.
     // under different seeds) can be compared by how much testing a second buys.
     // DeepSeek V4.1 Flash: sub-millisecond precision (v0.1.2 item 1).

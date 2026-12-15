@@ -68,6 +68,23 @@
           "writer_idle": 2,
           "reader_idle": 3
         }
+      },
+      {
+        "name": "writer-active",
+        "tokens": {
+          "writer_idle": 1,
+          "writer_writing": 1,
+          "reader_idle": 3,
+          "cs_writer": 1
+        }
+      },
+      {
+        "name": "three-readers-active",
+        "tokens": {
+          "writer_idle": 2,
+          "reader_reading": 3,
+          "cs_readers": 3
+        }
       }
     ],
     "error": [

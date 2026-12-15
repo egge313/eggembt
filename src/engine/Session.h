@@ -293,6 +293,10 @@ struct CampaignReport {
     bool usageCap = false;
     std::string usageCapReason;
     CoverageSummary summary;
+    // DeepSeek V4.1 Flash (T2, v0.3.1): the watched edge channels, empty
+    // unless --edge-channel-saturation-detection named transitions. Filled
+    // at the end of the campaign, so the report can name the capped edges.
+    std::vector<AntColony::SaturationRow> saturation;
     // DeepSeek V4.1 Flash: wall-clock time of the whole campaign in
     // milliseconds, with sub-millisecond precision (v0.1.2 item 1).
     double wallMs = 0.0;

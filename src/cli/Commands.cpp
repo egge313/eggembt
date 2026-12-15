@@ -72,6 +72,29 @@ int usageError(const Console &con, const std::string &message, const char *comma
     return kExitUsage;
 }
 
+// DeepSeek V4.1 Flash (T3, v0.3.1): --ptail takes an optional length. With no
+// value it is the documented default 3; an explicit value must be 1..8.
+bool parsePTail(const Args &args, long long &out, std::string *error)
+{
+    if (!args.given("ptail"))
+        return true;
+    const std::string text = args.get("ptail");
+    if (text.empty()) {
+        out = 3;
+        return true;
+    }
+    char *end = nullptr;
+    errno = 0;
+    const long long v = std::strtoll(text.c_str(), &end, 10);
+    if (*end != '\0' || errno != 0 || v < 1 || v > 8) {
+        if (error)
+            *error = "--ptail needs a whole number from 1 to 8, not \"" + text + "\"";
+        return false;
+    }
+    out = v;
+    return true;
+}
+
 // DeepSeek V4.1 Flash: the command line as the campaign log records it (doku
 // section 42). Quoting is the POSIX shell's, so the line can be copied back
 // into a terminal; the log is for humans and for the record, not for re-parsing.
@@ -802,6 +825,16 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             << "                          1.0, or the model's strategy.frontier_deposit);\n"
             << "                          higher values push the campaign toward the\n"
             << "                          unresolved coverage frontier\n"
+            // DeepSeek V4.1 Flash (T2): the sought target's own weight.
+            << "    --target-attraction N  the ants' deposit when they reach a still-sought\n"
+            << "                          target (default 2.0); it changes how soon the\n"
+            << "                          cap arrives, not the balance once both channels\n"
+            << "                          are saturated (see the detection below)\n"
+            << "    --edge-channel-saturation-detection T...\n"
+            << "                          watch the incoming edges of the named transitions\n"
+            << "                          and report how often their attract or repel\n"
+            << "                          reached tauMax; 'both' marks the conflict in which\n"
+            << "                          a sought target outshouts a catastrophe\n"
             // GLM-5.3-Flash: switch the time-priced catastrophe pheromones off.
             << "    --flat-catastrophe    catastrophe pheromones stay flat instead of growing with the\n"
             << "                          way into the error state (the wall-clock pricing)\n"
@@ -819,6 +852,11 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             << "                          beside the markings: pheromones also remember the recent\n"
             << "                          trace history they were learned under; N is the list\n"
             << "                          length, 0..8 (default 0 = off)\n"
+            // DeepSeek V4.1 Flash (T3): the P-tail alternative.
+            << "    --ptail N               the P-tail alternative: learn under every suffix\n"
+            << "                          length 1..N and match the strongest one, so a\n"
+            << "                          lesson survives a partly different trace; 1..8,\n"
+            << "                          mutually exclusive with --tsuffix (default 3)\n"
             // GLM-5.3-Flash: the carry-over factor of the inherited pheromones.
             << "    --restored-pheromones N  when continuing from a run log, start with N\n"
             << "                          percent of the earlier rounds' pheromone strength\n"
@@ -921,7 +959,8 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             << "              [--dot FILE] [--net-dot FILE] [--net-coverage FILE]\n"
             << "              [--coverage-elements]\n"
             << "              [--transitions] [--dump-pheromone FILE] [--tsuffix N]\n"
-            << "              [--ant-algorithm A] [--mmas-tau-min-ratio R]\n\n"
+            << "              [--ptail N] [--ant-algorithm A] [--mmas-tau-min-ratio R]\n"
+            << "              [--edge-channel-saturation-detection T...]\n\n"
             << "Replays the run log into the model and shows the coverage reached, what is still uncovered,\n"
             << "the error markings with their budgets, the crash kinds, and the findings of the recorded\n"
             << "runs. A multi-run log also gets the cumulative equal-run coverage curve.\n"
@@ -960,10 +999,16 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             << "                       day) or YYYY-MM-DDTHH:MM:SS UTC. A date-only --until\n"
             << "                       includes that day. Undated runs are left out and counted.\n"
             << "  --dump-pheromone FILE  write the colony's pheromone (per edge and T-suffix pair) as JSON\n"
-            << "  --tsuffix N            rebuild the (marking, T-suffix) pairs at length N; give the campaign's --tsuffix\n"
+            << "  --tsuffix N            rebuild the (marking, T-suffix) pairs at length N;\n"
+            << "                         give the campaign's --tsuffix\n"
+            << "  --ptail N              rebuild the (marking, P-tail) pairs at length N;\n"
+            << "                         give the campaign's --ptail (default 3)\n"
             << "  --ant-algorithm A      rebuild the edge channels with primitive (default) or mmas;\n"
             << "                         give the campaign's rule\n"
             << "  --mmas-tau-min-ratio R the mmas floor as a fraction of the maximum, 0..1\n"
+            << "  --edge-channel-saturation-detection T...\n"
+            << "                         watch the named transitions' incoming edges and report\n"
+            << "                         their reach of tauMax (give the campaign's list)\n"
             << "  --campaign-log FILE    add the --log-file diary (header, campaigns, runs); alone, show only it\n";
     } else if (command == "logs") {
         // DeepSeek V4.1 Flash: database maintenance (v0.1.3 item 1.2).
@@ -1809,6 +1854,8 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
     spec.valued.insert({"log", "campaign-log", "json", "trace", "dot", "net-dot", "net-coverage",
                         "dump-pheromone", "tsuffix", "ant-algorithm", "mmas-tau-min-ratio",
                         "attempt", "since", "until"});
+    spec.optionalValued.insert("ptail");
+    spec.multiValued.insert("edge-channel-saturation-detection");
     Args args;
     std::string error;
     Console plain{out, err};
@@ -1829,8 +1876,9 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
         // run-log views still require the log they read.
         for (const char *option : {"attempt", "since", "until", "transitions", "runs", "trace",
                                    "trace-to-error", "coverage-elements", "dot", "net-dot",
-                                   "net-coverage", "dump-pheromone", "tsuffix", "ant-algorithm",
-                                   "mmas-tau-min-ratio"}) {
+                                   "net-coverage", "dump-pheromone", "tsuffix", "ptail",
+                                   "ant-algorithm", "mmas-tau-min-ratio",
+                                   "edge-channel-saturation-detection"}) {
             if (args.given(option))
                 return usageError(con, std::string("--") + option + " needs --log", "report");
         }
@@ -1901,6 +1949,11 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
     long long tsuffix = 0;
     if (args.given("tsuffix") && !args.getInt("tsuffix", tsuffix, 0, 8, &error))
         return usageError(con, error, "report");
+    long long ptail = 0;
+    if (!parsePTail(args, ptail, &error))
+        return usageError(con, error, "report");
+    if (args.given("tsuffix") && args.given("ptail"))
+        return usageError(con, "--tsuffix and --ptail are mutually exclusive", "report");
     // CoPilot (T0, v0.3.0): the rebuilt edge channels need the campaign's
     // trail rule, exactly as the pair store needs its --tsuffix.
     AntAlgorithm antAlgorithm = AntAlgorithm::PrimitiveACO;
@@ -1913,6 +1966,17 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
     if (args.given("mmas-tau-min-ratio")
         && !args.getDouble("mmas-tau-min-ratio", mmasTauMinRatio, 0.0, 1.0, &error))
         return usageError(con, error, "report");
+    // DeepSeek V4.1 Flash (T2, v0.3.1): the replay rebuilds the same watched
+    // channels, so a report from a log can show the saturation too.
+    std::vector<TransitionIndex> saturationWatch;
+    for (const std::string &id : args.all("edge-channel-saturation-detection")) {
+        const std::optional<TransitionIndex> t = net->findTransition(id);
+        if (!t)
+            return usageError(con, "the model has no transition \"" + id + "\"", "report");
+        if (std::find(saturationWatch.begin(), saturationWatch.end(), *t)
+            == saturationWatch.end())
+            saturationWatch.push_back(*t);
+    }
 
     // DeepSeek V4.1 Flash: one attempt, or all of them (v0.1.8 item 1). The
     // default keeps the old union view; the option selects the runs of one
@@ -1941,8 +2005,10 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
 
     SessionConfig cfg;
     cfg.ants.tsuffixLength = static_cast<std::size_t>(tsuffix);
+    cfg.ants.ptailLength = static_cast<std::size_t>(ptail);
     cfg.ants.algorithm = antAlgorithm;
     cfg.ants.mmasTauMinRatio = mmasTauMinRatio;
+    cfg.ants.saturationWatch = saturationWatch;
     Session session(*net, cfg);
     // DeepSeek V4.1 Flash: the report's static findings (v0.2.9, TODO.md item
     // 9) need the whole graph. Expanding it before the replay also makes the
@@ -1983,6 +2049,8 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
     }
     out << "\n";
     printCoverage(con, *net, session.coverage());
+    // DeepSeek V4.1 Flash (T2, v0.3.1): the watched channels of the replay.
+    printEdgeChannelSaturation(con, *net, session.ants().saturationReport());
     printBacktraces(con, *net, session.graph(), session.coverage());  // GLM-5.3-Flash
     printRunsAndFindings(con, session.coverage());
     printSpecificationFindings(con, session);  // DeepSeek V4.1 Flash: v0.2.9, TODO.md item 9
@@ -2108,6 +2176,10 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
         if (attempt > 0)
             j.set("attempt", JsonValue::number(static_cast<double>(attempt)));
         j.set("coverage", coverageJson(*net, session.coverage(), args.has("coverage-elements")));
+        // DeepSeek V4.1 Flash (T2, v0.3.1): the watched channels, rebuilt from
+        // the log when the option named transitions.
+        j.set("edge_channel_saturation",
+              edgeChannelSaturationJson(*net, session.ants().saturationReport()));
         // DeepSeek V4.1 Flash: the static findings and their SUT hits
         // (v0.2.9, TODO.md item 9), even when the report is rebuilt from a log.
         j.set("specification_findings", specificationFindingsJson(session));
@@ -2642,10 +2714,14 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
                        "flat-catastrophe", "sync-events", "coverage-elements",
                        "evaporate-between-runs", "evaporate-restored-pheromones", "hunt-rare",
                        "merge-good-only", "merge-bad-only"});  // DeepSeek V4.1 Flash
+    // DeepSeek V4.1 Flash (T2): one option, one or more transition ids.
+    spec.multiValued.insert("edge-channel-saturation-detection");
+    // DeepSeek V4.1 Flash (T3): --ptail alone means the default 3.
+    spec.optionalValued.insert("ptail");
     spec.valued.insert({"agent", "connect", "listen", "accept-timeout", "hello-timeout", "max-runs", "max-events",
                         "quiescence", "livelock-timeout", "livelock-min-events", "idle-timeout", "ack-timeout", "poll",
                         "threshold", "initial", "seed", "ant-seed", "ant-algorithm", "mmas-tau-min-ratio",
-                        "unexplored-attraction", "max-states",
+                        "unexplored-attraction", "target-attraction", "max-states",
                         "evaporation-attract", "evaporation-repel",  // DeepSeek V4.1 Flash: the rates (v0.2.4)
                         "deadlock-policy", "livelock-policy",
                         "satisfied-target-policy",  // DeepSeek V4.1 Flash: the phase veto (doku section 28)
@@ -2697,10 +2773,11 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
     SessionConfig cfg;
     long long maxRuns = singleRun ? 1 : 20, maxEvents = 10000, quiescence = 500, livelock = 0, minEvents = 3, idle = 10000,
               ack = 5000, poll = 20, threshold = 1, antSeed = 1, maxStates = 1000000, helloTimeout = 10000,
-              acceptTimeout = 60, seed = 0, tsuffix = 0, restoredPheromones = 50, crashAttempts = 6,
+              acceptTimeout = 60, seed = 0, tsuffix = 0, ptail = 0, restoredPheromones = 50, crashAttempts = 6,
               hookTimeout = 60;  // GLM-5.3-Flash: synchronous command hooks
     double crashLevel = 0.95;  // GLM-5.3-Flash
     double unexploredAttraction = 1.0;  // DeepSeek V4.1 Flash: the ants' frontier deposit
+    double targetAttraction = 2.0;      // DeepSeek V4.1 Flash (T2): a sought target's deposit
     // DeepSeek V4.1 Flash: the evaporation rates themselves (v0.2.4), in the
     // same fraction-per-aging-step form as AntConfig.
     double evaporationAttract = 0.10, evaporationRepel = 0.02;
@@ -2721,9 +2798,11 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
               args.getInt("hello-timeout", helloTimeout, 1, 3600000, &error) &&
               args.getInt("accept-timeout", acceptTimeout, 1, 86400, &error) &&
               args.getInt("tsuffix", tsuffix, 0, 8, &error) &&  // GLM-5.3-Flash
+              parsePTail(args, ptail, &error) &&  // DeepSeek V4.1 Flash: T3
               args.getInt("restored-pheromones", restoredPheromones, 0, 100, &error) &&  // GLM-5.3-Flash
               args.getDouble("crash-level", crashLevel, 0.5, 1.0, &error) &&  // GLM-5.3-Flash
               args.getDouble("unexplored-attraction", unexploredAttraction, 0.0, 1000.0, &error) &&
+              args.getDouble("target-attraction", targetAttraction, 0.0, 1000.0, &error) &&
               args.getDouble("evaporation-attract", evaporationAttract, 0.0, 1.0, &error) &&
               args.getDouble("evaporation-repel", evaporationRepel, 0.0, 1.0, &error) &&
               args.getDouble("mmas-tau-min-ratio", mmasTauMinRatio, 0.0, 1.0, &error) &&
@@ -2731,6 +2810,10 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
               args.getInt("hook-timeout", hookTimeout, 1, 3600, &error);  // GLM-5.3-Flash
     if (!ok)
         return usageError(log, error, command);
+    // DeepSeek V4.1 Flash (T3): the T-suffix and the P-tail are two
+    // descriptions of the same trace history; a campaign uses one or neither.
+    if (args.given("tsuffix") && args.given("ptail"))
+        return usageError(log, "--tsuffix and --ptail are mutually exclusive", command);
     // CoPilot: the primitive rule is the historical default.
     AntAlgorithm antAlgorithm = AntAlgorithm::PrimitiveACO;
     if (args.given("ant-algorithm")
@@ -2776,6 +2859,17 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
         if (std::find(eraseTargets.begin(), eraseTargets.end(), *t) == eraseTargets.end())
             eraseTargets.push_back(*t);
     }
+    // DeepSeek V4.1 Flash (T2, v0.3.1): resolve the transitions whose edge
+    // channels the report should watch. A typo is a usage error, not a silent
+    // empty section.
+    for (const std::string &id : args.all("edge-channel-saturation-detection")) {
+        const std::optional<TransitionIndex> t = net.findTransition(id);
+        if (!t)
+            return usageError(log, "the model has no transition \"" + id + "\"", command);
+        if (std::find(cfg.ants.saturationWatch.begin(), cfg.ants.saturationWatch.end(), *t)
+            == cfg.ants.saturationWatch.end())
+            cfg.ants.saturationWatch.push_back(*t);
+    }
     // DeepSeek V4.1 Flash: the model's strategy may carry the frontier deposit
     // (v0.2.5); an explicit option is the stronger statement.
     if (!args.given("unexplored-attraction") && net.strategy.frontierDeposit)
@@ -2800,9 +2894,11 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
     // switches it off; N > 0 makes the (marking, T-suffix) pairs a finer
     // pheromone basis beside the edge channels.
     cfg.ants.tsuffixLength = static_cast<std::size_t>(tsuffix);
+    cfg.ants.ptailLength = static_cast<std::size_t>(ptail);
     // DeepSeek V4.1 Flash: how loudly an ant advertises an unresolved piece
     // of coverage -- an unexplored marking or an uncovered edge (v0.2.3).
     cfg.ants.depositUnexplored = unexploredAttraction;
+    cfg.ants.depositTarget = targetAttraction;
     // DeepSeek V4.1 Flash: the per-aging-step loss of each channel (v0.2.4).
     // The defaults are the historical 10% and 2%; the same rates apply whether
     // the aging happens per suggestion or at the run boundary.
@@ -3280,6 +3376,8 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
     // coverage (v0.2.3). Same words and order as in the --json report.
     log.out << "  unexplored territory: deposit " << sessionCfg.ants.depositUnexplored
             << " per frontier arrival\n";
+    // DeepSeek V4.1 Flash (T2, v0.3.1): what the watched edge channels did.
+    printEdgeChannelSaturation(log, net, report.saturation);
 
     // DeepSeek V4.1 Flash: local quiescence waits (v0.2.5), so the reader can
     // see which transitions get more time than the global timer.
