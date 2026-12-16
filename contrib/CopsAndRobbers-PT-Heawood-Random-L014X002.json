@@ -1,0 +1,4309 @@
+{
+  "version": 1,
+  "name": "CopsAndRobbers-PT-HRL014X002",
+  "places": [
+    {
+      "id": "pl_init_cops"
+    },
+    {
+      "id": "pl_init_robber"
+    },
+    {
+      "id": "pl_wait_cops"
+    },
+    {
+      "id": "pl_wait_robber"
+    },
+    {
+      "id": "pl_start_cops"
+    },
+    {
+      "id": "pl_awaiting"
+    },
+    {
+      "id": "pl_finalizing"
+    },
+    {
+      "id": "pl_finished_moving"
+    },
+    {
+      "id": "pl_start_robber"
+    },
+    {
+      "id": "pl_moved_robber"
+    },
+    {
+      "id": "pl_cops_n1"
+    },
+    {
+      "id": "pl_robber_absent_n1"
+    },
+    {
+      "id": "pl_robber_here_n1"
+    },
+    {
+      "id": "pl_incoming_cops_n1"
+    },
+    {
+      "id": "pl_end_n1"
+    },
+    {
+      "id": "pl_cops_n2"
+    },
+    {
+      "id": "pl_robber_absent_n2"
+    },
+    {
+      "id": "pl_robber_here_n2"
+    },
+    {
+      "id": "pl_incoming_cops_n2"
+    },
+    {
+      "id": "pl_end_n2"
+    },
+    {
+      "id": "pl_cops_n3"
+    },
+    {
+      "id": "pl_robber_absent_n3"
+    },
+    {
+      "id": "pl_robber_here_n3"
+    },
+    {
+      "id": "pl_incoming_cops_n3"
+    },
+    {
+      "id": "pl_end_n3"
+    },
+    {
+      "id": "pl_cops_n4"
+    },
+    {
+      "id": "pl_robber_absent_n4"
+    },
+    {
+      "id": "pl_robber_here_n4"
+    },
+    {
+      "id": "pl_incoming_cops_n4"
+    },
+    {
+      "id": "pl_end_n4"
+    },
+    {
+      "id": "pl_cops_n5"
+    },
+    {
+      "id": "pl_robber_absent_n5"
+    },
+    {
+      "id": "pl_robber_here_n5"
+    },
+    {
+      "id": "pl_incoming_cops_n5"
+    },
+    {
+      "id": "pl_end_n5"
+    },
+    {
+      "id": "pl_cops_n6"
+    },
+    {
+      "id": "pl_robber_absent_n6"
+    },
+    {
+      "id": "pl_robber_here_n6"
+    },
+    {
+      "id": "pl_incoming_cops_n6"
+    },
+    {
+      "id": "pl_end_n6"
+    },
+    {
+      "id": "pl_cops_n7"
+    },
+    {
+      "id": "pl_robber_absent_n7"
+    },
+    {
+      "id": "pl_robber_here_n7"
+    },
+    {
+      "id": "pl_incoming_cops_n7"
+    },
+    {
+      "id": "pl_end_n7"
+    },
+    {
+      "id": "pl_cops_n8"
+    },
+    {
+      "id": "pl_robber_absent_n8"
+    },
+    {
+      "id": "pl_robber_here_n8"
+    },
+    {
+      "id": "pl_incoming_cops_n8"
+    },
+    {
+      "id": "pl_end_n8"
+    },
+    {
+      "id": "pl_cops_n9"
+    },
+    {
+      "id": "pl_robber_absent_n9"
+    },
+    {
+      "id": "pl_robber_here_n9"
+    },
+    {
+      "id": "pl_incoming_cops_n9"
+    },
+    {
+      "id": "pl_end_n9"
+    },
+    {
+      "id": "pl_cops_n10"
+    },
+    {
+      "id": "pl_robber_absent_n10"
+    },
+    {
+      "id": "pl_robber_here_n10"
+    },
+    {
+      "id": "pl_incoming_cops_n10"
+    },
+    {
+      "id": "pl_end_n10"
+    },
+    {
+      "id": "pl_cops_n11"
+    },
+    {
+      "id": "pl_robber_absent_n11"
+    },
+    {
+      "id": "pl_robber_here_n11"
+    },
+    {
+      "id": "pl_incoming_cops_n11"
+    },
+    {
+      "id": "pl_end_n11"
+    },
+    {
+      "id": "pl_cops_n12"
+    },
+    {
+      "id": "pl_robber_absent_n12"
+    },
+    {
+      "id": "pl_robber_here_n12"
+    },
+    {
+      "id": "pl_incoming_cops_n12"
+    },
+    {
+      "id": "pl_end_n12"
+    },
+    {
+      "id": "pl_cops_n13"
+    },
+    {
+      "id": "pl_robber_absent_n13"
+    },
+    {
+      "id": "pl_robber_here_n13"
+    },
+    {
+      "id": "pl_incoming_cops_n13"
+    },
+    {
+      "id": "pl_end_n13"
+    },
+    {
+      "id": "pl_cops_n14"
+    },
+    {
+      "id": "pl_robber_absent_n14"
+    },
+    {
+      "id": "pl_robber_here_n14"
+    },
+    {
+      "id": "pl_incoming_cops_n14"
+    },
+    {
+      "id": "pl_end_n14"
+    }
+  ],
+  "transitions": [
+    {
+      "id": "tr_start_chase",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_next_turn",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_start_avoid",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_all_moved",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_caught_n1",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_caught_incoming_n1",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_distrib_cops_n1",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_distrib_robber_n1",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_finalize_move_n1",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_caught_n2",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_caught_incoming_n2",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_distrib_cops_n2",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_distrib_robber_n2",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_finalize_move_n2",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_caught_n3",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_caught_incoming_n3",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_distrib_cops_n3",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_distrib_robber_n3",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_finalize_move_n3",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_caught_n4",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_caught_incoming_n4",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_distrib_cops_n4",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_distrib_robber_n4",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_finalize_move_n4",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_caught_n5",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_caught_incoming_n5",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_distrib_cops_n5",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_distrib_robber_n5",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_finalize_move_n5",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_caught_n6",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_caught_incoming_n6",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_distrib_cops_n6",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_distrib_robber_n6",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_finalize_move_n6",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_caught_n7",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_caught_incoming_n7",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_distrib_cops_n7",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_distrib_robber_n7",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_finalize_move_n7",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_caught_n8",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_caught_incoming_n8",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_distrib_cops_n8",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_distrib_robber_n8",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_finalize_move_n8",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_caught_n9",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_caught_incoming_n9",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_distrib_cops_n9",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_distrib_robber_n9",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_finalize_move_n9",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_caught_n10",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_caught_incoming_n10",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_distrib_cops_n10",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_distrib_robber_n10",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_finalize_move_n10",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_caught_n11",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_caught_incoming_n11",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_distrib_cops_n11",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_distrib_robber_n11",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_finalize_move_n11",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_caught_n12",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_caught_incoming_n12",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_distrib_cops_n12",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_distrib_robber_n12",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_finalize_move_n12",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_caught_n13",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_caught_incoming_n13",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_distrib_cops_n13",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_distrib_robber_n13",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_finalize_move_n13",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_caught_n14",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_caught_incoming_n14",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_distrib_cops_n14",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_distrib_robber_n14",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_finalize_move_n14",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_dispatch_cops_n1_n2",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_move_robber_n1_n2",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_dispatch_cops_n2_n1",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_move_robber_n2_n1",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_dispatch_cops_n1_n6",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_move_robber_n1_n6",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_dispatch_cops_n6_n1",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_move_robber_n6_n1",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_dispatch_cops_n2_n3",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_move_robber_n2_n3",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_dispatch_cops_n3_n2",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_move_robber_n3_n2",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_dispatch_cops_n2_n11",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_move_robber_n2_n11",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_dispatch_cops_n11_n2",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_move_robber_n11_n2",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_dispatch_cops_n3_n4",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_move_robber_n3_n4",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_dispatch_cops_n4_n3",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_move_robber_n4_n3",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_dispatch_cops_n3_n8",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_move_robber_n3_n8",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_dispatch_cops_n8_n3",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_move_robber_n8_n3",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_dispatch_cops_n4_n5",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_move_robber_n4_n5",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_dispatch_cops_n5_n4",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_move_robber_n5_n4",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_dispatch_cops_n4_n13",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_move_robber_n4_n13",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_dispatch_cops_n13_n4",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_move_robber_n13_n4",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_dispatch_cops_n5_n6",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_move_robber_n5_n6",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_dispatch_cops_n6_n5",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_move_robber_n6_n5",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_dispatch_cops_n5_n10",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_move_robber_n5_n10",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_dispatch_cops_n10_n5",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_move_robber_n10_n5",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_dispatch_cops_n6_n7",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_move_robber_n6_n7",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_dispatch_cops_n7_n6",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_move_robber_n7_n6",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_dispatch_cops_n7_n8",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_move_robber_n7_n8",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_dispatch_cops_n8_n7",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_move_robber_n8_n7",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_dispatch_cops_n7_n12",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_move_robber_n7_n12",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_dispatch_cops_n12_n7",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_move_robber_n12_n7",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_dispatch_cops_n8_n9",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_move_robber_n8_n9",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_dispatch_cops_n9_n8",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_move_robber_n9_n8",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_dispatch_cops_n9_n10",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_move_robber_n9_n10",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_dispatch_cops_n10_n9",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_move_robber_n10_n9",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_dispatch_cops_n9_n14",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_move_robber_n9_n14",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_dispatch_cops_n14_n9",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_move_robber_n14_n9",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_dispatch_cops_n10_n11",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_move_robber_n10_n11",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_dispatch_cops_n11_n10",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_move_robber_n11_n10",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_dispatch_cops_n11_n12",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_move_robber_n11_n12",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_dispatch_cops_n12_n11",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_move_robber_n12_n11",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_dispatch_cops_n12_n13",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_move_robber_n12_n13",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_dispatch_cops_n13_n12",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_move_robber_n13_n12",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_dispatch_cops_n13_n14",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_move_robber_n13_n14",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_dispatch_cops_n14_n13",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_move_robber_n14_n13",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_dispatch_cops_n14_n1",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_move_robber_n14_n1",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_dispatch_cops_n1_n14",
+      "kind": "internal"
+    },
+    {
+      "id": "tr_move_robber_n1_n14",
+      "kind": "internal"
+    }
+  ],
+  "arcs": [
+    {
+      "from": "pl_wait_cops",
+      "to": "tr_start_chase",
+      "weight": 2
+    },
+    {
+      "from": "pl_wait_robber",
+      "to": "tr_start_chase"
+    },
+    {
+      "from": "tr_start_chase",
+      "to": "pl_start_cops",
+      "weight": 2
+    },
+    {
+      "from": "pl_moved_robber",
+      "to": "tr_next_turn"
+    },
+    {
+      "from": "tr_next_turn",
+      "to": "pl_start_cops",
+      "weight": 2
+    },
+    {
+      "from": "pl_finished_moving",
+      "to": "tr_start_avoid",
+      "weight": 2
+    },
+    {
+      "from": "tr_start_avoid",
+      "to": "pl_start_robber"
+    },
+    {
+      "from": "pl_awaiting",
+      "to": "tr_all_moved",
+      "weight": 2
+    },
+    {
+      "from": "tr_all_moved",
+      "to": "pl_finalizing",
+      "weight": 2
+    },
+    {
+      "from": "pl_cops_n1",
+      "to": "tr_caught_n1"
+    },
+    {
+      "from": "pl_robber_here_n1",
+      "to": "tr_caught_n1"
+    },
+    {
+      "from": "tr_caught_n1",
+      "to": "pl_robber_here_n1"
+    },
+    {
+      "from": "tr_caught_n1",
+      "to": "pl_end_n1"
+    },
+    {
+      "from": "pl_robber_here_n1",
+      "to": "tr_caught_incoming_n1"
+    },
+    {
+      "from": "pl_incoming_cops_n1",
+      "to": "tr_caught_incoming_n1"
+    },
+    {
+      "from": "tr_caught_incoming_n1",
+      "to": "pl_robber_here_n1"
+    },
+    {
+      "from": "tr_caught_incoming_n1",
+      "to": "pl_end_n1"
+    },
+    {
+      "from": "pl_init_cops",
+      "to": "tr_distrib_cops_n1"
+    },
+    {
+      "from": "tr_distrib_cops_n1",
+      "to": "pl_wait_cops"
+    },
+    {
+      "from": "tr_distrib_cops_n1",
+      "to": "pl_cops_n1"
+    },
+    {
+      "from": "pl_init_robber",
+      "to": "tr_distrib_robber_n1"
+    },
+    {
+      "from": "pl_robber_absent_n1",
+      "to": "tr_distrib_robber_n1"
+    },
+    {
+      "from": "tr_distrib_robber_n1",
+      "to": "pl_wait_robber"
+    },
+    {
+      "from": "tr_distrib_robber_n1",
+      "to": "pl_robber_here_n1"
+    },
+    {
+      "from": "pl_finalizing",
+      "to": "tr_finalize_move_n1"
+    },
+    {
+      "from": "pl_robber_absent_n1",
+      "to": "tr_finalize_move_n1"
+    },
+    {
+      "from": "pl_incoming_cops_n1",
+      "to": "tr_finalize_move_n1"
+    },
+    {
+      "from": "tr_finalize_move_n1",
+      "to": "pl_finished_moving"
+    },
+    {
+      "from": "tr_finalize_move_n1",
+      "to": "pl_cops_n1"
+    },
+    {
+      "from": "tr_finalize_move_n1",
+      "to": "pl_robber_absent_n1"
+    },
+    {
+      "from": "pl_cops_n2",
+      "to": "tr_caught_n2"
+    },
+    {
+      "from": "pl_robber_here_n2",
+      "to": "tr_caught_n2"
+    },
+    {
+      "from": "tr_caught_n2",
+      "to": "pl_robber_here_n2"
+    },
+    {
+      "from": "tr_caught_n2",
+      "to": "pl_end_n2"
+    },
+    {
+      "from": "pl_robber_here_n2",
+      "to": "tr_caught_incoming_n2"
+    },
+    {
+      "from": "pl_incoming_cops_n2",
+      "to": "tr_caught_incoming_n2"
+    },
+    {
+      "from": "tr_caught_incoming_n2",
+      "to": "pl_robber_here_n2"
+    },
+    {
+      "from": "tr_caught_incoming_n2",
+      "to": "pl_end_n2"
+    },
+    {
+      "from": "pl_init_cops",
+      "to": "tr_distrib_cops_n2"
+    },
+    {
+      "from": "tr_distrib_cops_n2",
+      "to": "pl_wait_cops"
+    },
+    {
+      "from": "tr_distrib_cops_n2",
+      "to": "pl_cops_n2"
+    },
+    {
+      "from": "pl_init_robber",
+      "to": "tr_distrib_robber_n2"
+    },
+    {
+      "from": "pl_robber_absent_n2",
+      "to": "tr_distrib_robber_n2"
+    },
+    {
+      "from": "tr_distrib_robber_n2",
+      "to": "pl_wait_robber"
+    },
+    {
+      "from": "tr_distrib_robber_n2",
+      "to": "pl_robber_here_n2"
+    },
+    {
+      "from": "pl_finalizing",
+      "to": "tr_finalize_move_n2"
+    },
+    {
+      "from": "pl_robber_absent_n2",
+      "to": "tr_finalize_move_n2"
+    },
+    {
+      "from": "pl_incoming_cops_n2",
+      "to": "tr_finalize_move_n2"
+    },
+    {
+      "from": "tr_finalize_move_n2",
+      "to": "pl_finished_moving"
+    },
+    {
+      "from": "tr_finalize_move_n2",
+      "to": "pl_cops_n2"
+    },
+    {
+      "from": "tr_finalize_move_n2",
+      "to": "pl_robber_absent_n2"
+    },
+    {
+      "from": "pl_cops_n3",
+      "to": "tr_caught_n3"
+    },
+    {
+      "from": "pl_robber_here_n3",
+      "to": "tr_caught_n3"
+    },
+    {
+      "from": "tr_caught_n3",
+      "to": "pl_robber_here_n3"
+    },
+    {
+      "from": "tr_caught_n3",
+      "to": "pl_end_n3"
+    },
+    {
+      "from": "pl_robber_here_n3",
+      "to": "tr_caught_incoming_n3"
+    },
+    {
+      "from": "pl_incoming_cops_n3",
+      "to": "tr_caught_incoming_n3"
+    },
+    {
+      "from": "tr_caught_incoming_n3",
+      "to": "pl_robber_here_n3"
+    },
+    {
+      "from": "tr_caught_incoming_n3",
+      "to": "pl_end_n3"
+    },
+    {
+      "from": "pl_init_cops",
+      "to": "tr_distrib_cops_n3"
+    },
+    {
+      "from": "tr_distrib_cops_n3",
+      "to": "pl_wait_cops"
+    },
+    {
+      "from": "tr_distrib_cops_n3",
+      "to": "pl_cops_n3"
+    },
+    {
+      "from": "pl_init_robber",
+      "to": "tr_distrib_robber_n3"
+    },
+    {
+      "from": "pl_robber_absent_n3",
+      "to": "tr_distrib_robber_n3"
+    },
+    {
+      "from": "tr_distrib_robber_n3",
+      "to": "pl_wait_robber"
+    },
+    {
+      "from": "tr_distrib_robber_n3",
+      "to": "pl_robber_here_n3"
+    },
+    {
+      "from": "pl_finalizing",
+      "to": "tr_finalize_move_n3"
+    },
+    {
+      "from": "pl_robber_absent_n3",
+      "to": "tr_finalize_move_n3"
+    },
+    {
+      "from": "pl_incoming_cops_n3",
+      "to": "tr_finalize_move_n3"
+    },
+    {
+      "from": "tr_finalize_move_n3",
+      "to": "pl_finished_moving"
+    },
+    {
+      "from": "tr_finalize_move_n3",
+      "to": "pl_cops_n3"
+    },
+    {
+      "from": "tr_finalize_move_n3",
+      "to": "pl_robber_absent_n3"
+    },
+    {
+      "from": "pl_cops_n4",
+      "to": "tr_caught_n4"
+    },
+    {
+      "from": "pl_robber_here_n4",
+      "to": "tr_caught_n4"
+    },
+    {
+      "from": "tr_caught_n4",
+      "to": "pl_robber_here_n4"
+    },
+    {
+      "from": "tr_caught_n4",
+      "to": "pl_end_n4"
+    },
+    {
+      "from": "pl_robber_here_n4",
+      "to": "tr_caught_incoming_n4"
+    },
+    {
+      "from": "pl_incoming_cops_n4",
+      "to": "tr_caught_incoming_n4"
+    },
+    {
+      "from": "tr_caught_incoming_n4",
+      "to": "pl_robber_here_n4"
+    },
+    {
+      "from": "tr_caught_incoming_n4",
+      "to": "pl_end_n4"
+    },
+    {
+      "from": "pl_init_cops",
+      "to": "tr_distrib_cops_n4"
+    },
+    {
+      "from": "tr_distrib_cops_n4",
+      "to": "pl_wait_cops"
+    },
+    {
+      "from": "tr_distrib_cops_n4",
+      "to": "pl_cops_n4"
+    },
+    {
+      "from": "pl_init_robber",
+      "to": "tr_distrib_robber_n4"
+    },
+    {
+      "from": "pl_robber_absent_n4",
+      "to": "tr_distrib_robber_n4"
+    },
+    {
+      "from": "tr_distrib_robber_n4",
+      "to": "pl_wait_robber"
+    },
+    {
+      "from": "tr_distrib_robber_n4",
+      "to": "pl_robber_here_n4"
+    },
+    {
+      "from": "pl_finalizing",
+      "to": "tr_finalize_move_n4"
+    },
+    {
+      "from": "pl_robber_absent_n4",
+      "to": "tr_finalize_move_n4"
+    },
+    {
+      "from": "pl_incoming_cops_n4",
+      "to": "tr_finalize_move_n4"
+    },
+    {
+      "from": "tr_finalize_move_n4",
+      "to": "pl_finished_moving"
+    },
+    {
+      "from": "tr_finalize_move_n4",
+      "to": "pl_cops_n4"
+    },
+    {
+      "from": "tr_finalize_move_n4",
+      "to": "pl_robber_absent_n4"
+    },
+    {
+      "from": "pl_cops_n5",
+      "to": "tr_caught_n5"
+    },
+    {
+      "from": "pl_robber_here_n5",
+      "to": "tr_caught_n5"
+    },
+    {
+      "from": "tr_caught_n5",
+      "to": "pl_robber_here_n5"
+    },
+    {
+      "from": "tr_caught_n5",
+      "to": "pl_end_n5"
+    },
+    {
+      "from": "pl_robber_here_n5",
+      "to": "tr_caught_incoming_n5"
+    },
+    {
+      "from": "pl_incoming_cops_n5",
+      "to": "tr_caught_incoming_n5"
+    },
+    {
+      "from": "tr_caught_incoming_n5",
+      "to": "pl_robber_here_n5"
+    },
+    {
+      "from": "tr_caught_incoming_n5",
+      "to": "pl_end_n5"
+    },
+    {
+      "from": "pl_init_cops",
+      "to": "tr_distrib_cops_n5"
+    },
+    {
+      "from": "tr_distrib_cops_n5",
+      "to": "pl_wait_cops"
+    },
+    {
+      "from": "tr_distrib_cops_n5",
+      "to": "pl_cops_n5"
+    },
+    {
+      "from": "pl_init_robber",
+      "to": "tr_distrib_robber_n5"
+    },
+    {
+      "from": "pl_robber_absent_n5",
+      "to": "tr_distrib_robber_n5"
+    },
+    {
+      "from": "tr_distrib_robber_n5",
+      "to": "pl_wait_robber"
+    },
+    {
+      "from": "tr_distrib_robber_n5",
+      "to": "pl_robber_here_n5"
+    },
+    {
+      "from": "pl_finalizing",
+      "to": "tr_finalize_move_n5"
+    },
+    {
+      "from": "pl_robber_absent_n5",
+      "to": "tr_finalize_move_n5"
+    },
+    {
+      "from": "pl_incoming_cops_n5",
+      "to": "tr_finalize_move_n5"
+    },
+    {
+      "from": "tr_finalize_move_n5",
+      "to": "pl_finished_moving"
+    },
+    {
+      "from": "tr_finalize_move_n5",
+      "to": "pl_cops_n5"
+    },
+    {
+      "from": "tr_finalize_move_n5",
+      "to": "pl_robber_absent_n5"
+    },
+    {
+      "from": "pl_cops_n6",
+      "to": "tr_caught_n6"
+    },
+    {
+      "from": "pl_robber_here_n6",
+      "to": "tr_caught_n6"
+    },
+    {
+      "from": "tr_caught_n6",
+      "to": "pl_robber_here_n6"
+    },
+    {
+      "from": "tr_caught_n6",
+      "to": "pl_end_n6"
+    },
+    {
+      "from": "pl_robber_here_n6",
+      "to": "tr_caught_incoming_n6"
+    },
+    {
+      "from": "pl_incoming_cops_n6",
+      "to": "tr_caught_incoming_n6"
+    },
+    {
+      "from": "tr_caught_incoming_n6",
+      "to": "pl_robber_here_n6"
+    },
+    {
+      "from": "tr_caught_incoming_n6",
+      "to": "pl_end_n6"
+    },
+    {
+      "from": "pl_init_cops",
+      "to": "tr_distrib_cops_n6"
+    },
+    {
+      "from": "tr_distrib_cops_n6",
+      "to": "pl_wait_cops"
+    },
+    {
+      "from": "tr_distrib_cops_n6",
+      "to": "pl_cops_n6"
+    },
+    {
+      "from": "pl_init_robber",
+      "to": "tr_distrib_robber_n6"
+    },
+    {
+      "from": "pl_robber_absent_n6",
+      "to": "tr_distrib_robber_n6"
+    },
+    {
+      "from": "tr_distrib_robber_n6",
+      "to": "pl_wait_robber"
+    },
+    {
+      "from": "tr_distrib_robber_n6",
+      "to": "pl_robber_here_n6"
+    },
+    {
+      "from": "pl_finalizing",
+      "to": "tr_finalize_move_n6"
+    },
+    {
+      "from": "pl_robber_absent_n6",
+      "to": "tr_finalize_move_n6"
+    },
+    {
+      "from": "pl_incoming_cops_n6",
+      "to": "tr_finalize_move_n6"
+    },
+    {
+      "from": "tr_finalize_move_n6",
+      "to": "pl_finished_moving"
+    },
+    {
+      "from": "tr_finalize_move_n6",
+      "to": "pl_cops_n6"
+    },
+    {
+      "from": "tr_finalize_move_n6",
+      "to": "pl_robber_absent_n6"
+    },
+    {
+      "from": "pl_cops_n7",
+      "to": "tr_caught_n7"
+    },
+    {
+      "from": "pl_robber_here_n7",
+      "to": "tr_caught_n7"
+    },
+    {
+      "from": "tr_caught_n7",
+      "to": "pl_robber_here_n7"
+    },
+    {
+      "from": "tr_caught_n7",
+      "to": "pl_end_n7"
+    },
+    {
+      "from": "pl_robber_here_n7",
+      "to": "tr_caught_incoming_n7"
+    },
+    {
+      "from": "pl_incoming_cops_n7",
+      "to": "tr_caught_incoming_n7"
+    },
+    {
+      "from": "tr_caught_incoming_n7",
+      "to": "pl_robber_here_n7"
+    },
+    {
+      "from": "tr_caught_incoming_n7",
+      "to": "pl_end_n7"
+    },
+    {
+      "from": "pl_init_cops",
+      "to": "tr_distrib_cops_n7"
+    },
+    {
+      "from": "tr_distrib_cops_n7",
+      "to": "pl_wait_cops"
+    },
+    {
+      "from": "tr_distrib_cops_n7",
+      "to": "pl_cops_n7"
+    },
+    {
+      "from": "pl_init_robber",
+      "to": "tr_distrib_robber_n7"
+    },
+    {
+      "from": "pl_robber_absent_n7",
+      "to": "tr_distrib_robber_n7"
+    },
+    {
+      "from": "tr_distrib_robber_n7",
+      "to": "pl_wait_robber"
+    },
+    {
+      "from": "tr_distrib_robber_n7",
+      "to": "pl_robber_here_n7"
+    },
+    {
+      "from": "pl_finalizing",
+      "to": "tr_finalize_move_n7"
+    },
+    {
+      "from": "pl_robber_absent_n7",
+      "to": "tr_finalize_move_n7"
+    },
+    {
+      "from": "pl_incoming_cops_n7",
+      "to": "tr_finalize_move_n7"
+    },
+    {
+      "from": "tr_finalize_move_n7",
+      "to": "pl_finished_moving"
+    },
+    {
+      "from": "tr_finalize_move_n7",
+      "to": "pl_cops_n7"
+    },
+    {
+      "from": "tr_finalize_move_n7",
+      "to": "pl_robber_absent_n7"
+    },
+    {
+      "from": "pl_cops_n8",
+      "to": "tr_caught_n8"
+    },
+    {
+      "from": "pl_robber_here_n8",
+      "to": "tr_caught_n8"
+    },
+    {
+      "from": "tr_caught_n8",
+      "to": "pl_robber_here_n8"
+    },
+    {
+      "from": "tr_caught_n8",
+      "to": "pl_end_n8"
+    },
+    {
+      "from": "pl_robber_here_n8",
+      "to": "tr_caught_incoming_n8"
+    },
+    {
+      "from": "pl_incoming_cops_n8",
+      "to": "tr_caught_incoming_n8"
+    },
+    {
+      "from": "tr_caught_incoming_n8",
+      "to": "pl_robber_here_n8"
+    },
+    {
+      "from": "tr_caught_incoming_n8",
+      "to": "pl_end_n8"
+    },
+    {
+      "from": "pl_init_cops",
+      "to": "tr_distrib_cops_n8"
+    },
+    {
+      "from": "tr_distrib_cops_n8",
+      "to": "pl_wait_cops"
+    },
+    {
+      "from": "tr_distrib_cops_n8",
+      "to": "pl_cops_n8"
+    },
+    {
+      "from": "pl_init_robber",
+      "to": "tr_distrib_robber_n8"
+    },
+    {
+      "from": "pl_robber_absent_n8",
+      "to": "tr_distrib_robber_n8"
+    },
+    {
+      "from": "tr_distrib_robber_n8",
+      "to": "pl_wait_robber"
+    },
+    {
+      "from": "tr_distrib_robber_n8",
+      "to": "pl_robber_here_n8"
+    },
+    {
+      "from": "pl_finalizing",
+      "to": "tr_finalize_move_n8"
+    },
+    {
+      "from": "pl_robber_absent_n8",
+      "to": "tr_finalize_move_n8"
+    },
+    {
+      "from": "pl_incoming_cops_n8",
+      "to": "tr_finalize_move_n8"
+    },
+    {
+      "from": "tr_finalize_move_n8",
+      "to": "pl_finished_moving"
+    },
+    {
+      "from": "tr_finalize_move_n8",
+      "to": "pl_cops_n8"
+    },
+    {
+      "from": "tr_finalize_move_n8",
+      "to": "pl_robber_absent_n8"
+    },
+    {
+      "from": "pl_cops_n9",
+      "to": "tr_caught_n9"
+    },
+    {
+      "from": "pl_robber_here_n9",
+      "to": "tr_caught_n9"
+    },
+    {
+      "from": "tr_caught_n9",
+      "to": "pl_robber_here_n9"
+    },
+    {
+      "from": "tr_caught_n9",
+      "to": "pl_end_n9"
+    },
+    {
+      "from": "pl_robber_here_n9",
+      "to": "tr_caught_incoming_n9"
+    },
+    {
+      "from": "pl_incoming_cops_n9",
+      "to": "tr_caught_incoming_n9"
+    },
+    {
+      "from": "tr_caught_incoming_n9",
+      "to": "pl_robber_here_n9"
+    },
+    {
+      "from": "tr_caught_incoming_n9",
+      "to": "pl_end_n9"
+    },
+    {
+      "from": "pl_init_cops",
+      "to": "tr_distrib_cops_n9"
+    },
+    {
+      "from": "tr_distrib_cops_n9",
+      "to": "pl_wait_cops"
+    },
+    {
+      "from": "tr_distrib_cops_n9",
+      "to": "pl_cops_n9"
+    },
+    {
+      "from": "pl_init_robber",
+      "to": "tr_distrib_robber_n9"
+    },
+    {
+      "from": "pl_robber_absent_n9",
+      "to": "tr_distrib_robber_n9"
+    },
+    {
+      "from": "tr_distrib_robber_n9",
+      "to": "pl_wait_robber"
+    },
+    {
+      "from": "tr_distrib_robber_n9",
+      "to": "pl_robber_here_n9"
+    },
+    {
+      "from": "pl_finalizing",
+      "to": "tr_finalize_move_n9"
+    },
+    {
+      "from": "pl_robber_absent_n9",
+      "to": "tr_finalize_move_n9"
+    },
+    {
+      "from": "pl_incoming_cops_n9",
+      "to": "tr_finalize_move_n9"
+    },
+    {
+      "from": "tr_finalize_move_n9",
+      "to": "pl_finished_moving"
+    },
+    {
+      "from": "tr_finalize_move_n9",
+      "to": "pl_cops_n9"
+    },
+    {
+      "from": "tr_finalize_move_n9",
+      "to": "pl_robber_absent_n9"
+    },
+    {
+      "from": "pl_cops_n10",
+      "to": "tr_caught_n10"
+    },
+    {
+      "from": "pl_robber_here_n10",
+      "to": "tr_caught_n10"
+    },
+    {
+      "from": "tr_caught_n10",
+      "to": "pl_robber_here_n10"
+    },
+    {
+      "from": "tr_caught_n10",
+      "to": "pl_end_n10"
+    },
+    {
+      "from": "pl_robber_here_n10",
+      "to": "tr_caught_incoming_n10"
+    },
+    {
+      "from": "pl_incoming_cops_n10",
+      "to": "tr_caught_incoming_n10"
+    },
+    {
+      "from": "tr_caught_incoming_n10",
+      "to": "pl_robber_here_n10"
+    },
+    {
+      "from": "tr_caught_incoming_n10",
+      "to": "pl_end_n10"
+    },
+    {
+      "from": "pl_init_cops",
+      "to": "tr_distrib_cops_n10"
+    },
+    {
+      "from": "tr_distrib_cops_n10",
+      "to": "pl_wait_cops"
+    },
+    {
+      "from": "tr_distrib_cops_n10",
+      "to": "pl_cops_n10"
+    },
+    {
+      "from": "pl_init_robber",
+      "to": "tr_distrib_robber_n10"
+    },
+    {
+      "from": "pl_robber_absent_n10",
+      "to": "tr_distrib_robber_n10"
+    },
+    {
+      "from": "tr_distrib_robber_n10",
+      "to": "pl_wait_robber"
+    },
+    {
+      "from": "tr_distrib_robber_n10",
+      "to": "pl_robber_here_n10"
+    },
+    {
+      "from": "pl_finalizing",
+      "to": "tr_finalize_move_n10"
+    },
+    {
+      "from": "pl_robber_absent_n10",
+      "to": "tr_finalize_move_n10"
+    },
+    {
+      "from": "pl_incoming_cops_n10",
+      "to": "tr_finalize_move_n10"
+    },
+    {
+      "from": "tr_finalize_move_n10",
+      "to": "pl_finished_moving"
+    },
+    {
+      "from": "tr_finalize_move_n10",
+      "to": "pl_cops_n10"
+    },
+    {
+      "from": "tr_finalize_move_n10",
+      "to": "pl_robber_absent_n10"
+    },
+    {
+      "from": "pl_cops_n11",
+      "to": "tr_caught_n11"
+    },
+    {
+      "from": "pl_robber_here_n11",
+      "to": "tr_caught_n11"
+    },
+    {
+      "from": "tr_caught_n11",
+      "to": "pl_robber_here_n11"
+    },
+    {
+      "from": "tr_caught_n11",
+      "to": "pl_end_n11"
+    },
+    {
+      "from": "pl_robber_here_n11",
+      "to": "tr_caught_incoming_n11"
+    },
+    {
+      "from": "pl_incoming_cops_n11",
+      "to": "tr_caught_incoming_n11"
+    },
+    {
+      "from": "tr_caught_incoming_n11",
+      "to": "pl_robber_here_n11"
+    },
+    {
+      "from": "tr_caught_incoming_n11",
+      "to": "pl_end_n11"
+    },
+    {
+      "from": "pl_init_cops",
+      "to": "tr_distrib_cops_n11"
+    },
+    {
+      "from": "tr_distrib_cops_n11",
+      "to": "pl_wait_cops"
+    },
+    {
+      "from": "tr_distrib_cops_n11",
+      "to": "pl_cops_n11"
+    },
+    {
+      "from": "pl_init_robber",
+      "to": "tr_distrib_robber_n11"
+    },
+    {
+      "from": "pl_robber_absent_n11",
+      "to": "tr_distrib_robber_n11"
+    },
+    {
+      "from": "tr_distrib_robber_n11",
+      "to": "pl_wait_robber"
+    },
+    {
+      "from": "tr_distrib_robber_n11",
+      "to": "pl_robber_here_n11"
+    },
+    {
+      "from": "pl_finalizing",
+      "to": "tr_finalize_move_n11"
+    },
+    {
+      "from": "pl_robber_absent_n11",
+      "to": "tr_finalize_move_n11"
+    },
+    {
+      "from": "pl_incoming_cops_n11",
+      "to": "tr_finalize_move_n11"
+    },
+    {
+      "from": "tr_finalize_move_n11",
+      "to": "pl_finished_moving"
+    },
+    {
+      "from": "tr_finalize_move_n11",
+      "to": "pl_cops_n11"
+    },
+    {
+      "from": "tr_finalize_move_n11",
+      "to": "pl_robber_absent_n11"
+    },
+    {
+      "from": "pl_cops_n12",
+      "to": "tr_caught_n12"
+    },
+    {
+      "from": "pl_robber_here_n12",
+      "to": "tr_caught_n12"
+    },
+    {
+      "from": "tr_caught_n12",
+      "to": "pl_robber_here_n12"
+    },
+    {
+      "from": "tr_caught_n12",
+      "to": "pl_end_n12"
+    },
+    {
+      "from": "pl_robber_here_n12",
+      "to": "tr_caught_incoming_n12"
+    },
+    {
+      "from": "pl_incoming_cops_n12",
+      "to": "tr_caught_incoming_n12"
+    },
+    {
+      "from": "tr_caught_incoming_n12",
+      "to": "pl_robber_here_n12"
+    },
+    {
+      "from": "tr_caught_incoming_n12",
+      "to": "pl_end_n12"
+    },
+    {
+      "from": "pl_init_cops",
+      "to": "tr_distrib_cops_n12"
+    },
+    {
+      "from": "tr_distrib_cops_n12",
+      "to": "pl_wait_cops"
+    },
+    {
+      "from": "tr_distrib_cops_n12",
+      "to": "pl_cops_n12"
+    },
+    {
+      "from": "pl_init_robber",
+      "to": "tr_distrib_robber_n12"
+    },
+    {
+      "from": "pl_robber_absent_n12",
+      "to": "tr_distrib_robber_n12"
+    },
+    {
+      "from": "tr_distrib_robber_n12",
+      "to": "pl_wait_robber"
+    },
+    {
+      "from": "tr_distrib_robber_n12",
+      "to": "pl_robber_here_n12"
+    },
+    {
+      "from": "pl_finalizing",
+      "to": "tr_finalize_move_n12"
+    },
+    {
+      "from": "pl_robber_absent_n12",
+      "to": "tr_finalize_move_n12"
+    },
+    {
+      "from": "pl_incoming_cops_n12",
+      "to": "tr_finalize_move_n12"
+    },
+    {
+      "from": "tr_finalize_move_n12",
+      "to": "pl_finished_moving"
+    },
+    {
+      "from": "tr_finalize_move_n12",
+      "to": "pl_cops_n12"
+    },
+    {
+      "from": "tr_finalize_move_n12",
+      "to": "pl_robber_absent_n12"
+    },
+    {
+      "from": "pl_cops_n13",
+      "to": "tr_caught_n13"
+    },
+    {
+      "from": "pl_robber_here_n13",
+      "to": "tr_caught_n13"
+    },
+    {
+      "from": "tr_caught_n13",
+      "to": "pl_robber_here_n13"
+    },
+    {
+      "from": "tr_caught_n13",
+      "to": "pl_end_n13"
+    },
+    {
+      "from": "pl_robber_here_n13",
+      "to": "tr_caught_incoming_n13"
+    },
+    {
+      "from": "pl_incoming_cops_n13",
+      "to": "tr_caught_incoming_n13"
+    },
+    {
+      "from": "tr_caught_incoming_n13",
+      "to": "pl_robber_here_n13"
+    },
+    {
+      "from": "tr_caught_incoming_n13",
+      "to": "pl_end_n13"
+    },
+    {
+      "from": "pl_init_cops",
+      "to": "tr_distrib_cops_n13"
+    },
+    {
+      "from": "tr_distrib_cops_n13",
+      "to": "pl_wait_cops"
+    },
+    {
+      "from": "tr_distrib_cops_n13",
+      "to": "pl_cops_n13"
+    },
+    {
+      "from": "pl_init_robber",
+      "to": "tr_distrib_robber_n13"
+    },
+    {
+      "from": "pl_robber_absent_n13",
+      "to": "tr_distrib_robber_n13"
+    },
+    {
+      "from": "tr_distrib_robber_n13",
+      "to": "pl_wait_robber"
+    },
+    {
+      "from": "tr_distrib_robber_n13",
+      "to": "pl_robber_here_n13"
+    },
+    {
+      "from": "pl_finalizing",
+      "to": "tr_finalize_move_n13"
+    },
+    {
+      "from": "pl_robber_absent_n13",
+      "to": "tr_finalize_move_n13"
+    },
+    {
+      "from": "pl_incoming_cops_n13",
+      "to": "tr_finalize_move_n13"
+    },
+    {
+      "from": "tr_finalize_move_n13",
+      "to": "pl_finished_moving"
+    },
+    {
+      "from": "tr_finalize_move_n13",
+      "to": "pl_cops_n13"
+    },
+    {
+      "from": "tr_finalize_move_n13",
+      "to": "pl_robber_absent_n13"
+    },
+    {
+      "from": "pl_cops_n14",
+      "to": "tr_caught_n14"
+    },
+    {
+      "from": "pl_robber_here_n14",
+      "to": "tr_caught_n14"
+    },
+    {
+      "from": "tr_caught_n14",
+      "to": "pl_robber_here_n14"
+    },
+    {
+      "from": "tr_caught_n14",
+      "to": "pl_end_n14"
+    },
+    {
+      "from": "pl_robber_here_n14",
+      "to": "tr_caught_incoming_n14"
+    },
+    {
+      "from": "pl_incoming_cops_n14",
+      "to": "tr_caught_incoming_n14"
+    },
+    {
+      "from": "tr_caught_incoming_n14",
+      "to": "pl_robber_here_n14"
+    },
+    {
+      "from": "tr_caught_incoming_n14",
+      "to": "pl_end_n14"
+    },
+    {
+      "from": "pl_init_cops",
+      "to": "tr_distrib_cops_n14"
+    },
+    {
+      "from": "tr_distrib_cops_n14",
+      "to": "pl_wait_cops"
+    },
+    {
+      "from": "tr_distrib_cops_n14",
+      "to": "pl_cops_n14"
+    },
+    {
+      "from": "pl_init_robber",
+      "to": "tr_distrib_robber_n14"
+    },
+    {
+      "from": "pl_robber_absent_n14",
+      "to": "tr_distrib_robber_n14"
+    },
+    {
+      "from": "tr_distrib_robber_n14",
+      "to": "pl_wait_robber"
+    },
+    {
+      "from": "tr_distrib_robber_n14",
+      "to": "pl_robber_here_n14"
+    },
+    {
+      "from": "pl_finalizing",
+      "to": "tr_finalize_move_n14"
+    },
+    {
+      "from": "pl_robber_absent_n14",
+      "to": "tr_finalize_move_n14"
+    },
+    {
+      "from": "pl_incoming_cops_n14",
+      "to": "tr_finalize_move_n14"
+    },
+    {
+      "from": "tr_finalize_move_n14",
+      "to": "pl_finished_moving"
+    },
+    {
+      "from": "tr_finalize_move_n14",
+      "to": "pl_cops_n14"
+    },
+    {
+      "from": "tr_finalize_move_n14",
+      "to": "pl_robber_absent_n14"
+    },
+    {
+      "from": "pl_start_cops",
+      "to": "tr_dispatch_cops_n1_n2"
+    },
+    {
+      "from": "pl_cops_n1",
+      "to": "tr_dispatch_cops_n1_n2"
+    },
+    {
+      "from": "pl_robber_absent_n1",
+      "to": "tr_dispatch_cops_n1_n2"
+    },
+    {
+      "from": "tr_dispatch_cops_n1_n2",
+      "to": "pl_awaiting"
+    },
+    {
+      "from": "tr_dispatch_cops_n1_n2",
+      "to": "pl_robber_absent_n1"
+    },
+    {
+      "from": "tr_dispatch_cops_n1_n2",
+      "to": "pl_incoming_cops_n2"
+    },
+    {
+      "from": "pl_start_robber",
+      "to": "tr_move_robber_n1_n2"
+    },
+    {
+      "from": "pl_robber_here_n1",
+      "to": "tr_move_robber_n1_n2"
+    },
+    {
+      "from": "pl_robber_absent_n2",
+      "to": "tr_move_robber_n1_n2"
+    },
+    {
+      "from": "tr_move_robber_n1_n2",
+      "to": "pl_moved_robber"
+    },
+    {
+      "from": "tr_move_robber_n1_n2",
+      "to": "pl_robber_absent_n1"
+    },
+    {
+      "from": "tr_move_robber_n1_n2",
+      "to": "pl_robber_here_n2"
+    },
+    {
+      "from": "pl_start_cops",
+      "to": "tr_dispatch_cops_n2_n1"
+    },
+    {
+      "from": "pl_cops_n2",
+      "to": "tr_dispatch_cops_n2_n1"
+    },
+    {
+      "from": "pl_robber_absent_n2",
+      "to": "tr_dispatch_cops_n2_n1"
+    },
+    {
+      "from": "tr_dispatch_cops_n2_n1",
+      "to": "pl_awaiting"
+    },
+    {
+      "from": "tr_dispatch_cops_n2_n1",
+      "to": "pl_incoming_cops_n1"
+    },
+    {
+      "from": "tr_dispatch_cops_n2_n1",
+      "to": "pl_robber_absent_n2"
+    },
+    {
+      "from": "pl_start_robber",
+      "to": "tr_move_robber_n2_n1"
+    },
+    {
+      "from": "pl_robber_absent_n1",
+      "to": "tr_move_robber_n2_n1"
+    },
+    {
+      "from": "pl_robber_here_n2",
+      "to": "tr_move_robber_n2_n1"
+    },
+    {
+      "from": "tr_move_robber_n2_n1",
+      "to": "pl_moved_robber"
+    },
+    {
+      "from": "tr_move_robber_n2_n1",
+      "to": "pl_robber_here_n1"
+    },
+    {
+      "from": "tr_move_robber_n2_n1",
+      "to": "pl_robber_absent_n2"
+    },
+    {
+      "from": "pl_start_cops",
+      "to": "tr_dispatch_cops_n1_n6",
+      "weight": 2
+    },
+    {
+      "from": "pl_cops_n1",
+      "to": "tr_dispatch_cops_n1_n6",
+      "weight": 2
+    },
+    {
+      "from": "pl_robber_absent_n1",
+      "to": "tr_dispatch_cops_n1_n6",
+      "weight": 2
+    },
+    {
+      "from": "tr_dispatch_cops_n1_n6",
+      "to": "pl_awaiting",
+      "weight": 2
+    },
+    {
+      "from": "tr_dispatch_cops_n1_n6",
+      "to": "pl_robber_absent_n1",
+      "weight": 2
+    },
+    {
+      "from": "tr_dispatch_cops_n1_n6",
+      "to": "pl_incoming_cops_n6",
+      "weight": 2
+    },
+    {
+      "from": "pl_start_robber",
+      "to": "tr_move_robber_n1_n6",
+      "weight": 2
+    },
+    {
+      "from": "pl_robber_here_n1",
+      "to": "tr_move_robber_n1_n6",
+      "weight": 2
+    },
+    {
+      "from": "pl_robber_absent_n6",
+      "to": "tr_move_robber_n1_n6",
+      "weight": 2
+    },
+    {
+      "from": "tr_move_robber_n1_n6",
+      "to": "pl_moved_robber",
+      "weight": 2
+    },
+    {
+      "from": "tr_move_robber_n1_n6",
+      "to": "pl_robber_absent_n1",
+      "weight": 2
+    },
+    {
+      "from": "tr_move_robber_n1_n6",
+      "to": "pl_robber_here_n6",
+      "weight": 2
+    },
+    {
+      "from": "pl_start_cops",
+      "to": "tr_dispatch_cops_n6_n1",
+      "weight": 2
+    },
+    {
+      "from": "pl_cops_n6",
+      "to": "tr_dispatch_cops_n6_n1",
+      "weight": 2
+    },
+    {
+      "from": "pl_robber_absent_n6",
+      "to": "tr_dispatch_cops_n6_n1",
+      "weight": 2
+    },
+    {
+      "from": "tr_dispatch_cops_n6_n1",
+      "to": "pl_awaiting",
+      "weight": 2
+    },
+    {
+      "from": "tr_dispatch_cops_n6_n1",
+      "to": "pl_incoming_cops_n1",
+      "weight": 2
+    },
+    {
+      "from": "tr_dispatch_cops_n6_n1",
+      "to": "pl_robber_absent_n6",
+      "weight": 2
+    },
+    {
+      "from": "pl_start_robber",
+      "to": "tr_move_robber_n6_n1",
+      "weight": 2
+    },
+    {
+      "from": "pl_robber_absent_n1",
+      "to": "tr_move_robber_n6_n1",
+      "weight": 2
+    },
+    {
+      "from": "pl_robber_here_n6",
+      "to": "tr_move_robber_n6_n1",
+      "weight": 2
+    },
+    {
+      "from": "tr_move_robber_n6_n1",
+      "to": "pl_moved_robber",
+      "weight": 2
+    },
+    {
+      "from": "tr_move_robber_n6_n1",
+      "to": "pl_robber_here_n1",
+      "weight": 2
+    },
+    {
+      "from": "tr_move_robber_n6_n1",
+      "to": "pl_robber_absent_n6",
+      "weight": 2
+    },
+    {
+      "from": "pl_start_cops",
+      "to": "tr_dispatch_cops_n2_n3"
+    },
+    {
+      "from": "pl_cops_n2",
+      "to": "tr_dispatch_cops_n2_n3"
+    },
+    {
+      "from": "pl_robber_absent_n2",
+      "to": "tr_dispatch_cops_n2_n3"
+    },
+    {
+      "from": "tr_dispatch_cops_n2_n3",
+      "to": "pl_awaiting"
+    },
+    {
+      "from": "tr_dispatch_cops_n2_n3",
+      "to": "pl_robber_absent_n2"
+    },
+    {
+      "from": "tr_dispatch_cops_n2_n3",
+      "to": "pl_incoming_cops_n3"
+    },
+    {
+      "from": "pl_start_robber",
+      "to": "tr_move_robber_n2_n3"
+    },
+    {
+      "from": "pl_robber_here_n2",
+      "to": "tr_move_robber_n2_n3"
+    },
+    {
+      "from": "pl_robber_absent_n3",
+      "to": "tr_move_robber_n2_n3"
+    },
+    {
+      "from": "tr_move_robber_n2_n3",
+      "to": "pl_moved_robber"
+    },
+    {
+      "from": "tr_move_robber_n2_n3",
+      "to": "pl_robber_absent_n2"
+    },
+    {
+      "from": "tr_move_robber_n2_n3",
+      "to": "pl_robber_here_n3"
+    },
+    {
+      "from": "pl_start_cops",
+      "to": "tr_dispatch_cops_n3_n2"
+    },
+    {
+      "from": "pl_cops_n3",
+      "to": "tr_dispatch_cops_n3_n2"
+    },
+    {
+      "from": "pl_robber_absent_n3",
+      "to": "tr_dispatch_cops_n3_n2"
+    },
+    {
+      "from": "tr_dispatch_cops_n3_n2",
+      "to": "pl_awaiting"
+    },
+    {
+      "from": "tr_dispatch_cops_n3_n2",
+      "to": "pl_incoming_cops_n2"
+    },
+    {
+      "from": "tr_dispatch_cops_n3_n2",
+      "to": "pl_robber_absent_n3"
+    },
+    {
+      "from": "pl_start_robber",
+      "to": "tr_move_robber_n3_n2"
+    },
+    {
+      "from": "pl_robber_absent_n2",
+      "to": "tr_move_robber_n3_n2"
+    },
+    {
+      "from": "pl_robber_here_n3",
+      "to": "tr_move_robber_n3_n2"
+    },
+    {
+      "from": "tr_move_robber_n3_n2",
+      "to": "pl_moved_robber"
+    },
+    {
+      "from": "tr_move_robber_n3_n2",
+      "to": "pl_robber_here_n2"
+    },
+    {
+      "from": "tr_move_robber_n3_n2",
+      "to": "pl_robber_absent_n3"
+    },
+    {
+      "from": "pl_start_cops",
+      "to": "tr_dispatch_cops_n2_n11",
+      "weight": 2
+    },
+    {
+      "from": "pl_cops_n2",
+      "to": "tr_dispatch_cops_n2_n11",
+      "weight": 2
+    },
+    {
+      "from": "pl_robber_absent_n2",
+      "to": "tr_dispatch_cops_n2_n11",
+      "weight": 2
+    },
+    {
+      "from": "tr_dispatch_cops_n2_n11",
+      "to": "pl_awaiting",
+      "weight": 2
+    },
+    {
+      "from": "tr_dispatch_cops_n2_n11",
+      "to": "pl_robber_absent_n2",
+      "weight": 2
+    },
+    {
+      "from": "tr_dispatch_cops_n2_n11",
+      "to": "pl_incoming_cops_n11",
+      "weight": 2
+    },
+    {
+      "from": "pl_start_robber",
+      "to": "tr_move_robber_n2_n11",
+      "weight": 2
+    },
+    {
+      "from": "pl_robber_here_n2",
+      "to": "tr_move_robber_n2_n11",
+      "weight": 2
+    },
+    {
+      "from": "pl_robber_absent_n11",
+      "to": "tr_move_robber_n2_n11",
+      "weight": 2
+    },
+    {
+      "from": "tr_move_robber_n2_n11",
+      "to": "pl_moved_robber",
+      "weight": 2
+    },
+    {
+      "from": "tr_move_robber_n2_n11",
+      "to": "pl_robber_absent_n2",
+      "weight": 2
+    },
+    {
+      "from": "tr_move_robber_n2_n11",
+      "to": "pl_robber_here_n11",
+      "weight": 2
+    },
+    {
+      "from": "pl_start_cops",
+      "to": "tr_dispatch_cops_n11_n2",
+      "weight": 2
+    },
+    {
+      "from": "pl_cops_n11",
+      "to": "tr_dispatch_cops_n11_n2",
+      "weight": 2
+    },
+    {
+      "from": "pl_robber_absent_n11",
+      "to": "tr_dispatch_cops_n11_n2",
+      "weight": 2
+    },
+    {
+      "from": "tr_dispatch_cops_n11_n2",
+      "to": "pl_awaiting",
+      "weight": 2
+    },
+    {
+      "from": "tr_dispatch_cops_n11_n2",
+      "to": "pl_incoming_cops_n2",
+      "weight": 2
+    },
+    {
+      "from": "tr_dispatch_cops_n11_n2",
+      "to": "pl_robber_absent_n11",
+      "weight": 2
+    },
+    {
+      "from": "pl_start_robber",
+      "to": "tr_move_robber_n11_n2",
+      "weight": 2
+    },
+    {
+      "from": "pl_robber_absent_n2",
+      "to": "tr_move_robber_n11_n2",
+      "weight": 2
+    },
+    {
+      "from": "pl_robber_here_n11",
+      "to": "tr_move_robber_n11_n2",
+      "weight": 2
+    },
+    {
+      "from": "tr_move_robber_n11_n2",
+      "to": "pl_moved_robber",
+      "weight": 2
+    },
+    {
+      "from": "tr_move_robber_n11_n2",
+      "to": "pl_robber_here_n2",
+      "weight": 2
+    },
+    {
+      "from": "tr_move_robber_n11_n2",
+      "to": "pl_robber_absent_n11",
+      "weight": 2
+    },
+    {
+      "from": "pl_start_cops",
+      "to": "tr_dispatch_cops_n3_n4"
+    },
+    {
+      "from": "pl_cops_n3",
+      "to": "tr_dispatch_cops_n3_n4"
+    },
+    {
+      "from": "pl_robber_absent_n3",
+      "to": "tr_dispatch_cops_n3_n4"
+    },
+    {
+      "from": "tr_dispatch_cops_n3_n4",
+      "to": "pl_awaiting"
+    },
+    {
+      "from": "tr_dispatch_cops_n3_n4",
+      "to": "pl_robber_absent_n3"
+    },
+    {
+      "from": "tr_dispatch_cops_n3_n4",
+      "to": "pl_incoming_cops_n4"
+    },
+    {
+      "from": "pl_start_robber",
+      "to": "tr_move_robber_n3_n4"
+    },
+    {
+      "from": "pl_robber_here_n3",
+      "to": "tr_move_robber_n3_n4"
+    },
+    {
+      "from": "pl_robber_absent_n4",
+      "to": "tr_move_robber_n3_n4"
+    },
+    {
+      "from": "tr_move_robber_n3_n4",
+      "to": "pl_moved_robber"
+    },
+    {
+      "from": "tr_move_robber_n3_n4",
+      "to": "pl_robber_absent_n3"
+    },
+    {
+      "from": "tr_move_robber_n3_n4",
+      "to": "pl_robber_here_n4"
+    },
+    {
+      "from": "pl_start_cops",
+      "to": "tr_dispatch_cops_n4_n3"
+    },
+    {
+      "from": "pl_cops_n4",
+      "to": "tr_dispatch_cops_n4_n3"
+    },
+    {
+      "from": "pl_robber_absent_n4",
+      "to": "tr_dispatch_cops_n4_n3"
+    },
+    {
+      "from": "tr_dispatch_cops_n4_n3",
+      "to": "pl_awaiting"
+    },
+    {
+      "from": "tr_dispatch_cops_n4_n3",
+      "to": "pl_incoming_cops_n3"
+    },
+    {
+      "from": "tr_dispatch_cops_n4_n3",
+      "to": "pl_robber_absent_n4"
+    },
+    {
+      "from": "pl_start_robber",
+      "to": "tr_move_robber_n4_n3"
+    },
+    {
+      "from": "pl_robber_absent_n3",
+      "to": "tr_move_robber_n4_n3"
+    },
+    {
+      "from": "pl_robber_here_n4",
+      "to": "tr_move_robber_n4_n3"
+    },
+    {
+      "from": "tr_move_robber_n4_n3",
+      "to": "pl_moved_robber"
+    },
+    {
+      "from": "tr_move_robber_n4_n3",
+      "to": "pl_robber_here_n3"
+    },
+    {
+      "from": "tr_move_robber_n4_n3",
+      "to": "pl_robber_absent_n4"
+    },
+    {
+      "from": "pl_start_cops",
+      "to": "tr_dispatch_cops_n3_n8",
+      "weight": 2
+    },
+    {
+      "from": "pl_cops_n3",
+      "to": "tr_dispatch_cops_n3_n8",
+      "weight": 2
+    },
+    {
+      "from": "pl_robber_absent_n3",
+      "to": "tr_dispatch_cops_n3_n8",
+      "weight": 2
+    },
+    {
+      "from": "tr_dispatch_cops_n3_n8",
+      "to": "pl_awaiting",
+      "weight": 2
+    },
+    {
+      "from": "tr_dispatch_cops_n3_n8",
+      "to": "pl_robber_absent_n3",
+      "weight": 2
+    },
+    {
+      "from": "tr_dispatch_cops_n3_n8",
+      "to": "pl_incoming_cops_n8",
+      "weight": 2
+    },
+    {
+      "from": "pl_start_robber",
+      "to": "tr_move_robber_n3_n8",
+      "weight": 2
+    },
+    {
+      "from": "pl_robber_here_n3",
+      "to": "tr_move_robber_n3_n8",
+      "weight": 2
+    },
+    {
+      "from": "pl_robber_absent_n8",
+      "to": "tr_move_robber_n3_n8",
+      "weight": 2
+    },
+    {
+      "from": "tr_move_robber_n3_n8",
+      "to": "pl_moved_robber",
+      "weight": 2
+    },
+    {
+      "from": "tr_move_robber_n3_n8",
+      "to": "pl_robber_absent_n3",
+      "weight": 2
+    },
+    {
+      "from": "tr_move_robber_n3_n8",
+      "to": "pl_robber_here_n8",
+      "weight": 2
+    },
+    {
+      "from": "pl_start_cops",
+      "to": "tr_dispatch_cops_n8_n3",
+      "weight": 2
+    },
+    {
+      "from": "pl_cops_n8",
+      "to": "tr_dispatch_cops_n8_n3",
+      "weight": 2
+    },
+    {
+      "from": "pl_robber_absent_n8",
+      "to": "tr_dispatch_cops_n8_n3",
+      "weight": 2
+    },
+    {
+      "from": "tr_dispatch_cops_n8_n3",
+      "to": "pl_awaiting",
+      "weight": 2
+    },
+    {
+      "from": "tr_dispatch_cops_n8_n3",
+      "to": "pl_incoming_cops_n3",
+      "weight": 2
+    },
+    {
+      "from": "tr_dispatch_cops_n8_n3",
+      "to": "pl_robber_absent_n8",
+      "weight": 2
+    },
+    {
+      "from": "pl_start_robber",
+      "to": "tr_move_robber_n8_n3",
+      "weight": 2
+    },
+    {
+      "from": "pl_robber_absent_n3",
+      "to": "tr_move_robber_n8_n3",
+      "weight": 2
+    },
+    {
+      "from": "pl_robber_here_n8",
+      "to": "tr_move_robber_n8_n3",
+      "weight": 2
+    },
+    {
+      "from": "tr_move_robber_n8_n3",
+      "to": "pl_moved_robber",
+      "weight": 2
+    },
+    {
+      "from": "tr_move_robber_n8_n3",
+      "to": "pl_robber_here_n3",
+      "weight": 2
+    },
+    {
+      "from": "tr_move_robber_n8_n3",
+      "to": "pl_robber_absent_n8",
+      "weight": 2
+    },
+    {
+      "from": "pl_start_cops",
+      "to": "tr_dispatch_cops_n4_n5"
+    },
+    {
+      "from": "pl_cops_n4",
+      "to": "tr_dispatch_cops_n4_n5"
+    },
+    {
+      "from": "pl_robber_absent_n4",
+      "to": "tr_dispatch_cops_n4_n5"
+    },
+    {
+      "from": "tr_dispatch_cops_n4_n5",
+      "to": "pl_awaiting"
+    },
+    {
+      "from": "tr_dispatch_cops_n4_n5",
+      "to": "pl_robber_absent_n4"
+    },
+    {
+      "from": "tr_dispatch_cops_n4_n5",
+      "to": "pl_incoming_cops_n5"
+    },
+    {
+      "from": "pl_start_robber",
+      "to": "tr_move_robber_n4_n5"
+    },
+    {
+      "from": "pl_robber_here_n4",
+      "to": "tr_move_robber_n4_n5"
+    },
+    {
+      "from": "pl_robber_absent_n5",
+      "to": "tr_move_robber_n4_n5"
+    },
+    {
+      "from": "tr_move_robber_n4_n5",
+      "to": "pl_moved_robber"
+    },
+    {
+      "from": "tr_move_robber_n4_n5",
+      "to": "pl_robber_absent_n4"
+    },
+    {
+      "from": "tr_move_robber_n4_n5",
+      "to": "pl_robber_here_n5"
+    },
+    {
+      "from": "pl_start_cops",
+      "to": "tr_dispatch_cops_n5_n4"
+    },
+    {
+      "from": "pl_cops_n5",
+      "to": "tr_dispatch_cops_n5_n4"
+    },
+    {
+      "from": "pl_robber_absent_n5",
+      "to": "tr_dispatch_cops_n5_n4"
+    },
+    {
+      "from": "tr_dispatch_cops_n5_n4",
+      "to": "pl_awaiting"
+    },
+    {
+      "from": "tr_dispatch_cops_n5_n4",
+      "to": "pl_incoming_cops_n4"
+    },
+    {
+      "from": "tr_dispatch_cops_n5_n4",
+      "to": "pl_robber_absent_n5"
+    },
+    {
+      "from": "pl_start_robber",
+      "to": "tr_move_robber_n5_n4"
+    },
+    {
+      "from": "pl_robber_absent_n4",
+      "to": "tr_move_robber_n5_n4"
+    },
+    {
+      "from": "pl_robber_here_n5",
+      "to": "tr_move_robber_n5_n4"
+    },
+    {
+      "from": "tr_move_robber_n5_n4",
+      "to": "pl_moved_robber"
+    },
+    {
+      "from": "tr_move_robber_n5_n4",
+      "to": "pl_robber_here_n4"
+    },
+    {
+      "from": "tr_move_robber_n5_n4",
+      "to": "pl_robber_absent_n5"
+    },
+    {
+      "from": "pl_start_cops",
+      "to": "tr_dispatch_cops_n4_n13",
+      "weight": 2
+    },
+    {
+      "from": "pl_cops_n4",
+      "to": "tr_dispatch_cops_n4_n13",
+      "weight": 2
+    },
+    {
+      "from": "pl_robber_absent_n4",
+      "to": "tr_dispatch_cops_n4_n13",
+      "weight": 2
+    },
+    {
+      "from": "tr_dispatch_cops_n4_n13",
+      "to": "pl_awaiting",
+      "weight": 2
+    },
+    {
+      "from": "tr_dispatch_cops_n4_n13",
+      "to": "pl_robber_absent_n4",
+      "weight": 2
+    },
+    {
+      "from": "tr_dispatch_cops_n4_n13",
+      "to": "pl_incoming_cops_n13",
+      "weight": 2
+    },
+    {
+      "from": "pl_start_robber",
+      "to": "tr_move_robber_n4_n13",
+      "weight": 2
+    },
+    {
+      "from": "pl_robber_here_n4",
+      "to": "tr_move_robber_n4_n13",
+      "weight": 2
+    },
+    {
+      "from": "pl_robber_absent_n13",
+      "to": "tr_move_robber_n4_n13",
+      "weight": 2
+    },
+    {
+      "from": "tr_move_robber_n4_n13",
+      "to": "pl_moved_robber",
+      "weight": 2
+    },
+    {
+      "from": "tr_move_robber_n4_n13",
+      "to": "pl_robber_absent_n4",
+      "weight": 2
+    },
+    {
+      "from": "tr_move_robber_n4_n13",
+      "to": "pl_robber_here_n13",
+      "weight": 2
+    },
+    {
+      "from": "pl_start_cops",
+      "to": "tr_dispatch_cops_n13_n4",
+      "weight": 2
+    },
+    {
+      "from": "pl_cops_n13",
+      "to": "tr_dispatch_cops_n13_n4",
+      "weight": 2
+    },
+    {
+      "from": "pl_robber_absent_n13",
+      "to": "tr_dispatch_cops_n13_n4",
+      "weight": 2
+    },
+    {
+      "from": "tr_dispatch_cops_n13_n4",
+      "to": "pl_awaiting",
+      "weight": 2
+    },
+    {
+      "from": "tr_dispatch_cops_n13_n4",
+      "to": "pl_incoming_cops_n4",
+      "weight": 2
+    },
+    {
+      "from": "tr_dispatch_cops_n13_n4",
+      "to": "pl_robber_absent_n13",
+      "weight": 2
+    },
+    {
+      "from": "pl_start_robber",
+      "to": "tr_move_robber_n13_n4",
+      "weight": 2
+    },
+    {
+      "from": "pl_robber_absent_n4",
+      "to": "tr_move_robber_n13_n4",
+      "weight": 2
+    },
+    {
+      "from": "pl_robber_here_n13",
+      "to": "tr_move_robber_n13_n4",
+      "weight": 2
+    },
+    {
+      "from": "tr_move_robber_n13_n4",
+      "to": "pl_moved_robber",
+      "weight": 2
+    },
+    {
+      "from": "tr_move_robber_n13_n4",
+      "to": "pl_robber_here_n4",
+      "weight": 2
+    },
+    {
+      "from": "tr_move_robber_n13_n4",
+      "to": "pl_robber_absent_n13",
+      "weight": 2
+    },
+    {
+      "from": "pl_start_cops",
+      "to": "tr_dispatch_cops_n5_n6"
+    },
+    {
+      "from": "pl_cops_n5",
+      "to": "tr_dispatch_cops_n5_n6"
+    },
+    {
+      "from": "pl_robber_absent_n5",
+      "to": "tr_dispatch_cops_n5_n6"
+    },
+    {
+      "from": "tr_dispatch_cops_n5_n6",
+      "to": "pl_awaiting"
+    },
+    {
+      "from": "tr_dispatch_cops_n5_n6",
+      "to": "pl_robber_absent_n5"
+    },
+    {
+      "from": "tr_dispatch_cops_n5_n6",
+      "to": "pl_incoming_cops_n6"
+    },
+    {
+      "from": "pl_start_robber",
+      "to": "tr_move_robber_n5_n6"
+    },
+    {
+      "from": "pl_robber_here_n5",
+      "to": "tr_move_robber_n5_n6"
+    },
+    {
+      "from": "pl_robber_absent_n6",
+      "to": "tr_move_robber_n5_n6"
+    },
+    {
+      "from": "tr_move_robber_n5_n6",
+      "to": "pl_moved_robber"
+    },
+    {
+      "from": "tr_move_robber_n5_n6",
+      "to": "pl_robber_absent_n5"
+    },
+    {
+      "from": "tr_move_robber_n5_n6",
+      "to": "pl_robber_here_n6"
+    },
+    {
+      "from": "pl_start_cops",
+      "to": "tr_dispatch_cops_n6_n5"
+    },
+    {
+      "from": "pl_cops_n6",
+      "to": "tr_dispatch_cops_n6_n5"
+    },
+    {
+      "from": "pl_robber_absent_n6",
+      "to": "tr_dispatch_cops_n6_n5"
+    },
+    {
+      "from": "tr_dispatch_cops_n6_n5",
+      "to": "pl_awaiting"
+    },
+    {
+      "from": "tr_dispatch_cops_n6_n5",
+      "to": "pl_incoming_cops_n5"
+    },
+    {
+      "from": "tr_dispatch_cops_n6_n5",
+      "to": "pl_robber_absent_n6"
+    },
+    {
+      "from": "pl_start_robber",
+      "to": "tr_move_robber_n6_n5"
+    },
+    {
+      "from": "pl_robber_absent_n5",
+      "to": "tr_move_robber_n6_n5"
+    },
+    {
+      "from": "pl_robber_here_n6",
+      "to": "tr_move_robber_n6_n5"
+    },
+    {
+      "from": "tr_move_robber_n6_n5",
+      "to": "pl_moved_robber"
+    },
+    {
+      "from": "tr_move_robber_n6_n5",
+      "to": "pl_robber_here_n5"
+    },
+    {
+      "from": "tr_move_robber_n6_n5",
+      "to": "pl_robber_absent_n6"
+    },
+    {
+      "from": "pl_start_cops",
+      "to": "tr_dispatch_cops_n5_n10",
+      "weight": 2
+    },
+    {
+      "from": "pl_cops_n5",
+      "to": "tr_dispatch_cops_n5_n10",
+      "weight": 2
+    },
+    {
+      "from": "pl_robber_absent_n5",
+      "to": "tr_dispatch_cops_n5_n10",
+      "weight": 2
+    },
+    {
+      "from": "tr_dispatch_cops_n5_n10",
+      "to": "pl_awaiting",
+      "weight": 2
+    },
+    {
+      "from": "tr_dispatch_cops_n5_n10",
+      "to": "pl_robber_absent_n5",
+      "weight": 2
+    },
+    {
+      "from": "tr_dispatch_cops_n5_n10",
+      "to": "pl_incoming_cops_n10",
+      "weight": 2
+    },
+    {
+      "from": "pl_start_robber",
+      "to": "tr_move_robber_n5_n10",
+      "weight": 2
+    },
+    {
+      "from": "pl_robber_here_n5",
+      "to": "tr_move_robber_n5_n10",
+      "weight": 2
+    },
+    {
+      "from": "pl_robber_absent_n10",
+      "to": "tr_move_robber_n5_n10",
+      "weight": 2
+    },
+    {
+      "from": "tr_move_robber_n5_n10",
+      "to": "pl_moved_robber",
+      "weight": 2
+    },
+    {
+      "from": "tr_move_robber_n5_n10",
+      "to": "pl_robber_absent_n5",
+      "weight": 2
+    },
+    {
+      "from": "tr_move_robber_n5_n10",
+      "to": "pl_robber_here_n10",
+      "weight": 2
+    },
+    {
+      "from": "pl_start_cops",
+      "to": "tr_dispatch_cops_n10_n5",
+      "weight": 2
+    },
+    {
+      "from": "pl_cops_n10",
+      "to": "tr_dispatch_cops_n10_n5",
+      "weight": 2
+    },
+    {
+      "from": "pl_robber_absent_n10",
+      "to": "tr_dispatch_cops_n10_n5",
+      "weight": 2
+    },
+    {
+      "from": "tr_dispatch_cops_n10_n5",
+      "to": "pl_awaiting",
+      "weight": 2
+    },
+    {
+      "from": "tr_dispatch_cops_n10_n5",
+      "to": "pl_incoming_cops_n5",
+      "weight": 2
+    },
+    {
+      "from": "tr_dispatch_cops_n10_n5",
+      "to": "pl_robber_absent_n10",
+      "weight": 2
+    },
+    {
+      "from": "pl_start_robber",
+      "to": "tr_move_robber_n10_n5",
+      "weight": 2
+    },
+    {
+      "from": "pl_robber_absent_n5",
+      "to": "tr_move_robber_n10_n5",
+      "weight": 2
+    },
+    {
+      "from": "pl_robber_here_n10",
+      "to": "tr_move_robber_n10_n5",
+      "weight": 2
+    },
+    {
+      "from": "tr_move_robber_n10_n5",
+      "to": "pl_moved_robber",
+      "weight": 2
+    },
+    {
+      "from": "tr_move_robber_n10_n5",
+      "to": "pl_robber_here_n5",
+      "weight": 2
+    },
+    {
+      "from": "tr_move_robber_n10_n5",
+      "to": "pl_robber_absent_n10",
+      "weight": 2
+    },
+    {
+      "from": "pl_start_cops",
+      "to": "tr_dispatch_cops_n6_n7"
+    },
+    {
+      "from": "pl_cops_n6",
+      "to": "tr_dispatch_cops_n6_n7"
+    },
+    {
+      "from": "pl_robber_absent_n6",
+      "to": "tr_dispatch_cops_n6_n7"
+    },
+    {
+      "from": "tr_dispatch_cops_n6_n7",
+      "to": "pl_awaiting"
+    },
+    {
+      "from": "tr_dispatch_cops_n6_n7",
+      "to": "pl_robber_absent_n6"
+    },
+    {
+      "from": "tr_dispatch_cops_n6_n7",
+      "to": "pl_incoming_cops_n7"
+    },
+    {
+      "from": "pl_start_robber",
+      "to": "tr_move_robber_n6_n7"
+    },
+    {
+      "from": "pl_robber_here_n6",
+      "to": "tr_move_robber_n6_n7"
+    },
+    {
+      "from": "pl_robber_absent_n7",
+      "to": "tr_move_robber_n6_n7"
+    },
+    {
+      "from": "tr_move_robber_n6_n7",
+      "to": "pl_moved_robber"
+    },
+    {
+      "from": "tr_move_robber_n6_n7",
+      "to": "pl_robber_absent_n6"
+    },
+    {
+      "from": "tr_move_robber_n6_n7",
+      "to": "pl_robber_here_n7"
+    },
+    {
+      "from": "pl_start_cops",
+      "to": "tr_dispatch_cops_n7_n6"
+    },
+    {
+      "from": "pl_cops_n7",
+      "to": "tr_dispatch_cops_n7_n6"
+    },
+    {
+      "from": "pl_robber_absent_n7",
+      "to": "tr_dispatch_cops_n7_n6"
+    },
+    {
+      "from": "tr_dispatch_cops_n7_n6",
+      "to": "pl_awaiting"
+    },
+    {
+      "from": "tr_dispatch_cops_n7_n6",
+      "to": "pl_incoming_cops_n6"
+    },
+    {
+      "from": "tr_dispatch_cops_n7_n6",
+      "to": "pl_robber_absent_n7"
+    },
+    {
+      "from": "pl_start_robber",
+      "to": "tr_move_robber_n7_n6"
+    },
+    {
+      "from": "pl_robber_absent_n6",
+      "to": "tr_move_robber_n7_n6"
+    },
+    {
+      "from": "pl_robber_here_n7",
+      "to": "tr_move_robber_n7_n6"
+    },
+    {
+      "from": "tr_move_robber_n7_n6",
+      "to": "pl_moved_robber"
+    },
+    {
+      "from": "tr_move_robber_n7_n6",
+      "to": "pl_robber_here_n6"
+    },
+    {
+      "from": "tr_move_robber_n7_n6",
+      "to": "pl_robber_absent_n7"
+    },
+    {
+      "from": "pl_start_cops",
+      "to": "tr_dispatch_cops_n7_n8"
+    },
+    {
+      "from": "pl_cops_n7",
+      "to": "tr_dispatch_cops_n7_n8"
+    },
+    {
+      "from": "pl_robber_absent_n7",
+      "to": "tr_dispatch_cops_n7_n8"
+    },
+    {
+      "from": "tr_dispatch_cops_n7_n8",
+      "to": "pl_awaiting"
+    },
+    {
+      "from": "tr_dispatch_cops_n7_n8",
+      "to": "pl_robber_absent_n7"
+    },
+    {
+      "from": "tr_dispatch_cops_n7_n8",
+      "to": "pl_incoming_cops_n8"
+    },
+    {
+      "from": "pl_start_robber",
+      "to": "tr_move_robber_n7_n8"
+    },
+    {
+      "from": "pl_robber_here_n7",
+      "to": "tr_move_robber_n7_n8"
+    },
+    {
+      "from": "pl_robber_absent_n8",
+      "to": "tr_move_robber_n7_n8"
+    },
+    {
+      "from": "tr_move_robber_n7_n8",
+      "to": "pl_moved_robber"
+    },
+    {
+      "from": "tr_move_robber_n7_n8",
+      "to": "pl_robber_absent_n7"
+    },
+    {
+      "from": "tr_move_robber_n7_n8",
+      "to": "pl_robber_here_n8"
+    },
+    {
+      "from": "pl_start_cops",
+      "to": "tr_dispatch_cops_n8_n7"
+    },
+    {
+      "from": "pl_cops_n8",
+      "to": "tr_dispatch_cops_n8_n7"
+    },
+    {
+      "from": "pl_robber_absent_n8",
+      "to": "tr_dispatch_cops_n8_n7"
+    },
+    {
+      "from": "tr_dispatch_cops_n8_n7",
+      "to": "pl_awaiting"
+    },
+    {
+      "from": "tr_dispatch_cops_n8_n7",
+      "to": "pl_incoming_cops_n7"
+    },
+    {
+      "from": "tr_dispatch_cops_n8_n7",
+      "to": "pl_robber_absent_n8"
+    },
+    {
+      "from": "pl_start_robber",
+      "to": "tr_move_robber_n8_n7"
+    },
+    {
+      "from": "pl_robber_absent_n7",
+      "to": "tr_move_robber_n8_n7"
+    },
+    {
+      "from": "pl_robber_here_n8",
+      "to": "tr_move_robber_n8_n7"
+    },
+    {
+      "from": "tr_move_robber_n8_n7",
+      "to": "pl_moved_robber"
+    },
+    {
+      "from": "tr_move_robber_n8_n7",
+      "to": "pl_robber_here_n7"
+    },
+    {
+      "from": "tr_move_robber_n8_n7",
+      "to": "pl_robber_absent_n8"
+    },
+    {
+      "from": "pl_start_cops",
+      "to": "tr_dispatch_cops_n7_n12",
+      "weight": 2
+    },
+    {
+      "from": "pl_cops_n7",
+      "to": "tr_dispatch_cops_n7_n12",
+      "weight": 2
+    },
+    {
+      "from": "pl_robber_absent_n7",
+      "to": "tr_dispatch_cops_n7_n12",
+      "weight": 2
+    },
+    {
+      "from": "tr_dispatch_cops_n7_n12",
+      "to": "pl_awaiting",
+      "weight": 2
+    },
+    {
+      "from": "tr_dispatch_cops_n7_n12",
+      "to": "pl_robber_absent_n7",
+      "weight": 2
+    },
+    {
+      "from": "tr_dispatch_cops_n7_n12",
+      "to": "pl_incoming_cops_n12",
+      "weight": 2
+    },
+    {
+      "from": "pl_start_robber",
+      "to": "tr_move_robber_n7_n12",
+      "weight": 2
+    },
+    {
+      "from": "pl_robber_here_n7",
+      "to": "tr_move_robber_n7_n12",
+      "weight": 2
+    },
+    {
+      "from": "pl_robber_absent_n12",
+      "to": "tr_move_robber_n7_n12",
+      "weight": 2
+    },
+    {
+      "from": "tr_move_robber_n7_n12",
+      "to": "pl_moved_robber",
+      "weight": 2
+    },
+    {
+      "from": "tr_move_robber_n7_n12",
+      "to": "pl_robber_absent_n7",
+      "weight": 2
+    },
+    {
+      "from": "tr_move_robber_n7_n12",
+      "to": "pl_robber_here_n12",
+      "weight": 2
+    },
+    {
+      "from": "pl_start_cops",
+      "to": "tr_dispatch_cops_n12_n7",
+      "weight": 2
+    },
+    {
+      "from": "pl_cops_n12",
+      "to": "tr_dispatch_cops_n12_n7",
+      "weight": 2
+    },
+    {
+      "from": "pl_robber_absent_n12",
+      "to": "tr_dispatch_cops_n12_n7",
+      "weight": 2
+    },
+    {
+      "from": "tr_dispatch_cops_n12_n7",
+      "to": "pl_awaiting",
+      "weight": 2
+    },
+    {
+      "from": "tr_dispatch_cops_n12_n7",
+      "to": "pl_incoming_cops_n7",
+      "weight": 2
+    },
+    {
+      "from": "tr_dispatch_cops_n12_n7",
+      "to": "pl_robber_absent_n12",
+      "weight": 2
+    },
+    {
+      "from": "pl_start_robber",
+      "to": "tr_move_robber_n12_n7",
+      "weight": 2
+    },
+    {
+      "from": "pl_robber_absent_n7",
+      "to": "tr_move_robber_n12_n7",
+      "weight": 2
+    },
+    {
+      "from": "pl_robber_here_n12",
+      "to": "tr_move_robber_n12_n7",
+      "weight": 2
+    },
+    {
+      "from": "tr_move_robber_n12_n7",
+      "to": "pl_moved_robber",
+      "weight": 2
+    },
+    {
+      "from": "tr_move_robber_n12_n7",
+      "to": "pl_robber_here_n7",
+      "weight": 2
+    },
+    {
+      "from": "tr_move_robber_n12_n7",
+      "to": "pl_robber_absent_n12",
+      "weight": 2
+    },
+    {
+      "from": "pl_start_cops",
+      "to": "tr_dispatch_cops_n8_n9"
+    },
+    {
+      "from": "pl_cops_n8",
+      "to": "tr_dispatch_cops_n8_n9"
+    },
+    {
+      "from": "pl_robber_absent_n8",
+      "to": "tr_dispatch_cops_n8_n9"
+    },
+    {
+      "from": "tr_dispatch_cops_n8_n9",
+      "to": "pl_awaiting"
+    },
+    {
+      "from": "tr_dispatch_cops_n8_n9",
+      "to": "pl_robber_absent_n8"
+    },
+    {
+      "from": "tr_dispatch_cops_n8_n9",
+      "to": "pl_incoming_cops_n9"
+    },
+    {
+      "from": "pl_start_robber",
+      "to": "tr_move_robber_n8_n9"
+    },
+    {
+      "from": "pl_robber_here_n8",
+      "to": "tr_move_robber_n8_n9"
+    },
+    {
+      "from": "pl_robber_absent_n9",
+      "to": "tr_move_robber_n8_n9"
+    },
+    {
+      "from": "tr_move_robber_n8_n9",
+      "to": "pl_moved_robber"
+    },
+    {
+      "from": "tr_move_robber_n8_n9",
+      "to": "pl_robber_absent_n8"
+    },
+    {
+      "from": "tr_move_robber_n8_n9",
+      "to": "pl_robber_here_n9"
+    },
+    {
+      "from": "pl_start_cops",
+      "to": "tr_dispatch_cops_n9_n8"
+    },
+    {
+      "from": "pl_cops_n9",
+      "to": "tr_dispatch_cops_n9_n8"
+    },
+    {
+      "from": "pl_robber_absent_n9",
+      "to": "tr_dispatch_cops_n9_n8"
+    },
+    {
+      "from": "tr_dispatch_cops_n9_n8",
+      "to": "pl_awaiting"
+    },
+    {
+      "from": "tr_dispatch_cops_n9_n8",
+      "to": "pl_incoming_cops_n8"
+    },
+    {
+      "from": "tr_dispatch_cops_n9_n8",
+      "to": "pl_robber_absent_n9"
+    },
+    {
+      "from": "pl_start_robber",
+      "to": "tr_move_robber_n9_n8"
+    },
+    {
+      "from": "pl_robber_absent_n8",
+      "to": "tr_move_robber_n9_n8"
+    },
+    {
+      "from": "pl_robber_here_n9",
+      "to": "tr_move_robber_n9_n8"
+    },
+    {
+      "from": "tr_move_robber_n9_n8",
+      "to": "pl_moved_robber"
+    },
+    {
+      "from": "tr_move_robber_n9_n8",
+      "to": "pl_robber_here_n8"
+    },
+    {
+      "from": "tr_move_robber_n9_n8",
+      "to": "pl_robber_absent_n9"
+    },
+    {
+      "from": "pl_start_cops",
+      "to": "tr_dispatch_cops_n9_n10"
+    },
+    {
+      "from": "pl_cops_n9",
+      "to": "tr_dispatch_cops_n9_n10"
+    },
+    {
+      "from": "pl_robber_absent_n9",
+      "to": "tr_dispatch_cops_n9_n10"
+    },
+    {
+      "from": "tr_dispatch_cops_n9_n10",
+      "to": "pl_awaiting"
+    },
+    {
+      "from": "tr_dispatch_cops_n9_n10",
+      "to": "pl_robber_absent_n9"
+    },
+    {
+      "from": "tr_dispatch_cops_n9_n10",
+      "to": "pl_incoming_cops_n10"
+    },
+    {
+      "from": "pl_start_robber",
+      "to": "tr_move_robber_n9_n10"
+    },
+    {
+      "from": "pl_robber_here_n9",
+      "to": "tr_move_robber_n9_n10"
+    },
+    {
+      "from": "pl_robber_absent_n10",
+      "to": "tr_move_robber_n9_n10"
+    },
+    {
+      "from": "tr_move_robber_n9_n10",
+      "to": "pl_moved_robber"
+    },
+    {
+      "from": "tr_move_robber_n9_n10",
+      "to": "pl_robber_absent_n9"
+    },
+    {
+      "from": "tr_move_robber_n9_n10",
+      "to": "pl_robber_here_n10"
+    },
+    {
+      "from": "pl_start_cops",
+      "to": "tr_dispatch_cops_n10_n9"
+    },
+    {
+      "from": "pl_cops_n10",
+      "to": "tr_dispatch_cops_n10_n9"
+    },
+    {
+      "from": "pl_robber_absent_n10",
+      "to": "tr_dispatch_cops_n10_n9"
+    },
+    {
+      "from": "tr_dispatch_cops_n10_n9",
+      "to": "pl_awaiting"
+    },
+    {
+      "from": "tr_dispatch_cops_n10_n9",
+      "to": "pl_incoming_cops_n9"
+    },
+    {
+      "from": "tr_dispatch_cops_n10_n9",
+      "to": "pl_robber_absent_n10"
+    },
+    {
+      "from": "pl_start_robber",
+      "to": "tr_move_robber_n10_n9"
+    },
+    {
+      "from": "pl_robber_absent_n9",
+      "to": "tr_move_robber_n10_n9"
+    },
+    {
+      "from": "pl_robber_here_n10",
+      "to": "tr_move_robber_n10_n9"
+    },
+    {
+      "from": "tr_move_robber_n10_n9",
+      "to": "pl_moved_robber"
+    },
+    {
+      "from": "tr_move_robber_n10_n9",
+      "to": "pl_robber_here_n9"
+    },
+    {
+      "from": "tr_move_robber_n10_n9",
+      "to": "pl_robber_absent_n10"
+    },
+    {
+      "from": "pl_start_cops",
+      "to": "tr_dispatch_cops_n9_n14",
+      "weight": 2
+    },
+    {
+      "from": "pl_cops_n9",
+      "to": "tr_dispatch_cops_n9_n14",
+      "weight": 2
+    },
+    {
+      "from": "pl_robber_absent_n9",
+      "to": "tr_dispatch_cops_n9_n14",
+      "weight": 2
+    },
+    {
+      "from": "tr_dispatch_cops_n9_n14",
+      "to": "pl_awaiting",
+      "weight": 2
+    },
+    {
+      "from": "tr_dispatch_cops_n9_n14",
+      "to": "pl_robber_absent_n9",
+      "weight": 2
+    },
+    {
+      "from": "tr_dispatch_cops_n9_n14",
+      "to": "pl_incoming_cops_n14",
+      "weight": 2
+    },
+    {
+      "from": "pl_start_robber",
+      "to": "tr_move_robber_n9_n14",
+      "weight": 2
+    },
+    {
+      "from": "pl_robber_here_n9",
+      "to": "tr_move_robber_n9_n14",
+      "weight": 2
+    },
+    {
+      "from": "pl_robber_absent_n14",
+      "to": "tr_move_robber_n9_n14",
+      "weight": 2
+    },
+    {
+      "from": "tr_move_robber_n9_n14",
+      "to": "pl_moved_robber",
+      "weight": 2
+    },
+    {
+      "from": "tr_move_robber_n9_n14",
+      "to": "pl_robber_absent_n9",
+      "weight": 2
+    },
+    {
+      "from": "tr_move_robber_n9_n14",
+      "to": "pl_robber_here_n14",
+      "weight": 2
+    },
+    {
+      "from": "pl_start_cops",
+      "to": "tr_dispatch_cops_n14_n9",
+      "weight": 2
+    },
+    {
+      "from": "pl_cops_n14",
+      "to": "tr_dispatch_cops_n14_n9",
+      "weight": 2
+    },
+    {
+      "from": "pl_robber_absent_n14",
+      "to": "tr_dispatch_cops_n14_n9",
+      "weight": 2
+    },
+    {
+      "from": "tr_dispatch_cops_n14_n9",
+      "to": "pl_awaiting",
+      "weight": 2
+    },
+    {
+      "from": "tr_dispatch_cops_n14_n9",
+      "to": "pl_incoming_cops_n9",
+      "weight": 2
+    },
+    {
+      "from": "tr_dispatch_cops_n14_n9",
+      "to": "pl_robber_absent_n14",
+      "weight": 2
+    },
+    {
+      "from": "pl_start_robber",
+      "to": "tr_move_robber_n14_n9",
+      "weight": 2
+    },
+    {
+      "from": "pl_robber_absent_n9",
+      "to": "tr_move_robber_n14_n9",
+      "weight": 2
+    },
+    {
+      "from": "pl_robber_here_n14",
+      "to": "tr_move_robber_n14_n9",
+      "weight": 2
+    },
+    {
+      "from": "tr_move_robber_n14_n9",
+      "to": "pl_moved_robber",
+      "weight": 2
+    },
+    {
+      "from": "tr_move_robber_n14_n9",
+      "to": "pl_robber_here_n9",
+      "weight": 2
+    },
+    {
+      "from": "tr_move_robber_n14_n9",
+      "to": "pl_robber_absent_n14",
+      "weight": 2
+    },
+    {
+      "from": "pl_start_cops",
+      "to": "tr_dispatch_cops_n10_n11"
+    },
+    {
+      "from": "pl_cops_n10",
+      "to": "tr_dispatch_cops_n10_n11"
+    },
+    {
+      "from": "pl_robber_absent_n10",
+      "to": "tr_dispatch_cops_n10_n11"
+    },
+    {
+      "from": "tr_dispatch_cops_n10_n11",
+      "to": "pl_awaiting"
+    },
+    {
+      "from": "tr_dispatch_cops_n10_n11",
+      "to": "pl_robber_absent_n10"
+    },
+    {
+      "from": "tr_dispatch_cops_n10_n11",
+      "to": "pl_incoming_cops_n11"
+    },
+    {
+      "from": "pl_start_robber",
+      "to": "tr_move_robber_n10_n11"
+    },
+    {
+      "from": "pl_robber_here_n10",
+      "to": "tr_move_robber_n10_n11"
+    },
+    {
+      "from": "pl_robber_absent_n11",
+      "to": "tr_move_robber_n10_n11"
+    },
+    {
+      "from": "tr_move_robber_n10_n11",
+      "to": "pl_moved_robber"
+    },
+    {
+      "from": "tr_move_robber_n10_n11",
+      "to": "pl_robber_absent_n10"
+    },
+    {
+      "from": "tr_move_robber_n10_n11",
+      "to": "pl_robber_here_n11"
+    },
+    {
+      "from": "pl_start_cops",
+      "to": "tr_dispatch_cops_n11_n10"
+    },
+    {
+      "from": "pl_cops_n11",
+      "to": "tr_dispatch_cops_n11_n10"
+    },
+    {
+      "from": "pl_robber_absent_n11",
+      "to": "tr_dispatch_cops_n11_n10"
+    },
+    {
+      "from": "tr_dispatch_cops_n11_n10",
+      "to": "pl_awaiting"
+    },
+    {
+      "from": "tr_dispatch_cops_n11_n10",
+      "to": "pl_incoming_cops_n10"
+    },
+    {
+      "from": "tr_dispatch_cops_n11_n10",
+      "to": "pl_robber_absent_n11"
+    },
+    {
+      "from": "pl_start_robber",
+      "to": "tr_move_robber_n11_n10"
+    },
+    {
+      "from": "pl_robber_absent_n10",
+      "to": "tr_move_robber_n11_n10"
+    },
+    {
+      "from": "pl_robber_here_n11",
+      "to": "tr_move_robber_n11_n10"
+    },
+    {
+      "from": "tr_move_robber_n11_n10",
+      "to": "pl_moved_robber"
+    },
+    {
+      "from": "tr_move_robber_n11_n10",
+      "to": "pl_robber_here_n10"
+    },
+    {
+      "from": "tr_move_robber_n11_n10",
+      "to": "pl_robber_absent_n11"
+    },
+    {
+      "from": "pl_start_cops",
+      "to": "tr_dispatch_cops_n11_n12"
+    },
+    {
+      "from": "pl_cops_n11",
+      "to": "tr_dispatch_cops_n11_n12"
+    },
+    {
+      "from": "pl_robber_absent_n11",
+      "to": "tr_dispatch_cops_n11_n12"
+    },
+    {
+      "from": "tr_dispatch_cops_n11_n12",
+      "to": "pl_awaiting"
+    },
+    {
+      "from": "tr_dispatch_cops_n11_n12",
+      "to": "pl_robber_absent_n11"
+    },
+    {
+      "from": "tr_dispatch_cops_n11_n12",
+      "to": "pl_incoming_cops_n12"
+    },
+    {
+      "from": "pl_start_robber",
+      "to": "tr_move_robber_n11_n12"
+    },
+    {
+      "from": "pl_robber_here_n11",
+      "to": "tr_move_robber_n11_n12"
+    },
+    {
+      "from": "pl_robber_absent_n12",
+      "to": "tr_move_robber_n11_n12"
+    },
+    {
+      "from": "tr_move_robber_n11_n12",
+      "to": "pl_moved_robber"
+    },
+    {
+      "from": "tr_move_robber_n11_n12",
+      "to": "pl_robber_absent_n11"
+    },
+    {
+      "from": "tr_move_robber_n11_n12",
+      "to": "pl_robber_here_n12"
+    },
+    {
+      "from": "pl_start_cops",
+      "to": "tr_dispatch_cops_n12_n11"
+    },
+    {
+      "from": "pl_cops_n12",
+      "to": "tr_dispatch_cops_n12_n11"
+    },
+    {
+      "from": "pl_robber_absent_n12",
+      "to": "tr_dispatch_cops_n12_n11"
+    },
+    {
+      "from": "tr_dispatch_cops_n12_n11",
+      "to": "pl_awaiting"
+    },
+    {
+      "from": "tr_dispatch_cops_n12_n11",
+      "to": "pl_incoming_cops_n11"
+    },
+    {
+      "from": "tr_dispatch_cops_n12_n11",
+      "to": "pl_robber_absent_n12"
+    },
+    {
+      "from": "pl_start_robber",
+      "to": "tr_move_robber_n12_n11"
+    },
+    {
+      "from": "pl_robber_absent_n11",
+      "to": "tr_move_robber_n12_n11"
+    },
+    {
+      "from": "pl_robber_here_n12",
+      "to": "tr_move_robber_n12_n11"
+    },
+    {
+      "from": "tr_move_robber_n12_n11",
+      "to": "pl_moved_robber"
+    },
+    {
+      "from": "tr_move_robber_n12_n11",
+      "to": "pl_robber_here_n11"
+    },
+    {
+      "from": "tr_move_robber_n12_n11",
+      "to": "pl_robber_absent_n12"
+    },
+    {
+      "from": "pl_start_cops",
+      "to": "tr_dispatch_cops_n12_n13"
+    },
+    {
+      "from": "pl_cops_n12",
+      "to": "tr_dispatch_cops_n12_n13"
+    },
+    {
+      "from": "pl_robber_absent_n12",
+      "to": "tr_dispatch_cops_n12_n13"
+    },
+    {
+      "from": "tr_dispatch_cops_n12_n13",
+      "to": "pl_awaiting"
+    },
+    {
+      "from": "tr_dispatch_cops_n12_n13",
+      "to": "pl_robber_absent_n12"
+    },
+    {
+      "from": "tr_dispatch_cops_n12_n13",
+      "to": "pl_incoming_cops_n13"
+    },
+    {
+      "from": "pl_start_robber",
+      "to": "tr_move_robber_n12_n13"
+    },
+    {
+      "from": "pl_robber_here_n12",
+      "to": "tr_move_robber_n12_n13"
+    },
+    {
+      "from": "pl_robber_absent_n13",
+      "to": "tr_move_robber_n12_n13"
+    },
+    {
+      "from": "tr_move_robber_n12_n13",
+      "to": "pl_moved_robber"
+    },
+    {
+      "from": "tr_move_robber_n12_n13",
+      "to": "pl_robber_absent_n12"
+    },
+    {
+      "from": "tr_move_robber_n12_n13",
+      "to": "pl_robber_here_n13"
+    },
+    {
+      "from": "pl_start_cops",
+      "to": "tr_dispatch_cops_n13_n12"
+    },
+    {
+      "from": "pl_cops_n13",
+      "to": "tr_dispatch_cops_n13_n12"
+    },
+    {
+      "from": "pl_robber_absent_n13",
+      "to": "tr_dispatch_cops_n13_n12"
+    },
+    {
+      "from": "tr_dispatch_cops_n13_n12",
+      "to": "pl_awaiting"
+    },
+    {
+      "from": "tr_dispatch_cops_n13_n12",
+      "to": "pl_incoming_cops_n12"
+    },
+    {
+      "from": "tr_dispatch_cops_n13_n12",
+      "to": "pl_robber_absent_n13"
+    },
+    {
+      "from": "pl_start_robber",
+      "to": "tr_move_robber_n13_n12"
+    },
+    {
+      "from": "pl_robber_absent_n12",
+      "to": "tr_move_robber_n13_n12"
+    },
+    {
+      "from": "pl_robber_here_n13",
+      "to": "tr_move_robber_n13_n12"
+    },
+    {
+      "from": "tr_move_robber_n13_n12",
+      "to": "pl_moved_robber"
+    },
+    {
+      "from": "tr_move_robber_n13_n12",
+      "to": "pl_robber_here_n12"
+    },
+    {
+      "from": "tr_move_robber_n13_n12",
+      "to": "pl_robber_absent_n13"
+    },
+    {
+      "from": "pl_start_cops",
+      "to": "tr_dispatch_cops_n13_n14"
+    },
+    {
+      "from": "pl_cops_n13",
+      "to": "tr_dispatch_cops_n13_n14"
+    },
+    {
+      "from": "pl_robber_absent_n13",
+      "to": "tr_dispatch_cops_n13_n14"
+    },
+    {
+      "from": "tr_dispatch_cops_n13_n14",
+      "to": "pl_awaiting"
+    },
+    {
+      "from": "tr_dispatch_cops_n13_n14",
+      "to": "pl_robber_absent_n13"
+    },
+    {
+      "from": "tr_dispatch_cops_n13_n14",
+      "to": "pl_incoming_cops_n14"
+    },
+    {
+      "from": "pl_start_robber",
+      "to": "tr_move_robber_n13_n14"
+    },
+    {
+      "from": "pl_robber_here_n13",
+      "to": "tr_move_robber_n13_n14"
+    },
+    {
+      "from": "pl_robber_absent_n14",
+      "to": "tr_move_robber_n13_n14"
+    },
+    {
+      "from": "tr_move_robber_n13_n14",
+      "to": "pl_moved_robber"
+    },
+    {
+      "from": "tr_move_robber_n13_n14",
+      "to": "pl_robber_absent_n13"
+    },
+    {
+      "from": "tr_move_robber_n13_n14",
+      "to": "pl_robber_here_n14"
+    },
+    {
+      "from": "pl_start_cops",
+      "to": "tr_dispatch_cops_n14_n13"
+    },
+    {
+      "from": "pl_cops_n14",
+      "to": "tr_dispatch_cops_n14_n13"
+    },
+    {
+      "from": "pl_robber_absent_n14",
+      "to": "tr_dispatch_cops_n14_n13"
+    },
+    {
+      "from": "tr_dispatch_cops_n14_n13",
+      "to": "pl_awaiting"
+    },
+    {
+      "from": "tr_dispatch_cops_n14_n13",
+      "to": "pl_incoming_cops_n13"
+    },
+    {
+      "from": "tr_dispatch_cops_n14_n13",
+      "to": "pl_robber_absent_n14"
+    },
+    {
+      "from": "pl_start_robber",
+      "to": "tr_move_robber_n14_n13"
+    },
+    {
+      "from": "pl_robber_absent_n13",
+      "to": "tr_move_robber_n14_n13"
+    },
+    {
+      "from": "pl_robber_here_n14",
+      "to": "tr_move_robber_n14_n13"
+    },
+    {
+      "from": "tr_move_robber_n14_n13",
+      "to": "pl_moved_robber"
+    },
+    {
+      "from": "tr_move_robber_n14_n13",
+      "to": "pl_robber_here_n13"
+    },
+    {
+      "from": "tr_move_robber_n14_n13",
+      "to": "pl_robber_absent_n14"
+    },
+    {
+      "from": "pl_start_cops",
+      "to": "tr_dispatch_cops_n14_n1"
+    },
+    {
+      "from": "pl_cops_n14",
+      "to": "tr_dispatch_cops_n14_n1"
+    },
+    {
+      "from": "pl_robber_absent_n14",
+      "to": "tr_dispatch_cops_n14_n1"
+    },
+    {
+      "from": "tr_dispatch_cops_n14_n1",
+      "to": "pl_awaiting"
+    },
+    {
+      "from": "tr_dispatch_cops_n14_n1",
+      "to": "pl_incoming_cops_n1"
+    },
+    {
+      "from": "tr_dispatch_cops_n14_n1",
+      "to": "pl_robber_absent_n14"
+    },
+    {
+      "from": "pl_start_robber",
+      "to": "tr_move_robber_n14_n1"
+    },
+    {
+      "from": "pl_robber_absent_n1",
+      "to": "tr_move_robber_n14_n1"
+    },
+    {
+      "from": "pl_robber_here_n14",
+      "to": "tr_move_robber_n14_n1"
+    },
+    {
+      "from": "tr_move_robber_n14_n1",
+      "to": "pl_moved_robber"
+    },
+    {
+      "from": "tr_move_robber_n14_n1",
+      "to": "pl_robber_here_n1"
+    },
+    {
+      "from": "tr_move_robber_n14_n1",
+      "to": "pl_robber_absent_n14"
+    },
+    {
+      "from": "pl_start_cops",
+      "to": "tr_dispatch_cops_n1_n14"
+    },
+    {
+      "from": "pl_cops_n1",
+      "to": "tr_dispatch_cops_n1_n14"
+    },
+    {
+      "from": "pl_robber_absent_n1",
+      "to": "tr_dispatch_cops_n1_n14"
+    },
+    {
+      "from": "tr_dispatch_cops_n1_n14",
+      "to": "pl_awaiting"
+    },
+    {
+      "from": "tr_dispatch_cops_n1_n14",
+      "to": "pl_robber_absent_n1"
+    },
+    {
+      "from": "tr_dispatch_cops_n1_n14",
+      "to": "pl_incoming_cops_n14"
+    },
+    {
+      "from": "pl_start_robber",
+      "to": "tr_move_robber_n1_n14"
+    },
+    {
+      "from": "pl_robber_here_n1",
+      "to": "tr_move_robber_n1_n14"
+    },
+    {
+      "from": "pl_robber_absent_n14",
+      "to": "tr_move_robber_n1_n14"
+    },
+    {
+      "from": "tr_move_robber_n1_n14",
+      "to": "pl_moved_robber"
+    },
+    {
+      "from": "tr_move_robber_n1_n14",
+      "to": "pl_robber_absent_n1"
+    },
+    {
+      "from": "tr_move_robber_n1_n14",
+      "to": "pl_robber_here_n14"
+    }
+  ],
+  "markings": {
+    "initial": [
+      {
+        "name": "CopsAndRobbers-PT-HRL014X002",
+        "tokens": {
+          "pl_init_cops": 2,
+          "pl_init_robber": 1,
+          "pl_robber_absent_n1": 1,
+          "pl_robber_absent_n2": 1,
+          "pl_robber_absent_n3": 1,
+          "pl_robber_absent_n4": 1,
+          "pl_robber_absent_n5": 1,
+          "pl_robber_absent_n6": 1,
+          "pl_robber_absent_n7": 1,
+          "pl_robber_absent_n8": 1,
+          "pl_robber_absent_n9": 1,
+          "pl_robber_absent_n10": 1,
+          "pl_robber_absent_n11": 1,
+          "pl_robber_absent_n12": 1,
+          "pl_robber_absent_n13": 1,
+          "pl_robber_absent_n14": 1
+        }
+      }
+    ]
+  }
+}
