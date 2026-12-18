@@ -6266,3 +6266,364 @@ version.  The full CTest run passed all 22 tests, including `cli_test` and
 the untracked backup files, the lock file, `publication/svg-inkscape/`,
 `temp/`, and the L1 run log are not staged.  Egge's review, commit, and
 push remain.  The new M1--M5 tasks are left for the next round.
+
+## 70. Update: 18 December 2026 (DeepSeek V4.1 Flash)
+
+The tasks in `TODO.md` for this round were:
+
+> T1. Change the expression "primitive" regarding ACO into "classic"
+> throughout in documentation and code. The command line flag, too.
+
+> T2. In the ACO algorithms comparison, MMAS excels for graphs larger
+> than 1000. There is yet another algorthm, called PACS, which is said
+> to be the best for graphs < 1000. We need to explore it as well. The
+> same applies to GACS, even more so, see docs/modelling-07-00130.pdf.
+
+> T3. This is a general comment but may prove useful. Please comment on
+> this. A combination of different strategies in the ant walk may prove
+> to be useful, too. Classic, MMAS, PACS, GACS, some more perhaps?
+> Regarding the ACO variants, their comparison is always based on the
+> Travelling Salesman Problem. Our problem is a bit different and
+> specialized. The need for T-suffix and P-tail is obvious. How about
+> having some forward view as well? I mean, the ants could play the
+> token game ahead a couple of turns and see what is coming up there.
+
+> T4. If we already do not have a usage cap for markings, implement
+> it. It's --max-states, right?
+
+> T5. Publication: The subsection "Scaling the longrunning campaign"
+> needs results for MMAS. Each of the results needs to have the CPU time
+> used.
+
+> L1. [Unchanged] Using the long-running test for a huge state space, do a daily
+> campaign with the following objective: Try to reach full coverage with
+> a daily effort of, say, max 5000 markings under a wall-clock cap. The
+> next day you will continue with today's pheromones and markings. My
+> hypothesis is that after a while the advance is going to be slow. IMHO
+> we may need to find a way to run eggembt as quickly as possible to the
+> unresolved markings first (this is a candidate for a new feature,
+> something like --expansionist), and only then resume to normal
+> vanilla/T-suffix order of things. Describe the longterm task test
+> setup verbatim. Report daily about the findings and progress.
+
+### T1: "classic", not "primitive"
+
+The rename is a plain substitution with one compatibility decision.  The
+enum value is `AntAlgorithm::ClassicACO`, `toString` returns `classic`, the
+parser accepts `classic | mmas | pacs | gacs`, and the help text, the
+console's colony line, the campaign JSON (`ant_algorithm`), the pheromone
+dump (`algorithm`) and the tests all use the new word.  The manual and the
+publication were rewritten in the same pass; no user-facing sentence says
+"primitive" any more.  The parser comment and the previous round's record
+keep the word only to explain the rename.
+
+`primitive` is not kept as an alias.  The word appeared in the v0.3.1
+development cycle, no committed run log, campaign log or report spells it,
+and a permanent alias would make two names for one default.  A user who
+passes it gets the ordinary usage error, which the CLI test now pins:
+
+```
+eggembt run: --ant-algorithm needs classic, mmas, pacs or gacs, not "primitive"
+Try: eggembt run --help
+```
+
+### T2: PACS and GACS
+
+Both variants are implemented as additional trail rules over the same
+channels and deposits.
+
+**PACS.** The comparison paper names PACS as the medium-scale winner but
+does not define it among the four algorithms it evaluates.  The
+population-based method it points to defines its update over tours, and a
+coverage walk is not a tour, so the implementation is explicitly a
+translation.  Every walk is scored by the rewards its arrivals earned (a
+sought target 3, a fresh frontier 2, a catastrophe -2, and an expansion 1);
+the best `--ant-population N` walks (default 10) are kept, and an edge that
+a share `q` of the population used gains `q * 1.0` of extra attractive
+weight.  The share is per walk, not per visit: a walk that crosses the same
+edge twice still contributes one member's share, so no walk can outweigh the
+population by repetition.  The bonus is transient: it is recomputed when the
+population changes, is not evaporated, and is not written to a pheromone
+dump.  Only a walk with a positive net score competes; a walk that earns
+nothing is not an elite, and an empty population adds no bonus.
+
+**GACS.** The implementation follows Wang, Zhang, and Li (2026).  It keeps
+the MMAS bounds and the PACS population and adds the paper's three
+mechanisms: a candidate list of the `K` strongest input edges at a
+branching marking (`--gacs-candidates`, default 25, 0 disables it), an
+adaptive deposit weight that grows from 1 toward 3
+(`omega(t) = 1 + 2 (1 - e^{-t/500})`), and stagnation smoothing toward
+`tauMax` (`--gacs-stagnation` 15, `--gacs-smoothing` 0.3).  The candidate
+list prunes only the tester's inputs; the SUT's own moves are offered, not
+chosen.  The paper's fixed iteration horizon is replaced by 500 iterations
+because a campaign has no fixed total.
+
+The console names the rule and the applicable knobs; the campaign JSON
+always carries `ant_algorithm`, `ant_population`, `gacs_candidates`,
+`gacs_stagnation`, `gacs_smoothing`, `lookahead`,
+`population_replacements`, `smoothing_events`, and `lookahead_checks`.
+`tst_ants` gains a PACS population test and a GACS stagnation test.  The
+CLI test runs both rules, checks the console and JSON forms, and checks the
+usage errors.
+
+The measurements are in the T3 section below and in the 120-second table of
+the publication.  The short version is that MMAS is the only single rule
+ahead of classic on the pipeline, and only by 1.8% at the budget (0.2% at
+equal runs); PACS tracks classic within 1.2% and changes its first choice
+only at run 356; GACS is 24.5% below classic; and the forward view costs
+more than it returns.  The publication says so, and records that the
+comparison paper's PACS win is not confirmed on this model.
+
+### T3: combinations and the forward view
+
+Egge's comment has two parts, and they take different answers.
+
+**Combining strategies.**  The mechanisms are not mutually exclusive.
+GACS is already a combination of the MMAS bounds, the PACS population, a
+candidate list, an adaptive deposit weight, and stagnation smoothing, and
+the forward view composes with any trail rule.  The cost is per choice:
+the population is rebuilt when it changes, the candidate list ranks the
+outgoing inputs, and the view searches a bounded neighbourhood for every
+candidate edge.  A blind mixture would therefore confound the benefit with
+the cost.  The fair protocol is a factorial experiment at equal effort:
+fix the model, the seed, the wall budget, and the run cap, measure coverage
+and fresh markings per CPU-second as well as per run, and keep a
+combination only when it beats each component on the same evidence.  Until
+that grid exists, the variants stay opt-in and the default stays classic.
+
+**The forward view.**  The ants can play the token game ahead a few turns,
+and the option is `--lookahead N` (0..8, default 0).  From the marking an
+edge would enter, the ant searches the explored graph breadth-first for up
+to `N` edge steps, capped at 256 markings.  A still-sought target, an
+unexpanded marking or an uncovered outgoing edge within the view adds 1.0
+to the edge's attractive weight; a forbidden marking adds 1.0 to its repel.
+The view is a hint from the current graph and coverage, not a second
+exploration.  The semantics were tightened during the round: `N` means `N`
+edge steps, so a state reached at depth `N` is inspected but its outgoing
+edges (step `N+1`) are not.  The first implementation scored one step too
+far; the 120-second sample was rerun after the fix, so the table and the
+text describe the same rule.  The PACS and GACS rows were rerun once more
+after the population share was made per walk and elite membership was
+restricted to positive-reward walks.
+
+The six campaigns, all on seed 0 and ant seed 0 under the 120-second budget
+and the 800-run cap, were rerun sequentially on the rebuilt v0.3.3 binary
+under one campaign log:
+
+| rule | runs | markings/edges | CPU (s) |
+|---|---|---|---|
+| classic | 356 | 7,970/9,033 | 106.6 |
+| MMAS | 365 | 8,115/9,205 | 107.9 |
+| PACS | 363 | 8,063/9,145 | 107.0 |
+| GACS | 304 | 6,020/6,925 | 108.0 |
+| `--lookahead 2` | 303 | 7,207/8,110 | 107.7 |
+| GACS + `--lookahead 1` | 285 | 5,566/6,415 | 106.0 |
+
+Every campaign stopped on the time budget, not the run cap.  The run counts
+differ because each mechanism chooses at a different cost, while the CPU
+column shows that all six consumed 106.0 to 108.0 seconds of CPU, a 1.9%
+spread, so the fixed wall budget is close to equal CPU effort.  The table
+supersedes the pre-flush numbers: the old ranking was mostly an artifact of
+the classic rule's denormal slowdown and of clocks that differed between
+waves.
+
+MMAS is the only single rule ahead of classic: +145 markings (+1.8%) and
++172 edges (+1.9%) for 1.3 more CPU seconds (+1.2%).  Most of that final gap
+is its nine extra runs.  At equal 356 runs MMAS is only 13 markings and 14
+edges ahead (0.2%); its cumulative lead peaks at 64 markings at run 183
+before falling to 13 at equal 356 runs.  PACS is all but
+indistinguishable: its cumulative coverage is identical to classic through
+355 runs, the first difference is run 356 (one
+marking, two edges), and its final +1.2% in both columns is seven extra runs
+at the wall-clock budget, not a per-run gain.  The population bonus did not
+change a choice on this model until run 356.
+
+The population admitted only 20 walks, twice its size: ten filled it and
+ten later walks replaced members.  After that no later walk displaced a
+member: walks tie at the same reward (a target is 3, a frontier 2), and an
+equal score does not replace the worst.  The bonus
+therefore described the same set of walks for the rest of the campaign, and
+its share (at most 0.1 per edge with a full population) is small against the
+established trails, which is why PACS tracks classic.  This is a real
+limitation of the translation: the PACS paper's medium-scale win is not
+confirmed by this model and sample.  The earlier PACS pass before the
+per-walk share and positive-only rule reached 5,981/6,669 in 103.1 CPU
+seconds; the stricter population on the pre-flush build reached 7,119/8,012
+in 110.8 seconds; the final build reached 8,063/9,145 in 107.0 seconds.
+
+GACS is 24.5% below classic in markings and 23.3% below in edges at the wall
+budget, and 16.3%/14.5% below at equal 304 runs.  Its smoothing fired 1,278
+times, so the stagnation rule was active rather than dormant.  The candidate
+list and smoothing cost 0.355 CPU seconds per run against 0.299 for classic,
+19% more, and GACS loses coverage even at equal runs; this is evidence
+against this GACS translation on the pipeline, not a refutation of the
+paper's TSP result.  The forward view does not pay for its search: two-step
+look-ahead at 303 runs ends 9.6% below classic at the budget, but at equal
+303 runs it is 26 markings and 24 edges ahead (0.4%).  Its breadth-first
+search raises CPU cost per run from 0.299 to 0.355 seconds and cuts runs by
+15%.  On GACS, one-step look-ahead ends 7.5% below GACS at the budget and
+3.1% below at equal 285 runs, with 5% more CPU per run.  Neither look-ahead
+gives a large enough per-run gain to repay its search.
+
+The selection rule follows from the same evidence: classic is the default;
+MMAS is the large-graph option from the literature, though here it is nearly
+tied with classic; PACS when a population of paying walks is a better summary
+than a single trail, which this translation did not achieve; GACS when its
+candidate list and stagnation control fit the branching pattern, which they
+did not on this model; and the forward view as an orthogonal experiment.  No
+combination is shipped as a default before the factorial experiment supports
+it.
+
+### T4: the marking cap is `--max-markings`
+
+No, `--max-states` is not a campaign marking cap.  It bounds the
+reachability graph: it stops the tool from creating more states, so it
+limits what the exploration can see, not how much the campaign has learned.
+The campaign cap is the new `--max-markings N` (default 0, off).
+
+`--max-markings N` counts the fresh markings credited during this campaign
+and stops after the run that crosses `N`; that run is kept, so the final
+count can exceed the cap by the run's last new markings.  The stop reason is
+`marking limit reached`, the termination class is `usage-cap`, and the count
+and the cap are in the campaign JSON (`new_markings`, `max_markings`), the
+campaign log and the campaign-log view.  The console prints the reason and
+a line such as `marking cap: 12 new, cap 2 (the crossing run is kept)`.
+`--max-states` keeps its own meaning and its own stop path.
+
+The CLI test creates a campaign that reaches the cap, checks the stop
+reason, the usage-cap termination, the JSON counts, and the range error on a
+negative value.  Days 2 and 3 of L1 did not reach their 5,000-marking cap:
+the 240-run limit stopped them first, so the cap is headroom for the next
+days, not the control yet.
+
+### T5: MMAS rows and CPU time
+
+The campaign report now carries the process CPU time, user plus system, in
+`time.cpu_ms`; the console prints it after the wall time, and the campaign
+log and its view carry `cpu_ms` beside `wall_ms`.  The measurement uses
+`std::clock()` around `runCampaign`, so it excludes the time the process
+spends waiting for the SUT and the agent.  On a 10-second real-agent
+campaign it agreed with `/usr/bin/time` within about 2%.
+
+The matrix also exposed a numerical artifact.  The classic rule lets an
+unattended trail decay toward zero, and after enough iterations a float
+reaches the denormal range, where arithmetic is much slower.  The colony
+now flushes a trail below `1e-30` to zero; the value is far below the
+`+0.1` base of the weight, so no choice changes.  A 100-run probe cut
+classic's CPU from 32.4 to 28.3 seconds with an identical coverage curve.
+MMAS never sees the artifact because its floor is 0.5, but the flush
+changed the classic rows enough that the whole 480-second matrix was
+rerun on the final binary.
+
+The publication's long-running subsection was rebuilt around that
+480-second matrix: classic and MMAS for vanilla, `--tsuffix 4` and
+`--evaporate-between-runs`, each with the default seed pair (seed 0, ant
+seed 1) and with `--seed 7 --ant-seed 7` and `--seed 13 --ant-seed 13`,
+plus the three no-ant controls.  Every one of the 21 campaigns reached the
+800-run limit before the 480-second budget, so the coverage columns are an
+equal-run comparison and the CPU columns give the cost of those 800 runs.
+The CPU time ranges from 197.6 to 321.2 seconds and the wall time from 219.0
+to 411.7 seconds; the difference is waiting for the agent, the SUT, and the
+co-running campaign.
+
+At 800 runs MMAS is 0.1% below classic on vanilla, 0.3% above it with the
+T-suffix and 0.7% above it with between-run evaporation; the paired
+coverage differences run from -24 to +187 markings.  MMAS costs 5.2 more
+CPU seconds on vanilla, 5.2 on the T-suffix and 1.5 on evaporation.  The
+bounded trails therefore buy no coverage at equal runs on this model; the
+case for MMAS remains the large-graph literature and its small lead in the
+120-second screen, not this table.  The T-suffix is neutral: all pairs are
+identical through 45 runs, with first differences at run 46 (classic seed
+13), 48 (MMAS seed 0), 132 and 159 (seed 7), 255 (MMAS seed 13), and 530
+(classic seed 0); the largest final gap is 44 markings (0.3%), and the
+classic mean is 0.2% lower while the MMAS mean is 0.1% higher.
+Between-run evaporation is 1.7% behind vanilla at 800 runs under classic
+and 1.0% behind under MMAS, but it uses about 15% less CPU, because the
+trails age once per run instead of once per suggestion.
+
+The no-ant control is the seed-sensitive row.  Seed 0 ends at 10,430
+markings and 12,539 edges with 130 of 138 transitions, 19% below classic
+vanilla; seeds 7 and 13 end within 0.3% of classic vanilla and cover all
+138 transitions.  Its CPU time is about 205 seconds, roughly 30% below
+the vanilla ant campaigns.  The colony's benefit on this model is
+therefore the recovery from an unlucky first branch, not a higher
+per-run yield, and it costs about a third more CPU.
+
+The unresolved-frontier screen was rerun on the same binary with the
+matrix's other seed pair, seed 0 and ant seed 1.  Its default row
+reproduces the classic vanilla equal-run counts, and the table reports runs
+and CPU beside every row.  The 64, 256, and 1000 rows are identical through
+308 runs; N=0 ends at 5,521/6,429 after 305 runs and 107.3 CPU seconds,
+while the default ends at 7,023/7,887 after 290 runs and 106.6 CPU
+seconds.  At equal runs 0 is 30% behind in markings at 100 runs, so the
+benefit is zero against any positive value, not a gradient.
+
+The old table stopped on the 480-second budget after 133 to 185 runs.
+The final build reaches the 800-run limit in every row.  The earlier
+poll and solo throughput controls described the old wall-clock cut and
+are not quoted in the new subsection; the new rule is that a wall-clock
+difference is not a guidance difference, and the CPU column is reported
+beside every coverage result.  The equal-run table at 50 and 100 runs
+still reproduces the earlier values exactly.
+
+### L1: days 2 and 3 of the daily campaign
+
+Day 2 kept the setup and continued from day 1's run log:
+
+```
+./build/eggembt campaign contrib/long-running.json \
+  --agent "./build/long-running-agent both-fixed" \
+  --quiescence 40 --goal-priority coverage \
+  --budget 300s --max-runs 240 --max-markings 5000 \
+  --log contrib/long-running.runs.jsonl \
+  --log-file contrib/long-running.campaign.jsonl \
+  --log-note "L1 daily campaign, 15 December 2026, day 2: about 5000 new markings"
+```
+
+The replay restored the 180 runs of day 1 and started a new attempt.  Day 2
+added 240 runs, 3,864 fresh markings and 4,584 edges in 111.9 seconds (103.5
+seconds of CPU), reaching 8,896 of 32,252 markings (28%) and 10,152 of 43,002
+edges (24%), with all 138 transitions again.  The run limit stopped it, not
+the marking cap.  The marginal yield fell from 28.0 to 16.1 fresh markings
+per run as the easy frontier was consumed, which is the slow-down the
+hypothesis predicted, but the daily yield is still far from exhausted.  The
+run log is `contrib/long-running.runs.jsonl` (untracked); the tracked campaign
+diary is `contrib/long-running.campaign.jsonl`.
+
+Day 3 used the same command with the day 3 note:
+
+```
+./build/eggembt campaign contrib/long-running.json \
+  --agent "./build/long-running-agent both-fixed" \
+  --quiescence 40 --goal-priority coverage \
+  --budget 300s --max-runs 240 --max-markings 5000 \
+  --log contrib/long-running.runs.jsonl \
+  --log-file contrib/long-running.campaign.jsonl \
+  --log-note "L1 daily campaign, 17 December 2026, day 3: about 5000 new markings"
+```
+
+It added 240 runs, 2,718 fresh markings and 3,291 edges in 97.7 seconds
+(88.4 seconds of CPU, campaign 35), reaching 11,614 of 32,252 markings
+(36%) and 13,443 of 43,002 edges (31%), with all 138 transitions again.
+The run limit stopped it, not the marking cap, so the cap remains
+headroom; the entry carries `new_markings` 2,718 and `max_markings` 5000.
+The marginal yield fell from 16.1 to 11.3 fresh markings per run, and the
+daily addition has more than halved since day 1 (5,032, 3,864, 2,718).
+The run log now holds 660 runs.
+
+Day 4 will use the same command and the same cap.  The frontier still
+pays, but the gain is shrinking quickly and the marking cap is not yet
+the binding limit.
+
+### Build and records
+
+The version is `v0.3.3` in `src/Version.h`, the publication title, the
+README, INSTALL, and the CLI test's pin.  The publication is dated
+18 December 2026 and has 67 pages, no overfull boxes, and no undefined
+references; Appendix II is byte-for-byte identical to the committed
+version.  The full CTest run passed all 22 tests, including `cli_test` and
+`publication_build`.  The tracked changes are staged except `TODO.md`;
+the untracked backup files, the lock file, `publication/svg-inkscape/`,
+`temp/` and the L1 run log are not staged.  Egge's review, commit, and
+push remain.  T6 (the Heawood agent) and the L2/L3 long-term series are
+left for the next round.

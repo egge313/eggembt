@@ -1485,6 +1485,84 @@ static void testPairLayerSteersTheSuggester()
     tr.endRun(RunOutcome::Completed);
 }
 
+// DeepSeek V4.1 Flash (T2, v0.3.3): PACS keeps elite walks and GACS keeps
+// the MMAS bounds plus its stagnation smoothing. The tests use the chain so
+// the target and the frontier are both reachable and the population has
+// something to remember.
+static void testPacsKeepsEliteWalks()
+{
+    // A chain that ends in an intentional target: every completed walk earns
+    // the target reward, so the population has something to keep.
+    NetBuilder b;
+    std::vector<PlaceIndex> p;
+    for (int i = 0; i < 8; ++i)
+        p.push_back(b.place("p" + std::to_string(i)));
+    for (int i = 0; i < 7; ++i) {
+        const auto t = b.transition("t" + std::to_string(i), TransitionKind::Controllable,
+                                    "t" + std::to_string(i));
+        b.input(p[static_cast<std::size_t>(i)], t)
+            .output(t, p[static_cast<std::size_t>(i) + 1]);
+    }
+    b.initial("start", {{p[0], 1}});
+    b.targetMarking("done", {{p[7], 1}}, MatchMode::Exact, true);
+    const Net net = b.build();
+    ReachabilityGraph rg(net);
+    const StateId start = rg.addInitial(0);
+    CoverageDb db(rg);
+    AntConfig cfg;
+    cfg.algorithm = AntAlgorithm::PACS;
+    cfg.pacsPopulation = 4;
+    cfg.seed = 9;
+    AntColony colony(rg, db, cfg);
+    CHECK(colony.algorithm() == AntAlgorithm::PACS);
+    for (int i = 0; i < 40; ++i)
+        colony.iterate({start});
+    CHECK(colony.stats().ants == 40 * cfg.antsPerIteration);
+    CHECK(colony.stats().populationReplacements > 0);  // walks were remembered
+}
+
+static void testGacsSmoothsAfterStagnation()
+{
+    const Net net = makeChain(false);
+    ReachabilityGraph rg(net);
+    rg.addInitial(0);
+    rg.exploreAll();
+    CoverageDb db(rg);
+    AntConfig cfg;
+    cfg.algorithm = AntAlgorithm::GACS;
+    cfg.antsPerIteration = 0;
+    cfg.tauMax = 10.0;
+    cfg.mmasTauMinRatio = 0.1;
+    cfg.evaporationAttract = 0.5;
+    cfg.gacsStagnation = 1;
+    cfg.gacsSmoothing = 0.5;
+    AntColony colony(rg, db, cfg);
+    CHECK(colony.algorithm() == AntAlgorithm::GACS);
+    CHECK(boundedTrail(colony.algorithm()));
+    for (EdgeId e = 0; e < rg.numEdges(); ++e)
+        CHECK(near(colony.attract(e), 10.0));  // GACS inherits the optimistic start
+    colony.age();
+    CHECK(near(colony.attract(0), 5.0));
+    colony.iterate({});  // no walk, no improvement: the stagnation rule fires
+    CHECK(colony.stats().smoothingEvents == 1);
+    CHECK(near(colony.attract(0), 6.25));  // 2.5 + 0.5 * (10 - 2.5)
+}
+
+static void testLookaheadCountsFrontierChecks()
+{
+    const Net net = testmodels::makeElevatorNet();
+    ReachabilityGraph rg(net);
+    const StateId start = rg.addInitial(0);
+    CoverageDb db(rg);
+    AntConfig cfg;
+    cfg.lookaheadSteps = 2;
+    cfg.seed = 3;
+    AntColony colony(rg, db, cfg);
+    for (int i = 0; i < 5; ++i)
+        colony.iterate({start});
+    CHECK(colony.stats().lookaheadChecks > 0);
+}
+
 // ---------------------------------------------------------------------------
 
 int main()
@@ -1524,6 +1602,9 @@ int main()
         {"pairWeightRidesOnTheEdgeWeight", testPairWeightRidesOnTheEdgeWeight},  // GLM-5.3-Flash
         {"pairLayerSteersTheSuggester", testPairLayerSteersTheSuggester},  // GLM-5.3-Flash
         {"pairEntriesAreReadableAndSorted", testPairEntriesAreReadableAndSorted},  // DeepSeek V4.1 Flash
+        {"pacsKeepsEliteWalks", testPacsKeepsEliteWalks},  // DeepSeek V4.1 Flash
+        {"gacsSmoothsAfterStagnation", testGacsSmoothsAfterStagnation},  // DeepSeek V4.1 Flash
+        {"lookaheadCountsFrontierChecks", testLookaheadCountsFrontierChecks},  // DeepSeek V4.1 Flash
     };
     for (const auto &t : tests) {
         const int before = g_failures;

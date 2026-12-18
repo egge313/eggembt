@@ -887,7 +887,7 @@ void printTime(const Console &con, const CampaignReport &report, bool campaign)
     con.out << "\n" << con.bold("Time") << "  ";
     if (campaign)
         con.out << "campaign " << formatMillis(wall) << ", mean run " << formatMillis(meanRun)
-                << " (longest " << formatMillis(longest) << ")";
+                << " (longest " << formatMillis(longest) << "), CPU " << formatMillis(report.cpuMs);
     else
         con.out << "run " << formatMillis(meanRun);
     con.out << ", " << rateS << " events/s\n";
@@ -1425,10 +1425,16 @@ JsonValue campaignJson(const Net &net, const Session &session, const CampaignRep
         const double wall = report.wallMs;
         JsonValue time = JsonValue::object();
         time.set("wall_ms", JsonValue::number(wall));
+        // DeepSeek V4.1 Flash (T5, v0.3.3): process CPU time, user + system.
+        time.set("cpu_ms", JsonValue::number(report.cpuMs));
         time.set("mean_run_ms", JsonValue::number(meanRun));
         time.set("events_per_s", JsonValue::number(wall > 0.0 ? static_cast<double>(events) * 1000.0 / wall : 0.0));
         o.set("time", time);
     }
+    // DeepSeek V4.1 Flash (T4, v0.3.3): the campaign's marking cap and the
+    // fresh markings it counted. Always emitted, so the schema is stable.
+    o.set("new_markings", JsonValue::number(static_cast<double>(report.newMarkings)));
+    o.set("max_markings", JsonValue::number(static_cast<double>(report.markingLimit)));
 
     // GLM-5.3-Flash: how much the runs of this session overlap (pairwise
     // Jaccard indices over transitions/states/edges, and their means).
@@ -1453,6 +1459,15 @@ JsonValue campaignJson(const Net &net, const Session &session, const CampaignRep
     // schema does not depend on the option.
     o.set("ant_algorithm", JsonValue::string(toString(cfg.ants.algorithm)));
     o.set("mmas_tau_min_ratio", JsonValue::number(cfg.ants.mmasTauMinRatio));
+    // DeepSeek V4.1 Flash (T2/T3, v0.3.3): the variant's knobs and activity.
+    o.set("ant_population", JsonValue::number(static_cast<double>(cfg.ants.pacsPopulation)));
+    o.set("gacs_candidates", JsonValue::number(static_cast<double>(cfg.ants.gacsCandidates)));
+    o.set("gacs_stagnation", JsonValue::number(static_cast<double>(cfg.ants.gacsStagnation)));
+    o.set("gacs_smoothing", JsonValue::number(cfg.ants.gacsSmoothing));
+    o.set("lookahead", JsonValue::number(static_cast<double>(cfg.ants.lookaheadSteps)));
+    o.set("population_replacements", JsonValue::number(static_cast<double>(ants.populationReplacements)));
+    o.set("smoothing_events", JsonValue::number(static_cast<double>(ants.smoothingEvents)));
+    o.set("lookahead_checks", JsonValue::number(static_cast<double>(ants.lookaheadChecks)));
     o.set("deadlock_policy", JsonValue::string(toString(cfg.targets.deadlock)));
     o.set("livelock_policy", JsonValue::string(toString(cfg.targets.livelock)));
     // DeepSeek V4.1 Flash: the suggester's reaction to a satisfied target
@@ -1775,7 +1790,7 @@ JsonValue pheromoneJson(const Net &net, const Session &session)
     o.set("tsuffix", JsonValue::number(static_cast<double>(ants.tsuffixLength())));
     o.set("ptail", JsonValue::number(static_cast<double>(ants.ptailLength())));
     o.set("tau_max", JsonValue::number(ants.tauMax()));
-    o.set("tau_min", JsonValue::number(ants.algorithm() == AntAlgorithm::MMAS ? ants.tauMin() : 0.0));
+    o.set("tau_min", JsonValue::number(boundedTrail(ants.algorithm()) ? ants.tauMin() : 0.0));
     o.set("iterations", JsonValue::number(static_cast<double>(ants.stats().iterations)));
     o.set("ant_walks", JsonValue::number(static_cast<double>(ants.stats().ants)));
 

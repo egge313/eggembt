@@ -86,23 +86,46 @@
 namespace pn {
 
 // CoPilot (finished by DeepSeek V4.1 Flash): the colony's trail rule. The
-// primitive rule is the historical one: both channels start at zero and only
+// classic rule is the historical one: both channels start at zero and only
 // deposits raise them. MMAS adds Max-Min Ant System's optimistic start and
 // bounds to the attractive channel: every edge starts at tauMax, evaporation
 // never takes it below tauMin = mmasTauMinRatio * tauMax, and deposits clamp
-// to [tauMin, tauMax]. The repellent channel keeps its historical [0, tauMax]
-// range, because its floor is zero by meaning: an edge that taught nothing
-// bad must stay unrepellent. The sparse (marking, T-suffix) pair store keeps
-// its own [0, tauMax] rule as well; a tauMin floor there would retain every
-// pair ever deposited and make the store grow without bound.
+// to [tauMin, tauMax]. PACS adds a population of elite walks whose edges
+// compete with the learned channels. GACS adds the MMAS bounds to PACS's
+// candidate-list choice, an adaptive deposit weight, and stagnation
+// smoothing. The repellent channel keeps its historical [0, tauMax] range,
+// because its floor is zero by meaning: an edge that taught nothing bad must
+// stay unrepellent. The sparse (marking, T-suffix) pair store keeps its own
+// [0, tauMax] rule as well; a tauMin floor there would retain every pair ever
+// deposited and make the store grow without bound.
 enum class AntAlgorithm {
-    PrimitiveACO,
-    MMAS
+    ClassicACO,
+    MMAS,
+    PACS,
+    GACS
 };
 
 inline const char *toString(AntAlgorithm algorithm)
 {
-    return algorithm == AntAlgorithm::MMAS ? "mmas" : "primitive";
+    switch (algorithm) {
+    case AntAlgorithm::MMAS:
+        return "mmas";
+    case AntAlgorithm::PACS:
+        return "pacs";
+    case AntAlgorithm::GACS:
+        return "gacs";
+    case AntAlgorithm::ClassicACO:
+        break;
+    }
+    return "classic";
+}
+
+// The bounded rules keep the attractive channel in [tauMin, tauMax]. PACS is
+// deliberately outside this set: its population is an extra signal over the
+// same classic channels, not a bounded trail.
+inline bool boundedTrail(AntAlgorithm algorithm)
+{
+    return algorithm == AntAlgorithm::MMAS || algorithm == AntAlgorithm::GACS;
 }
 
 struct AntConfig {
@@ -111,16 +134,47 @@ struct AntConfig {
     std::size_t maxSteps = 40;           // steps an ant may take
     std::size_t expansionBudget = 200;   // states the ants may expand per iteration
 
-    // CoPilot: the original colony is the primitive ACO (the default): both
+    // CoPilot: the original colony is the classic ACO (the default): both
     // channels start at zero and are learned by deposits and evaporation.
     // MMAS is the bounded variant described above the enum.
-    AntAlgorithm algorithm = AntAlgorithm::PrimitiveACO;
+    AntAlgorithm algorithm = AntAlgorithm::ClassicACO;
     double mmasTauMinRatio = 0.05;
     double tauMin() const
     {
         const double ratio = std::clamp(mmasTauMinRatio, 0.0, 1.0);
         return tauMax * ratio;
     }
+
+    // DeepSeek V4.1 Flash (T2, v0.3.3): PACS keeps a small population of the
+    // best ant walks seen so far. An edge that occurs in the population gains
+    // up to pacsAttraction of extra attractive weight (scaled by its frequency
+    // in the population), so a route that repeatedly pays is preferred without
+    // waiting for the edge channels to evaporate into the same shape.
+    std::size_t pacsPopulation = 10;
+    double pacsAttraction = 1.0;
+
+    // DeepSeek V4.1 Flash (T2, v0.3.3): GACS, after Wang, Zhang and Li (2026).
+    // The candidate list keeps the K strongest input edges at a branching
+    // marking (0 disables it); the adaptive weight scales ant deposits from
+    // omegaMin toward omegaMax as iterations accumulate; and a stagnation run
+    // of gacsStagnation iterations smooths the attractive channel toward
+    // tauMax by gacsSmoothing. The paper's default K is 25, its stagnation
+    // threshold 15, its smoothing 0.3, and its weight range [1, 3].
+    std::size_t gacsCandidates = 25;
+    std::size_t gacsStagnation = 15;
+    double gacsSmoothing = 0.3;
+    double gacsOmegaMin = 1.0;
+    double gacsOmegaMax = 3.0;
+    std::size_t gacsOmegaHorizon = 500;
+
+    // DeepSeek V4.1 Flash (T3, v0.3.3): the forward view. With N > 0 an ant
+    // looks N steps into the model from the state an edge would enter. A
+    // frontier or still-sought target within those steps adds
+    // lookaheadAttraction to the edge's weight; a forbidden state adds
+    // lookaheadRepulsion to its repel. 0 switches the view off.
+    std::size_t lookaheadSteps = 0;
+    double lookaheadAttraction = 1.0;
+    double lookaheadRepulsion = 1.0;
 
     unsigned backpropDepth = 5;          // previous RG nodes marked per event; never below 5
     double depthDecay = 0.7;             // pheromone factor per step of distance
@@ -240,6 +294,11 @@ struct AntStats {
     std::uint64_t foundTarget = 0;
     std::uint64_t foundUnexplored = 0;
     std::uint64_t exhausted = 0;         // ran out of steps, expansion budget or edges
+    // DeepSeek V4.1 Flash (T2, v0.3.3): PACS and GACS activity, so a campaign
+    // can say whether the variant actually did anything on this model.
+    std::uint64_t populationReplacements = 0;
+    std::uint64_t smoothingEvents = 0;
+    std::uint64_t lookaheadChecks = 0;
 };
 
 class AntColony {
@@ -280,7 +339,7 @@ public:
 
     // CoPilot: the trail rule this colony was built with, for the console and
     // JSON views. tauMin() is the MMAS floor; it is meaningless under the
-    // primitive rule, where the attract channel may reach zero.
+    // classic rule, where the attract channel may reach zero.
     AntAlgorithm algorithm() const { return cfg_.algorithm; }
     double tauMin() const { return cfg_.tauMin(); }
 
@@ -371,6 +430,13 @@ public:
     const AntConfig &config() const { return cfg_; }
 
 private:
+    // DeepSeek V4.1 Flash (T2, v0.3.3): one elite PACS walk. The score is the
+    // sum of the arrival rewards the walk earned; the path is the sequence of
+    // edges, not markings, because the population bonus is per edge.
+    struct EliteWalk {
+        std::vector<EdgeId> edges;
+        double score = 0.0;
+    };
     // GLM-5.3-Flash: one (marking, T-suffix) pair (doku section 16). The key
     // carries the whole raw element array; entries at or beyond the configured
     // length stay kTraceSeed, so the key is determined by the length alone.
@@ -420,11 +486,21 @@ private:
     void ensure();
     void refreshOffTargetRegionIfGrown();  // GLM-5.3-Flash: doku section 12 item 5
     void runAnt(StateId start);
-    bool arrive(StateId s);
+    bool arrive(StateId s, double *reward = nullptr);
     EdgeId choose(StateId at, const TraceCascade &trace);
     double weight(EdgeId e, double extraAttract, double extraRepel) const;
     std::uint32_t edgeStepHash(EdgeId e) const;
     double uniform01();
+
+    // DeepSeek V4.1 Flash (T2, v0.3.3): PACS population management, the GACS
+    // adaptive weight and stagnation rule, and the T3 forward view.
+    double populationBonus(EdgeId e) const;
+    void considerElite(const std::vector<EdgeId> &edges, double score);
+    void rebuildPopulationBonus();
+    double adaptiveOmega() const;
+    void maybeSmoothForStagnation();
+    double choiceWeight(EdgeId e, const TraceCascade &trace);
+    void forwardView(StateId start, bool &good, bool &bad);
 
     ReachabilityGraph &rg_;
     const CoverageDb &db_;
@@ -447,6 +523,18 @@ private:
     std::unordered_map<PairKey, PairPheromone, PairKeyHash> pairs_;  // GLM-5.3-Flash
     std::vector<std::uint32_t> stepHashes_;  // GLM-5.3-Flash: per transition, see ensure()
     AntStats stats_;
+
+    // DeepSeek V4.1 Flash (T2, v0.3.3): PACS and GACS state.
+    std::vector<EliteWalk> population_;
+    std::vector<float> populationBonus_;
+    double iterationScore_ = 0.0;
+    double bestIterationScore_ = 0.0;
+    std::size_t stagnantIterations_ = 0;
+    // DeepSeek V4.1 Flash (T3, v0.3.3): a per-call visited set for the
+    // bounded forward view, stamped by lookEpoch_ instead of cleared.
+    std::vector<std::uint32_t> lookSeen_;
+    std::uint32_t lookEpoch_ = 0;
+    std::vector<StateId> lookQueue_;
 };
 
 }  // namespace pn

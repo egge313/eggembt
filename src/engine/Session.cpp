@@ -9,6 +9,7 @@
 #include <chrono>
 #include <csignal>
 #include <cstring>
+#include <ctime>
 #include <optional>
 #include <poll.h>
 
@@ -1689,9 +1690,11 @@ CampaignReport Session::runCampaign(ISutPlugin &plugin)
     using Clock = std::chrono::steady_clock;
     CampaignReport report;
     const Clock::time_point startedAt = Clock::now();  // GLM-5.3-Flash: campaign wall time
+    const std::clock_t cpuStartedAt = std::clock();    // DeepSeek V4.1 Flash (T5): process CPU time
     if (cfg_.analyzeModel && !analyzed_)
         analyzeModel();
     report.warnings = warnings_;
+    report.markingLimit = cfg_.maxMarkings;
 
     // DeepSeek V4.1 Flash: the wall-clock budget spans the whole campaign, not
     // each run (doku section 27).
@@ -1738,6 +1741,14 @@ CampaignReport Session::runCampaign(ISutPlugin &plugin)
             report.stopReason = "the good target marking '" + r.goodTarget + "' was reached";
             break;
         }
+        // DeepSeek V4.1 Flash (T4, v0.3.3): the marking cap counts the fresh
+        // markings this campaign credited. --max-states bounds the explored
+        // graph; this option bounds the campaign's learning.
+        report.newMarkings += r.newStates;
+        if (cfg_.maxMarkings > 0 && report.newMarkings >= cfg_.maxMarkings) {
+            report.stopReason = "marking limit reached";
+            break;
+        }
     }
     deadline_.reset();  // DeepSeek V4.1 Flash: the budget belongs to this campaign
     if (report.stopReason.empty())
@@ -1750,13 +1761,16 @@ CampaignReport Session::runCampaign(ISutPlugin &plugin)
             report.stopReason = "run limit reached; rare transitions still unseen";
         else if (report.stopReason == "time budget reached")
             report.stopReason = "time budget reached; rare transitions still unseen";
+        else if (report.stopReason == "marking limit reached")
+            report.stopReason = "marking limit reached; rare transitions still unseen";
     }
     // DeepSeek V4.1 Flash: the termination class (v0.2.8, TODO.md item 11).
-    // A run/time limit is a usage cap by definition. A truncated graph is the
-    // third cap: the campaign can be "complete" over what it explored while
-    // the state limit made the exploration smaller than the model.
+    // A run/time/marking limit is a usage cap by definition. A truncated graph
+    // is the third cap: the campaign can be "complete" over what it explored
+    // while the state limit made the exploration smaller than the model.
     if (report.stopReason.rfind("run limit reached", 0) == 0
-        || report.stopReason.rfind("time budget reached", 0) == 0) {
+        || report.stopReason.rfind("time budget reached", 0) == 0
+        || report.stopReason.rfind("marking limit reached", 0) == 0) {
         report.usageCap = true;
         report.usageCapReason = report.stopReason;
     } else if (report.complete && rg_.truncated()) {
@@ -1770,6 +1784,9 @@ CampaignReport Session::runCampaign(ISutPlugin &plugin)
     // under different seeds) can be compared by how much testing a second buys.
     // DeepSeek V4.1 Flash: sub-millisecond precision (v0.1.2 item 1).
     report.wallMs = std::chrono::duration<double, std::milli>(Clock::now() - startedAt).count();
+    // DeepSeek V4.1 Flash (T5): process CPU time, user + system.
+    report.cpuMs = 1000.0 * static_cast<double>(std::clock() - cpuStartedAt)
+                   / static_cast<double>(CLOCKS_PER_SEC);
     return report;
 }
 

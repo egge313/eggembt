@@ -57,13 +57,17 @@ void AntColony::ensure()
     const std::size_t oldEdges = attract_.size();
     if (attract_.size() < n) {
         // CoPilot: MMAS starts every trail at tauMax, including the edges the
-        // lazy graph adds after the colony was built. The primitive rule keeps
-        // the historical zero start.
-        const auto initial = cfg_.algorithm == AntAlgorithm::MMAS
+        // lazy graph adds after the colony was built. The classic rule keeps
+        // the historical zero start. GACS inherits the bounded start.
+        const auto initial = boundedTrail(cfg_.algorithm)
                                  ? static_cast<float>(cfg_.tauMax)
                                  : 0.0f;
         attract_.resize(n, initial);
         repel_.resize(n, 0.0f);
+        // DeepSeek V4.1 Flash (T2): a PACS bonus vector follows the graph too.
+        populationBonus_.resize(n, 0.0f);
+        if (!population_.empty())
+            rebuildPopulationBonus();
     }
     // GLM-5.3-Flash: the trace-step hash of every transition (doku section
     // 16), computed once per transition (label, or "I:" + id when silent).
@@ -210,7 +214,7 @@ void AntColony::deposit(StateId at, double amount, std::vector<float> &channel, 
         // CoPilot: every deposit is capped at tauMax; MMAS also keeps an
         // attractive trail above its floor. Repellent pheromone may fall to
         // zero, which is what "nothing bad was taught here" means.
-        const double lo = cfg_.algorithm == AntAlgorithm::MMAS && attractive ? cfg_.tauMin() : 0.0;
+        const double lo = boundedTrail(cfg_.algorithm) && attractive ? cfg_.tauMin() : 0.0;
         const double next = std::clamp(static_cast<double>(channel[e]) + value, lo, cfg_.tauMax);
         channel[e] = static_cast<float>(next);
         // DeepSeek V4.1 Flash (T2): record a watched edge whose deposit
@@ -230,6 +234,195 @@ void AntColony::depositAttract(StateId at, double amount)
 void AntColony::depositRepel(StateId at, double amount)
 {
     deposit(at, amount, repel_, false);
+}
+
+// DeepSeek V4.1 Flash (T2, v0.3.3): PACS. The population is a small set of
+// the best walks the ants have produced, scored by the rewards their arrivals
+// earned. The bonus is the share of the population that used the edge, times
+// pacsAttraction; it is a transient signal, not a deposit, so it neither
+// evaporates nor survives a dump/rebuild. GACS also keeps the population: its
+// candidate list is applied to the same choice.
+double AntColony::populationBonus(EdgeId e) const
+{
+    if (cfg_.algorithm != AntAlgorithm::PACS && cfg_.algorithm != AntAlgorithm::GACS)
+        return 0.0;
+    return e < populationBonus_.size() ? static_cast<double>(populationBonus_[e]) : 0.0;
+}
+
+void AntColony::considerElite(const std::vector<EdgeId> &edges, double score)
+{
+    if (edges.empty())
+        return;
+    // The population share is per walk, not per visit: a walk that crosses
+    // the same edge twice still contributes one member's share to it.
+    EliteWalk walk;
+    walk.edges = edges;
+    std::sort(walk.edges.begin(), walk.edges.end());
+    walk.edges.erase(std::unique(walk.edges.begin(), walk.edges.end()), walk.edges.end());
+    walk.score = score;
+    const std::size_t limit = std::max<std::size_t>(1, cfg_.pacsPopulation);
+    if (population_.size() >= limit) {
+        auto worst = std::min_element(population_.begin(), population_.end(),
+                                      [](const EliteWalk &a, const EliteWalk &b) {
+                                          return a.score < b.score;
+                                      });
+        if (worst != population_.end() && score <= worst->score)
+            return;
+        *worst = std::move(walk);
+    } else {
+        population_.push_back(std::move(walk));
+    }
+    ++stats_.populationReplacements;
+    rebuildPopulationBonus();
+}
+
+void AntColony::rebuildPopulationBonus()
+{
+    populationBonus_.assign(rg_.numEdges(), 0.0f);
+    if (population_.empty())
+        return;
+    for (const EliteWalk &walk : population_) {
+        for (const EdgeId e : walk.edges) {
+            if (e < populationBonus_.size())
+                populationBonus_[e] += static_cast<float>(cfg_.pacsAttraction
+                                                          / static_cast<double>(population_.size()));
+        }
+    }
+}
+
+// DeepSeek V4.1 Flash (T2, v0.3.3): GACS's globally adaptive weight. The
+// paper's t runs to a fixed iteration horizon; a campaign has no such fixed
+// horizon, so the configured horizon is the point at which the weight is
+// within 1/e of its maximum. Deposits scale from omegaMin to omegaMax.
+double AntColony::adaptiveOmega() const
+{
+    if (cfg_.algorithm != AntAlgorithm::GACS)
+        return 1.0;
+    const double horizon = std::max<std::size_t>(1, cfg_.gacsOmegaHorizon);
+    const double t = static_cast<double>(stats_.iterations);
+    const double matured = 1.0 - std::exp(-t / horizon);
+    return cfg_.gacsOmegaMin + (cfg_.gacsOmegaMax - cfg_.gacsOmegaMin) * matured;
+}
+
+// DeepSeek V4.1 Flash (T2, v0.3.3): GACS's stagnation recovery. The score is
+// the total arrival reward of this iteration; when it fails to improve on the
+// best one for gacsStagnation iterations, the attractive channel is smoothed
+// toward tauMax. Smoothing lowers the relative differences without erasing
+// what the colony learned, and the next iteration starts a fresh count.
+void AntColony::maybeSmoothForStagnation()
+{
+    if (cfg_.algorithm != AntAlgorithm::GACS)
+        return;
+    if (iterationScore_ > bestIterationScore_ + 1e-9) {
+        bestIterationScore_ = iterationScore_;
+        stagnantIterations_ = 0;
+        return;
+    }
+    ++stagnantIterations_;
+    if (stagnantIterations_ < std::max<std::size_t>(1, cfg_.gacsStagnation))
+        return;
+    const double lambda = std::clamp(cfg_.gacsSmoothing, 0.0, 1.0);
+    for (float &value : attract_)
+        value = static_cast<float>(static_cast<double>(value)
+                                   + lambda * (cfg_.tauMax - static_cast<double>(value)));
+    stagnantIterations_ = 0;
+    ++stats_.smoothingEvents;
+}
+
+// DeepSeek V4.1 Flash (T3, v0.3.3): the bounded forward view. From the state
+// an edge would enter, breadth-first search up to lookaheadSteps and report
+// whether a rewarding arrival (a still-sought target, an unexpanded state, or
+// an uncovered outgoing edge) or a forbidden one is within reach. The search
+// is capped, so a wide or deep graph cannot turn one choice into a full
+// exploration.
+void AntColony::forwardView(StateId start, bool &good, bool &bad)
+{
+    good = false;
+    bad = false;
+    if (cfg_.lookaheadSteps == 0 || start >= rg_.numStates())
+        return;
+    ++stats_.lookaheadChecks;
+    if (lookSeen_.size() < rg_.numStates())
+        lookSeen_.resize(rg_.numStates(), 0);
+    ++lookEpoch_;
+    if (lookEpoch_ == 0) {
+        std::fill(lookSeen_.begin(), lookSeen_.end(), 0);
+        lookEpoch_ = 1;
+    }
+    lookQueue_.clear();
+    lookQueue_.push_back(start);
+    lookSeen_[start] = lookEpoch_;
+    constexpr std::size_t kNodeBudget = 256;
+    std::size_t head = 0;
+    for (std::size_t depth = 0; depth <= cfg_.lookaheadSteps && head < lookQueue_.size(); ++depth) {
+        const std::size_t end = lookQueue_.size();
+        for (; head < end && head < kNodeBudget; ++head) {
+            const StateId s = lookQueue_[head];
+            const TargetBoard::StateClass cls = board_.classOf(s);
+            if (cls == TargetBoard::StateClass::Forbidden) {
+                bad = true;
+                continue;
+            }
+            if (cls == TargetBoard::StateClass::Seeking || !rg_.isExpanded(s)) {
+                good = true;
+                continue;
+            }
+            // The view looks N steps ahead: the successors of a state at
+            // depth N are the (N+1)-th step, so they stay out of the search.
+            if (depth == cfg_.lookaheadSteps)
+                continue;
+            EdgeId e = rg_.firstEdge(s);
+            for (const Edge &edge : rg_.successors(s)) {
+                const TargetBoard::StateClass targetClass = board_.classOf(edge.target);
+                if (targetClass == TargetBoard::StateClass::Forbidden)
+                    bad = true;
+                else if (db_.edge(e).definite == 0)
+                    good = true;
+                ++e;
+            }
+            e = rg_.firstEdge(s);
+            for (const Edge &edge : rg_.successors(s)) {
+                if (board_.classOf(edge.target) == TargetBoard::StateClass::Forbidden) {
+                    ++e;
+                    continue;
+                }
+                if (edge.target < lookSeen_.size() && lookSeen_[edge.target] != lookEpoch_) {
+                    lookSeen_[edge.target] = lookEpoch_;
+                    lookQueue_.push_back(edge.target);
+                }
+                ++e;
+            }
+            if (lookQueue_.size() >= kNodeBudget)
+                break;
+        }
+        if (lookQueue_.size() >= kNodeBudget)
+            break;
+    }
+}
+
+// DeepSeek V4.1 Flash: the weight used by choose(), including the pair layer,
+// the PACS population (inside weight()) and the T3 forward view. The public
+// inputWeight() stays the pure pheromone view used by tests and callers.
+double AntColony::choiceWeight(EdgeId e, const TraceCascade &trace)
+{
+    double extraAttract = 0.0;
+    double extraRepel = 0.0;
+    if (cfg_.pairLayerOn()) {
+        const StateId target = rg_.edge(e).target;
+        const TraceCascade arrival = pheromoneEdge(e) ? trace.extended(edgeStepHash(e)) : trace;
+        extraAttract = pairAttract(target, arrival);
+        extraRepel = pairRepel(target, arrival);
+    }
+    if (cfg_.lookaheadSteps > 0) {
+        bool good = false;
+        bool bad = false;
+        forwardView(rg_.edge(e).target, good, bad);
+        if (good)
+            extraAttract += cfg_.lookaheadAttraction;
+        if (bad)
+            extraRepel += cfg_.lookaheadRepulsion;
+    }
+    return weight(e, extraAttract, extraRepel);
 }
 
 // GLM-5.3-Flash: the pair store (doku section 16). A deposit lands flat under
@@ -291,8 +484,8 @@ AntColony::EraseResult AntColony::eraseTransition(TransitionIndex t)
         if (attract_[e] != 0.0f || repel_[e] != 0.0f)
             ++result.edges;
         // CoPilot: erasing a lesson returns an MMAS trail to its floor, not
-        // below it; the primitive rule returns to zero as before.
-        attract_[e] = static_cast<float>(cfg_.algorithm == AntAlgorithm::MMAS ? cfg_.tauMin() : 0.0);
+        // below it; the classic rule returns to zero as before.
+        attract_[e] = static_cast<float>(boundedTrail(cfg_.algorithm) ? cfg_.tauMin() : 0.0);
         repel_[e] = 0.0f;
     }
     const std::uint32_t first = mix(kTraceSeed, stepHashOf(rg_.net().transitions[t]));
@@ -374,7 +567,10 @@ double AntColony::weight(EdgeId e, double extraAttract, double extraRepel) const
     // GLM-5.3-Flash: the static off-target region rides with the learned repel
     // (doku section 12 item 5); `extra` carries the (marking, T-suffix) pair
     // layer (doku section 16), both channels in the same places.
-    return std::pow(attract(e) + extraAttract + 0.1, cfg_.alpha) * std::pow(novelty, cfg_.beta)
+    // DeepSeek V4.1 Flash (T2): a PACS population adds its frequency-weighted
+    // bonus to the attractive base in the same place.
+    return std::pow(attract(e) + extraAttract + populationBonus(e) + 0.1, cfg_.alpha)
+           * std::pow(novelty, cfg_.beta)
            * std::exp(-cfg_.lambda * (repel(e) + region(e) + extraRepel));
 }
 
@@ -407,32 +603,41 @@ EdgeId AntColony::choose(StateId at, const TraceCascade &trace)
     else
         takeEnvironment = uniform01() < cfg_.pEnvironment;
 
-    const std::vector<EdgeId> &pool = takeEnvironment ? environment : inputs;
+    std::vector<EdgeId> pool = takeEnvironment ? environment : inputs;
+    // DeepSeek V4.1 Flash (T2, v0.3.3): GACS's candidate list. The TSP
+    // analogue keeps the K nearest neighbours; here the K strongest input
+    // edges under the current weight are kept, so a wide marking is decided
+    // from a short list. The environment's own moves are not pruned: the SUT
+    // offers them, the tester cannot choose them.
+    if (!takeEnvironment && cfg_.algorithm == AntAlgorithm::GACS && cfg_.gacsCandidates > 0
+        && pool.size() > cfg_.gacsCandidates) {
+        std::vector<std::pair<double, EdgeId>> ranked;
+        ranked.reserve(pool.size());
+        for (const EdgeId e : pool)
+            ranked.emplace_back(choiceWeight(e, trace), e);
+        const auto keep = static_cast<std::ptrdiff_t>(cfg_.gacsCandidates);
+        std::nth_element(ranked.begin(), ranked.begin() + keep, ranked.end(),
+                         [](const std::pair<double, EdgeId> &a, const std::pair<double, EdgeId> &b) {
+                             return a.first > b.first;
+                         });
+        ranked.resize(cfg_.gacsCandidates);
+        pool.clear();
+        for (const auto &entry : ranked)
+            pool.push_back(entry.second);
+    }
+
     std::vector<double> weights;
     weights.reserve(pool.size());
     double total = 0.0;
     for (EdgeId e : pool) {
-        double w;
-        if (takeEnvironment) {
-            // GLM-5.3-Flash: environment moves are untouched by the pair
-            // layer (doku section 16) -- the SUT's own moves have no arrival
-            // context an input trace could describe.
-            w = cfg_.environmentWeight ? cfg_.environmentWeight(e) : 1.0;
-        } else if (!cfg_.pairLayerOn()) {
-            w = inputWeight(e);
-        } else {
-            // GLM-5.3-Flash: the (marking, T-suffix) pair consult (doku
-            // section 16): the edge is weighed under the pair of the marking
-            // it leads to, arrived at with the ant's trace extended by the
-            // edge's own step.
-            const StateId target = rg_.edge(e).target;
-            const TraceCascade arrival = trace.extended(edgeStepHash(e));
-            w = weight(e, pairAttract(target, arrival), pairRepel(target, arrival));
-        }
-        if (!(w > 0.0))
-            w = 0.0;
-        weights.push_back(w);
-        total += w;
+        // DeepSeek V4.1 Flash: environment moves are untouched by the pair
+        // layer, the population and the forward view -- the SUT's own moves
+        // have no arrival context an input trace could describe.
+        const double w = takeEnvironment
+                             ? (cfg_.environmentWeight ? cfg_.environmentWeight(e) : 1.0)
+                             : choiceWeight(e, trace);
+        weights.push_back(w > 0.0 ? w : 0.0);
+        total += weights.back();
     }
     if (total <= 0.0)
         return pool[static_cast<std::size_t>(uniform01() * static_cast<double>(pool.size())) % pool.size()];
@@ -446,17 +651,28 @@ EdgeId AntColony::choose(StateId at, const TraceCascade &trace)
     return pool.back();
 }
 
-// Returns true if something happened that ends the ant.
-bool AntColony::arrive(StateId s)
+// Returns true if something happened that ends the ant. `reward` is the PACS
+// walk score contributed by this arrival (DeepSeek V4.1 Flash, T2): a sought
+// target is worth 3, a fresh frontier 2, a catastrophe -2, and an ordinary
+// step 0. The reward also feeds GACS's stagnation counter.
+bool AntColony::arrive(StateId s, double *reward)
 {
+    const double omega = adaptiveOmega();
+    const auto credit = [&](double value) {
+        iterationScore_ += value;
+        if (reward)
+            *reward += value;
+    };
     switch (board_.classOf(s)) {
     case TargetBoard::StateClass::Forbidden:
-        depositRepel(s, cfg_.depositCatastrophe);
+        depositRepel(s, cfg_.depositCatastrophe * omega);
         ++stats_.died;
+        credit(-2.0);
         return true;
     case TargetBoard::StateClass::Seeking:
-        depositAttract(s, cfg_.depositTarget);
+        depositAttract(s, cfg_.depositTarget * omega);
         ++stats_.foundTarget;
+        credit(3.0);
         return true;
     case TargetBoard::StateClass::Normal:
         break;
@@ -466,9 +682,11 @@ bool AntColony::arrive(StateId s)
         if (expansionsLeft_ > 0) {
             rg_.expand(s);
             --expansionsLeft_;
+            credit(1.0);
         } else {
-            depositAttract(s, cfg_.depositUnexplored);  // unexplored and out of budget to look
+            depositAttract(s, cfg_.depositUnexplored * omega);  // unexplored and out of budget to look
             ++stats_.foundUnexplored;
+            credit(2.0);
             return true;
         }
     }
@@ -476,8 +694,9 @@ bool AntColony::arrive(StateId s)
     EdgeId e = rg_.firstEdge(s);
     for (const Edge &edge : rg_.successors(s)) {
         if (!board_.forbidden(edge.target) && db_.edge(e).definite == 0) {
-            depositAttract(s, cfg_.depositUnexplored);
+            depositAttract(s, cfg_.depositUnexplored * omega);
             ++stats_.foundUnexplored;
+            credit(2.0);
             return true;
         }
         ++e;
@@ -494,6 +713,10 @@ void AntColony::runAnt(StateId start)
     // wherever it stands.
     TraceCascade trace;
     trace.setLength(cfg_.ptailLength > 0 ? cfg_.ptailLength : cfg_.tsuffixLength);
+    std::vector<EdgeId> path;
+    path.reserve(cfg_.maxSteps);
+    double score = 0.0;
+    bool ended = false;
     StateId cur = start;
     for (std::size_t step = 0; step < cfg_.maxSteps; ++step) {
         if (!rg_.isExpanded(cur)) {
@@ -506,20 +729,36 @@ void AntColony::runAnt(StateId start)
         const EdgeId chosen = choose(cur, trace);
         if (chosen == kNoEdge)
             break;  // a dead end: nothing to learn here
+        path.push_back(chosen);
         cur = rg_.edge(chosen).target;
         // DeepSeek V4.1 Flash: prelude/interlude steps stay out of the
         // pheromone history (doku section 45).
         if (pheromoneEdge(chosen))
             trace.push(edgeStepHash(chosen));  // GLM-5.3-Flash: the arrival step
-        if (arrive(cur))
-            return;
+        double reward = 0.0;
+        if (arrive(cur, &reward)) {
+            score += reward;
+            ended = true;
+            break;
+        }
+        score += reward;
     }
-    ++stats_.exhausted;
+    // DeepSeek V4.1 Flash (T2, v0.3.3): PACS/GACS keep the best walks. Only a
+    // walk that earned a reward competes: a wander or a catastrophe is not an
+    // elite, and an empty population simply adds no bonus.
+    if ((cfg_.algorithm == AntAlgorithm::PACS || cfg_.algorithm == AntAlgorithm::GACS)
+        && (!path.empty()) && score > 0.0)
+        considerElite(path, score);
+    if (!ended)
+        ++stats_.exhausted;
 }
 
 void AntColony::iterate(const std::vector<StateId> &starts, bool evaporate)
 {
     ++stats_.iterations;
+    // DeepSeek V4.1 Flash (T2, v0.3.3): GACS's stagnation rule scores one
+    // iteration by the total arrival reward its ants earned.
+    iterationScore_ = 0.0;
 
     // GLM-5.3-Flash: keep the static off-target region current before anything
     // walks or chooses (a no-op unless the graph grew).
@@ -540,6 +779,7 @@ void AntColony::iterate(const std::vector<StateId> &starts, bool evaporate)
     // asks the ants to walk without aging; age() runs once at its boundary.
     if (evaporate)
         age();
+    maybeSmoothForStagnation();
 }
 
 void AntColony::age(bool spareMatureTargets)
@@ -567,13 +807,19 @@ void AntColony::age(bool spareMatureTargets)
 
     const auto keepAttract = static_cast<float>(1.0 - cfg_.evaporationAttract);
     const auto keepRepel = static_cast<float>(1.0 - cfg_.evaporationRepel);
+    // DeepSeek V4.1 Flash (T5, v0.3.3): repeated decay of an unattended
+    // classic trail eventually reaches the denormal range, where x86
+    // arithmetic is much slower.  A value this small is far below the +0.1
+    // base of the weight, so flushing it to zero changes no choice; MMAS
+    // never sees the problem because its tauMin floor is 0.5.
+    constexpr float kTrailFloor = 1e-30f;
     for (std::size_t e = 0; e < attract_.size(); ++e) {
         // Saturation is a coverage rule, not evaporation: even a spared way in
         // loses its attraction once the edge is covered to the threshold. In
         // MMAS the trail falls to its floor instead of being wiped, because
         // every MMAS trail keeps a minimum chance.
         if (db_.isSaturatedEdge(static_cast<EdgeId>(e))) {
-            attract_[e] = static_cast<float>(cfg_.algorithm == AntAlgorithm::MMAS
+            attract_[e] = static_cast<float>(boundedTrail(cfg_.algorithm)
                                                  ? cfg_.tauMin()
                                                  : 0.0);
         }
@@ -581,9 +827,13 @@ void AntColony::age(bool spareMatureTargets)
             continue;
         attract_[e] *= keepAttract;
         repel_[e] *= keepRepel;
+        if (attract_[e] < kTrailFloor)
+            attract_[e] = 0.0f;
+        if (repel_[e] < kTrailFloor)
+            repel_[e] = 0.0f;
         // CoPilot: MMAS bounds the attractive channel after every aging step;
         // the repellent channel is only capped.
-        if (cfg_.algorithm == AntAlgorithm::MMAS) {
+        if (boundedTrail(cfg_.algorithm)) {
             attract_[e] = static_cast<float>(std::clamp(static_cast<double>(attract_[e]),
                                                         cfg_.tauMin(), cfg_.tauMax));
             repel_[e] = static_cast<float>(std::clamp(static_cast<double>(repel_[e]), 0.0, cfg_.tauMax));

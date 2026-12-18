@@ -105,6 +105,11 @@ struct SessionConfig {
 
     std::size_t maxRuns = 100;
     std::size_t maxEventsPerRun = 10000;
+    // DeepSeek V4.1 Flash (T4, v0.3.3): the campaign's marking cap. It counts
+    // NEW markings credited during this campaign and stops after the run that
+    // crosses the cap; 0 means no cap. This is not GenerationLimits::maxStates,
+    // which bounds the reachability graph.
+    std::size_t maxMarkings = 0;
     // DeepSeek V4.1 Flash: a wall-clock budget for the whole campaign (doku
     // section 27). 0 means no limit. The deadline is checked between runs and
     // during a run's loop; a run cut short ends as Completed with
@@ -292,6 +297,11 @@ struct CampaignReport {
     // complete campaign, because it truncates the graph rather than a run.
     bool usageCap = false;
     std::string usageCapReason;
+    // DeepSeek V4.1 Flash (T4, v0.3.3): the campaign's fresh markings and its
+    // cap, so a report can say "marking limit reached" without reconstructing
+    // the run list.
+    std::size_t newMarkings = 0;
+    std::size_t markingLimit = 0;
     CoverageSummary summary;
     // DeepSeek V4.1 Flash (T2, v0.3.1): the watched edge channels, empty
     // unless --edge-channel-saturation-detection named transitions. Filled
@@ -300,6 +310,10 @@ struct CampaignReport {
     // DeepSeek V4.1 Flash: wall-clock time of the whole campaign in
     // milliseconds, with sub-millisecond precision (v0.1.2 item 1).
     double wallMs = 0.0;
+    // DeepSeek V4.1 Flash (T5, v0.3.3): user + system CPU time of the campaign
+    // process, in milliseconds. Unlike wall time it is not inflated by a
+    // loaded machine, so configurations can be compared across waves.
+    double cpuMs = 0.0;
 };
 
 class Session {

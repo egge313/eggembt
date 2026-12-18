@@ -34,53 +34,77 @@ S7. Standing order: Always update the publication to match the current date and 
 
 ## Today's tasks
 
-T0. Let's continue the work on MMAS. Is the ants' best solution
-selection mechanism also according to MMAS? Was it implemented at all? This may be
-interesting. Read:
-docs/Comparative_Analysis_of_Four_Prominent_Ant_Colony_.pdf. I think
-the benefits of might show in L1.  We need a new section in the
-publication: "Considering which ACO variants to select". Write a
-draft. (Somehow I get the feeling we already have one of our own.)
+T1. Change the expression "primitive" regarding ACO into "classic"
+throughout in documentation and code. The command line flag, too.
 
-T1. Regarding "report --dot FILE", a better wording for
-"The drawing" would "Visualization". To be fixed in the publication
-and userdoc.md.
+T2. In the ACO algorithms comparison, MMAS excels for graphs larger
+than 1000. There is yet another algorthm, called PACS, which is said
+to be the best for graphs < 1000. We need to explore it as well. The
+same applies to GACS, even more so, see docs/modelling-07-00130.pdf.
 
-T2. Regarding "The edge channel saturates, and a sought target
-outshouts it". This is something we have to put some signifant effort
-on. (1) Can we change the weight on sought targets, so that for some
-particular instance of the problem, we would overcome it? (2) Can we
-recognize the problem programmatically, especially with a new command
-line feature? Something like "--edge-channel-saturation-detection T1
-T2 T3". This is definitely worth a section in the publication, even if
-it could not be solved." -- Thank you, AI, this was a good find.
+T3. This is a general comment but may prove useful. Please comment on
+this. A combination of different strategies in the ant walk may prove
+to be useful, too. Classic, MMAS, PACS, GACS, some more perhaps?
+Regarding the ACO variants, their comparison is always based on the
+Travelling Salesman Problem. Our problem is a bit different and
+specialized. The need for T-suffix and P-tail is obvious. How about
+having some forward view as well? I mean, the ants could play the
+token game ahead a couple of turns and see what is coming up there.
 
-T3. New feature: P-tail, short for "predecessor tail". Goes under
---ptail <N>, where the default is 3. Instead calculating the T-suffix
-using all of the trace, we only use N previous transitions on the
-trace. This should solve the T-suffix problem of considering any
-difference in the trace as distinctive, which make life harder for
-pheromones. Question: Is there any case where T-suffix is more
-beneficial than P-tail?  IMHO --ptail and --tsuffix are mutually
-exclusive.
+T4. If we already do not have a usage cap for markings, implement
+it. It's --max-states, right?
 
-T4. Suppose we have a large part of the RG explored, and we are only
-interested in what happens in the unexplored frontier. One of the
-options is to make one of the frontier markings a priority target and
-label the trace to it as milestones. If need be, mark the transitions
-on the trace to the frontier as prelude. Create a test for this and
-document your findings in the user manual.
+T5. Publication: The subsection "Scaling the longrunning campaign"
+needs results for MMAS. Each of the results needs to have the CPU time
+used.
 
-T5. I did some testing on the reader-writers example, running it like
-35 times with vanilla and T-suffix. However, I failed to reach full
-coverage (which should have happened). Could the reason be that the
-target is about having the readers and writers in an idle
-state. Should't there be a target with 1 writer writing, and another
-with 3 readers reading?
+T6. [New] In temp/copsandrobbers, there is a PNML definition of the Heawood
+(14, 2) problem, described in the pdf file.  An agent is needed. Include  in our tests. 
 
-## A longterm task
+T7. [New] Some thoughts about different ACO algorithms: As TSP already
+has local optima, we have no such notion. How about the following? As
+for comparing ants, isn't it a weighted sum of their findings, such as
+target=10 (?), milestone=1,5m, error=3, unexplored-marking=1.5. The
+weighted sum would only apply to a backtrace of 5 steps, so that
+backstep 1 gets all its points, backstep 2 get 1/2 of its points,
+backstep 3 gets 1/3, etc.  This is something where 1 step
+forward-looking might be beneficial. Comment: The weight I proposed
+are not carved in stone. Do we need something else?
 
-L1. Using the long-running test for a huge state space, do a daily
+T8. [New] The work of Klima, Bures, and Blaha is on generating test
+paths in the presence of negative constraints. They also claim to have
+some coverage results. Compare their ACO aproach to that of ours, may
+have an impact on improving our approach. We also need a new section
+in the publication, titled "Similar research". See
+docs/klima-bures-blaha.pdf. -- I took a look at what they have; their
+constraints can be implemented with simple Petri net tricks. IMHO the
+main difference is that Klima et al. attempt to build finite, ending,
+test runs. They do not try to reach for coverage beyond "node visited
+once". This makes me more and more attached to using temporal logic in
+our tool as well.
+
+T9. [New] Tabu search and AOC can be combined. Try to implement it
+based on docs/tabu-search-and-aco.pdf. Priority: 1.
+
+T10. [New] There are other research papers for "Similar research" in
+the directory docs. -- The thing is they seem to be more about test
+sequences more than an exploratory run against the SUT. Our approach
+does have goals ("targets") and a means to get to the target
+("milestones"), but the SUT is allowed to be reactive. Moreover, we
+have a realistic approach to the software process: EggeMBT can adapt
+to bugs and still continue with our testing. EggeMBT allows for
+labeling an event as a bug ("crash"), even with a stated
+probability. It's continued presence can tested and, once verified, it
+can be avoided. Later the event (transition) can be relabelled as
+"fixed", with a similar process of verification.
+
+T11. [New] Implement PACS as based on docs/PACS-definition.pdf.
+
+## A longterm tasks
+
+L0. [House rule] Run all the long running tests head to head, so that they are all in the same day.
+
+L1. [Unchanged] Using the long-running test for a huge state space, do a daily
 campaign with the following objective: Try to reach full coverage with
 a daily effort of, say, max 5000 markings under a wall-clock cap. The
 next day you will continue with today's pheromones and markings. My
@@ -91,22 +115,27 @@ something like --expansionist), and only then resume to normal
 vanilla/T-suffix order of things. Describe the longterm task test
 setup verbatim. Report daily about the findings and progress.
 
+L2. [New] A similar long-running test for --ptail/--tsuffix. Can't use
+long-running; need to create a good test for this.
+
+L3. [New] A similar long-running test for MMAS, GACS, and all the other alternative ACOs.
+
+L4. [New] Just run the long tests once daily. Do not overanalyse. Do
+not worry about other load on the machine, except in obvious situation
+(i.e. results worse than 25% off from what is expected). This is the
+long-running tests: the results will smooth out eventually, even in a
+couple of days.
+
 ## More tasks
 
-M1. Change the expression "primitive" regarding ACO into "classic"
-throughout in documentation and code. The command line flag, too.
+## Future tasks
 
-M2. In the ACO algorithms comparison, MMAS excels for graphs larger
-than 1000. There is yet another algorthm, called PACS, which is said
-to be the best for graphs < 1000. We need to explore it as well.
+F1. [New] In the longterm suite, start storing the timing of the
+transition into the database. This information should be
+obtainable and viewable. (Or is it already?)
 
-M3. A combination of different strategies in the ant walk may prove to
-be useful, too.
 
-M4. If we already do not have a usage cap for markings, implement it.
 
-M5. Publication: The subsection "Scaling the longrunning campaign"
-needs results for MMAS. Each of the results needs to have the CPU time
-used.
+
 
 

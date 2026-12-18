@@ -218,12 +218,16 @@ bool parsePolicy(const std::string &s, TargetPolicy &out)
     return false;
 }
 
-// CoPilot (T0, v0.3.0): the colony's trail rule. `classic` is a synonym for
-// the historical primitive colony, so the manual's wording works at the prompt.
+// DeepSeek V4.1 Flash (T1, v0.3.3): the colony's trail rule. `classic` is the
+// historical rule's canonical name; v0.3.1 briefly called it `primitive`.
+// The old spelling is not accepted: it was a development-cycle name, and no
+// committed log or report depends on it.
 bool parseAntAlgorithm(const std::string &s, AntAlgorithm &out)
 {
-    if (s == "primitive" || s == "classic") { out = AntAlgorithm::PrimitiveACO; return true; }
-    if (s == "mmas")                        { out = AntAlgorithm::MMAS;         return true; }
+    if (s == "classic") { out = AntAlgorithm::ClassicACO; return true; }
+    if (s == "mmas")    { out = AntAlgorithm::MMAS;       return true; }
+    if (s == "pacs")    { out = AntAlgorithm::PACS;       return true; }
+    if (s == "gacs")    { out = AntAlgorithm::GACS;       return true; }
     return false;
 }
 
@@ -649,7 +653,15 @@ void printCampaignLogBody(const Console &con, std::ostream &out, const std::stri
                 << part("edges_covered", "edges_known") << ", transitions "
                 << part("transitions_covered", "transitions_total") << "\n";
         }
-        out << "    wall " << formatMillis(logNumber(campaign, "wall_ms")) << "\n";
+        out << "    wall " << formatMillis(logNumber(campaign, "wall_ms"));
+        const double cpu = logNumber(campaign, "cpu_ms");
+        if (cpu > 0.0)
+            out << ", CPU " << formatMillis(cpu);
+        out << "\n";
+        const double markingCap = logNumber(campaign, "max_markings");
+        if (markingCap > 0.0)
+            out << "    markings " << static_cast<long long>(logNumber(campaign, "new_markings"))
+                << " new of cap " << static_cast<long long>(markingCap) << "\n";
         const std::string note = logList(campaign, "notes", "; ");
         if (!note.empty())
             out << "    note " << truncate(note, 68) << "\n";
@@ -792,7 +804,9 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
         if (single)
             out << "    --max-runs N          must be 1; use `eggembt campaign` for repeated runs\n";
         else
-            out << "    --max-runs N          stop after N runs (default 20)\n";
+            out << "    --max-runs N          stop after N runs (default 20)\n"
+                << "    --max-markings N      stop after N newly covered markings in this campaign\n"
+                << "                          (default 0, off); --max-states bounds the graph instead\n";
         out << "    --max-events N        events per run (default 10000)\n"
             << "    --quiescence MS       silence before the agent reports it (default 500);\n"
             << "                          recorded in the run log for report's calibration check\n"
@@ -815,11 +829,21 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             << "                          deterministic order, the same seed reproduces a campaign\n"
             << "    --no-ants             no ant-colony guidance\n"
             << "    --ant-seed N          seed of the ants' random choices\n"
-            << "    --ant-algorithm A     primitive | mmas: the colony's trail rule; mmas\n"
-            << "                          starts every attractive trail at its maximum and\n"
-            << "                          keeps it above the floor (default primitive)\n"
-            << "    --mmas-tau-min-ratio R  the mmas floor as a fraction of the maximum,\n"
-            << "                          0..1 (default 0.05)\n"
+            << "    --ant-algorithm A     classic | mmas | pacs | gacs: the colony's trail\n"
+            << "                          rule; mmas bounds the attractive channel, pacs\n"
+            << "                          adds a population of elite walks, gacs adds\n"
+            << "                          candidates, adaptive deposits and smoothing\n"
+            << "                          (default classic)\n"
+            << "    --mmas-tau-min-ratio R  the mmas/gacs floor as a fraction of the\n"
+            << "                          maximum, 0..1 (default 0.05)\n"
+            << "    --ant-population N    PACS/GACS elite walks (default 10)\n"
+            << "    --gacs-candidates N   GACS's candidate-list size, 0 = off (default 25)\n"
+            << "    --gacs-stagnation N   GACS's non-improving iterations before smoothing\n"
+            << "                          (default 15)\n"
+            << "    --gacs-smoothing R    GACS's smoothing fraction toward tauMax, 0..1\n"
+            << "                          (default 0.3)\n"
+            << "    --lookahead N         let an ant look N steps ahead for a frontier or\n"
+            << "                          a catastrophe (default 0, off)\n"
             << "    --unexplored-attraction N  the ants' deposit when they reach an\n"
             << "                          unexplored marking or an uncovered edge (default\n"
             << "                          1.0, or the model's strategy.frontier_deposit);\n"
@@ -889,7 +913,8 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             << "                          seconds, or use ms, s, m, h (e.g. 500ms, 90s, 10m, 2h).\n"
             << "                          The campaign stops at the next run boundary or in the\n"
             << "                          running run; 0 (the default) means no limit\n"
-            << "    --max-states N        limit of the reachability graph (default 1000000)\n"
+            << "    --max-states N        limit of the reachability graph (default 1000000);\n"
+            << "                          not a marking cap, use --max-markings for that\n"
             << "    --no-analyze          skip the static analysis of the model\n"
             << "    --deadlock-policy P   until_covered | once | avoid: how a specification\n"
             << "                          deadlock is treated (default once)\n"
@@ -1003,9 +1028,9 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             << "                         give the campaign's --tsuffix\n"
             << "  --ptail N              rebuild the (marking, P-tail) pairs at length N;\n"
             << "                         give the campaign's --ptail (default 3)\n"
-            << "  --ant-algorithm A      rebuild the edge channels with primitive (default) or mmas;\n"
-            << "                         give the campaign's rule\n"
-            << "  --mmas-tau-min-ratio R the mmas floor as a fraction of the maximum, 0..1\n"
+            << "  --ant-algorithm A      rebuild the edge channels with classic (default),\n"
+            << "                         mmas, pacs or gacs; give the campaign's rule\n"
+            << "  --mmas-tau-min-ratio R the mmas/gacs floor as a fraction of the maximum, 0..1\n"
             << "  --edge-channel-saturation-detection T...\n"
             << "                         watch the named transitions' incoming edges and report\n"
             << "                         their reach of tauMax (give the campaign's list)\n"
@@ -1956,10 +1981,10 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
         return usageError(con, "--tsuffix and --ptail are mutually exclusive", "report");
     // CoPilot (T0, v0.3.0): the rebuilt edge channels need the campaign's
     // trail rule, exactly as the pair store needs its --tsuffix.
-    AntAlgorithm antAlgorithm = AntAlgorithm::PrimitiveACO;
+    AntAlgorithm antAlgorithm = AntAlgorithm::ClassicACO;
     if (args.given("ant-algorithm")
         && !parseAntAlgorithm(args.get("ant-algorithm"), antAlgorithm))
-        return usageError(con, "--ant-algorithm needs primitive or mmas, not \""
+        return usageError(con, "--ant-algorithm needs classic, mmas, pacs or gacs, not \""
                                    + args.get("ant-algorithm") + "\"",
                           "report");
     double mmasTauMinRatio = 0.05;
@@ -2721,6 +2746,8 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
     spec.valued.insert({"agent", "connect", "listen", "accept-timeout", "hello-timeout", "max-runs", "max-events",
                         "quiescence", "livelock-timeout", "livelock-min-events", "idle-timeout", "ack-timeout", "poll",
                         "threshold", "initial", "seed", "ant-seed", "ant-algorithm", "mmas-tau-min-ratio",
+                        "ant-population", "gacs-candidates", "gacs-stagnation", "gacs-smoothing", "lookahead",
+                        "max-markings",
                         "unexplored-attraction", "target-attraction", "max-states",
                         "evaporation-attract", "evaporation-repel",  // DeepSeek V4.1 Flash: the rates (v0.2.4)
                         "deadlock-policy", "livelock-policy",
@@ -2774,16 +2801,19 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
     long long maxRuns = singleRun ? 1 : 20, maxEvents = 10000, quiescence = 500, livelock = 0, minEvents = 3, idle = 10000,
               ack = 5000, poll = 20, threshold = 1, antSeed = 1, maxStates = 1000000, helloTimeout = 10000,
               acceptTimeout = 60, seed = 0, tsuffix = 0, ptail = 0, restoredPheromones = 50, crashAttempts = 6,
-              hookTimeout = 60;  // GLM-5.3-Flash: synchronous command hooks
+              hookTimeout = 60, maxMarkings = 0, antPopulation = 10, gacsCandidates = 25, gacsStagnation = 15,
+              lookahead = 0;  // GLM-5.3-Flash: synchronous command hooks
     double crashLevel = 0.95;  // GLM-5.3-Flash
     double unexploredAttraction = 1.0;  // DeepSeek V4.1 Flash: the ants' frontier deposit
     double targetAttraction = 2.0;      // DeepSeek V4.1 Flash (T2): a sought target's deposit
+    double gacsSmoothing = 0.3;         // DeepSeek V4.1 Flash (T2, v0.3.3)
     // DeepSeek V4.1 Flash: the evaporation rates themselves (v0.2.4), in the
     // same fraction-per-aging-step form as AntConfig.
     double evaporationAttract = 0.10, evaporationRepel = 0.02;
     // CoPilot: the trail rule and its MMAS floor (T0, v0.3.0).
     double mmasTauMinRatio = 0.05;
     bool ok = args.getInt("max-runs", maxRuns, 1, 100000000, &error) &&
+              args.getInt("max-markings", maxMarkings, 0, 100000000, &error) &&
               args.getInt("max-events", maxEvents, 1, 1000000000, &error) &&
               args.getInt("quiescence", quiescence, 1, 3600000, &error) &&
               args.getInt("livelock-timeout", livelock, 0, 86400000, &error) &&
@@ -2800,6 +2830,11 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
               args.getInt("tsuffix", tsuffix, 0, 8, &error) &&  // GLM-5.3-Flash
               parsePTail(args, ptail, &error) &&  // DeepSeek V4.1 Flash: T3
               args.getInt("restored-pheromones", restoredPheromones, 0, 100, &error) &&  // GLM-5.3-Flash
+              args.getInt("ant-population", antPopulation, 1, 10000, &error) &&
+              args.getInt("gacs-candidates", gacsCandidates, 0, 10000, &error) &&
+              args.getInt("gacs-stagnation", gacsStagnation, 1, 1000000, &error) &&
+              args.getInt("lookahead", lookahead, 0, 8, &error) &&
+              args.getDouble("gacs-smoothing", gacsSmoothing, 0.0, 1.0, &error) &&
               args.getDouble("crash-level", crashLevel, 0.5, 1.0, &error) &&  // GLM-5.3-Flash
               args.getDouble("unexplored-attraction", unexploredAttraction, 0.0, 1000.0, &error) &&
               args.getDouble("target-attraction", targetAttraction, 0.0, 1000.0, &error) &&
@@ -2814,11 +2849,11 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
     // descriptions of the same trace history; a campaign uses one or neither.
     if (args.given("tsuffix") && args.given("ptail"))
         return usageError(log, "--tsuffix and --ptail are mutually exclusive", command);
-    // CoPilot: the primitive rule is the historical default.
-    AntAlgorithm antAlgorithm = AntAlgorithm::PrimitiveACO;
+    // CoPilot: the classic rule is the historical default.
+    AntAlgorithm antAlgorithm = AntAlgorithm::ClassicACO;
     if (args.given("ant-algorithm")
         && !parseAntAlgorithm(args.get("ant-algorithm"), antAlgorithm))
-        return usageError(log, "--ant-algorithm needs primitive or mmas, not \""
+        return usageError(log, "--ant-algorithm needs classic, mmas, pacs or gacs, not \""
                                    + args.get("ant-algorithm") + "\"",
                           command);
     // DeepSeek V4.1 Flash: keep the file's own model for `--previous`; a
@@ -2905,9 +2940,19 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
     cfg.ants.evaporationAttract = evaporationAttract;
     cfg.ants.evaporationRepel = evaporationRepel;
     // CoPilot: the trail rule (T0, v0.3.0). The default is the historical
-    // primitive colony; MMAS is opt-in.
+    // classic colony; MMAS, PACS and GACS are opt-in.
     cfg.ants.algorithm = antAlgorithm;
     cfg.ants.mmasTauMinRatio = mmasTauMinRatio;
+    // DeepSeek V4.1 Flash (T2, v0.3.3): the PACS population and GACS's
+    // candidate list, stagnation threshold and smoothing.
+    cfg.ants.pacsPopulation = static_cast<std::size_t>(antPopulation);
+    cfg.ants.gacsCandidates = static_cast<std::size_t>(gacsCandidates);
+    cfg.ants.gacsStagnation = static_cast<std::size_t>(gacsStagnation);
+    cfg.ants.gacsSmoothing = gacsSmoothing;
+    cfg.ants.lookaheadSteps = static_cast<std::size_t>(lookahead);
+    // DeepSeek V4.1 Flash (T4, v0.3.3): a marking cap counts fresh markings,
+    // not graph size (--max-states).
+    cfg.maxMarkings = static_cast<std::size_t>(maxMarkings);
     // GLM-5.3-Flash: how much of the inherited pheromone teaching a continued
     // campaign starts with (doku section 16). 100 keeps the old full
     // strength, 0 ignores it; the merge of the earlier runs is unchanged.
@@ -3315,7 +3360,13 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
     } else {
         log.out << report.stopReason;
     }
-    log.out << "; " << report.runs.size() << " run(s) this session\n\n";
+    log.out << "; " << report.runs.size() << " run(s) this session\n";
+    // DeepSeek V4.1 Flash (T4, v0.3.3): the marking cap's own count, so the
+    // stop reason is more than a phrase.
+    if (report.markingLimit > 0)
+        log.out << "  marking cap: " << report.newMarkings << " new, cap "
+                << report.markingLimit << " (the crossing run is kept)\n";
+    log.out << "\n";
     printCoverage(log, net, session.coverage());
     printRunsAndFindings(log, session.coverage());
     printSpecificationFindings(log, session);  // DeepSeek V4.1 Flash: v0.2.9, TODO.md item 9
@@ -3331,8 +3382,17 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
         const AntConfig &antsCfg = session.config().ants;
         log.out << "ant colony: " << ants.iterations << " round(s), " << ants.ants
                 << " ant walk(s), " << toString(antsCfg.algorithm);
-        if (antsCfg.algorithm == AntAlgorithm::MMAS)
+        if (boundedTrail(antsCfg.algorithm))
             log.out << " (attract floor " << antsCfg.tauMin() << ")";
+        if (antsCfg.algorithm == AntAlgorithm::PACS || antsCfg.algorithm == AntAlgorithm::GACS)
+            log.out << " (population " << antsCfg.pacsPopulation << ", replacements "
+                    << ants.populationReplacements << ")";
+        if (antsCfg.algorithm == AntAlgorithm::GACS)
+            log.out << " (candidates " << antsCfg.gacsCandidates << ", smoothing events "
+                    << ants.smoothingEvents << ")";
+        if (antsCfg.lookaheadSteps > 0)
+            log.out << " (lookahead " << antsCfg.lookaheadSteps << ", checks "
+                    << ants.lookaheadChecks << ")";
         log.out << "\n";
     } else {
         log.out << "suggester only: the ant colony is switched off (--no-ants)\n";

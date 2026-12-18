@@ -272,6 +272,11 @@ bool CampaignLog::appendCampaign(const CampaignReport &campaign, std::string *er
     entry.set("crashes", JsonValue::number(static_cast<double>(crashes)));
     entry.set("fixed_disproved_count", JsonValue::number(static_cast<double>(fixedDisproved)));
     entry.set("wall_ms", JsonValue::number(static_cast<double>(campaign.wallMs)));
+    // DeepSeek V4.1 Flash (T5, v0.3.3): process CPU time, user + system.
+    entry.set("cpu_ms", JsonValue::number(static_cast<double>(campaign.cpuMs)));
+    // DeepSeek V4.1 Flash (T4, v0.3.3): the marking cap and its count.
+    entry.set("new_markings", JsonValue::number(static_cast<double>(campaign.newMarkings)));
+    entry.set("max_markings", JsonValue::number(static_cast<double>(campaign.markingLimit)));
     entry.set("coverage", coverageJson(campaign.summary));
     entry.set("warnings", stringArray(campaign.warnings));
     entry.set("notes", stringArray(notes_));

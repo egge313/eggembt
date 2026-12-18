@@ -58,7 +58,7 @@ hasnt() { ! grep -q -- "$1" "$TMP/out" || fail "output unexpectedly has \"$1\"";
 
 begin version
 # DeepSeek V4.1 Flash: the version follows the git branch (doku section 20).
-run 0 "$EGGEMBT" version && has "^eggembt v0[.]3[.]1$"
+run 0 "$EGGEMBT" version && has "^eggembt v0[.]3[.]3$"
 
 # GLM-5.3-Flash: the credits, byte for byte as Egge asked for them.
 begin credits
@@ -510,22 +510,22 @@ run 2 "$EGGEMBT" run "$DRINKS" --simulate --evaporation-repel 1.1 \
     && has "needs a number from 0 to 1"
 
 begin ant-algorithm
-# CoPilot (T0, v0.3.0): the primitive colony stays the default; MMAS is the
+# CoPilot (T0, v0.3.0): the classic colony stays the default; MMAS is the
 # bounded-trail variant. The console and the JSON name the rule, the
 # pheromone dump carries it, and an unknown name is a usage error.
 run 0 "$EGGEMBT" run "$DRINKS" --simulate --quiescence 40 --no-color \
-    && has ", primitive" && has "coverage complete"
+    && has ", classic" && has "coverage complete"
 run 0 "$EGGEMBT" run "$DRINKS" --simulate --quiescence 40 --quiet \
     --json "$TMP/ant-default.json"
-grep -qF '"ant_algorithm":"primitive"' "$TMP/ant-default.json" \
-    || fail "json does not report the default primitive colony"
+grep -qF '"ant_algorithm":"classic"' "$TMP/ant-default.json" \
+    || fail "json does not report the default classic colony"
 grep -qF '"mmas_tau_min_ratio":0.05' "$TMP/ant-default.json" \
     || fail "json does not report the default MMAS floor"
 run 0 "$EGGEMBT" run "$DRINKS" --simulate --quiescence 40 \
     --ant-algorithm mmas --mmas-tau-min-ratio 0.1 --no-color \
     && has ", mmas (attract floor 1)" && has "coverage complete"
 run 0 "$EGGEMBT" run "$DRINKS" --simulate --quiescence 40 \
-    --ant-algorithm classic --no-color && has ", primitive"
+    --ant-algorithm classic --no-color && has ", classic"
 run 0 "$EGGEMBT" campaign "$DRINKS" --simulate --quiescence 40 \
     --max-runs 2 --max-events 40 --ant-algorithm mmas \
     --mmas-tau-min-ratio 0.1 --quiet --json "$TMP/ant-campaign.json"
@@ -545,9 +545,60 @@ grep -qF '"algorithm":"mmas"' "$TMP/ant-mmas-pheromone.json" \
 grep -qF '"tau_min":1' "$TMP/ant-mmas-pheromone.json" \
     || fail "the pheromone dump does not report the MMAS floor"
 run 2 "$EGGEMBT" run "$DRINKS" --simulate --ant-algorithm nonsense \
-    && has "needs primitive or mmas"
+    && has "needs classic, mmas, pacs or gacs"
+# DeepSeek V4.1 Flash (T1, v0.3.3): the old development name is gone.
+run 2 "$EGGEMBT" run "$DRINKS" --simulate --ant-algorithm primitive \
+    && has "needs classic, mmas, pacs or gacs"
 run 2 "$EGGEMBT" run "$DRINKS" --simulate --mmas-tau-min-ratio 1.1 \
     && has "needs a number from 0 to 1"
+
+begin aco-variants
+# DeepSeek V4.1 Flash (T2, v0.3.3): PACS and GACS are selectable rules. The
+# console and JSON name them; the population and GACS knobs are carried; the
+# forward view reports how many look-ahead checks it made.
+run 0 "$EGGEMBT" campaign "$FILE_SERVER" --simulate --max-runs 4 --max-events 300 \
+    --seed 1 --ant-seed 1 --ant-algorithm pacs --ant-population 4 \
+    --quiet --json "$TMP/pacs.json"
+grep -qF '"ant_algorithm":"pacs"' "$TMP/pacs.json" \
+    || fail "the campaign json does not report the PACS colony"
+grep -qE '"ant_population":4[,}]' "$TMP/pacs.json" \
+    || fail "the campaign json does not report the PACS population"
+grep -qE '"population_replacements":[1-9]' "$TMP/pacs.json" \
+    || fail "the PACS population remembered no walk"
+run 0 "$EGGEMBT" campaign "$FILE_SERVER" --simulate --max-runs 4 --max-events 300 \
+    --seed 1 --ant-seed 1 --ant-algorithm gacs --gacs-candidates 1 \
+    --gacs-stagnation 1 --gacs-smoothing 0.2 --quiet --json "$TMP/gacs.json"
+grep -qF '"ant_algorithm":"gacs"' "$TMP/gacs.json" \
+    || fail "the campaign json does not report the GACS colony"
+grep -qE '"gacs_candidates":1[,}]' "$TMP/gacs.json" \
+    && grep -qE '"gacs_stagnation":1[,}]' "$TMP/gacs.json" \
+    && grep -qF '"gacs_smoothing":0.2' "$TMP/gacs.json" \
+    || fail "the campaign json does not carry the GACS knobs"
+run 0 "$EGGEMBT" campaign "$FILE_SERVER" --simulate --max-runs 4 --max-events 300 \
+    --seed 1 --ant-seed 1 --lookahead 2 --quiet --json "$TMP/lookahead.json"
+grep -qE '"lookahead":2[,}]' "$TMP/lookahead.json" \
+    && grep -qE '"lookahead_checks":[1-9]' "$TMP/lookahead.json" \
+    || fail "the campaign json does not report the forward-view checks"
+run 2 "$EGGEMBT" campaign "$FILE_SERVER" --simulate --lookahead 9 \
+    && has "needs a whole number from 0 to 8"
+
+begin marking-cap
+# DeepSeek V4.1 Flash (T4, v0.3.3): --max-markings stops on fresh markings,
+# not on the graph size (--max-states). The run that crosses the cap is kept;
+# the stop reason and the JSON say both the cap and the count.
+run 0 "$EGGEMBT" campaign "$RW_READERS_WRITERS" --simulate --max-runs 20 \
+    --max-events 300 --max-markings 5 --seed 1 --ant-seed 1 --quiet \
+    --json "$TMP/marking-cap.json"
+grep -qF '"stop_reason":"marking limit reached"' "$TMP/marking-cap.json" \
+    || fail "the campaign did not stop on the marking cap"
+grep -qF '"termination":"usage-cap"' "$TMP/marking-cap.json" \
+    && grep -qF '"termination_reason":"marking limit reached"' "$TMP/marking-cap.json" \
+    || fail "the marking cap is not reported as a usage cap"
+grep -qE '"new_markings":[1-9][0-9]*' "$TMP/marking-cap.json" \
+    && grep -qE '"max_markings":5[,}]' "$TMP/marking-cap.json" \
+    || fail "the campaign json does not report the marking cap and count"
+run 2 "$EGGEMBT" campaign "$RW_READERS_WRITERS" --simulate --max-markings -1 \
+    && has "needs a whole number from 0 to 100000000"
 
 begin evaporate-restored-pheromones
 # DeepSeek V4.1 Flash: the merge-time aging of restored teaching (doku
@@ -810,7 +861,7 @@ run 2 "$EGGEMBT" run "$DRINKS" --simulate --seed banana && has "whole number"
 # GLM-5.3-Flash: the report now also carries wall-clock times, which may
 # (legitimately) differ between two identical campaigns; the reproducibility
 # claim is about the SELECTION, so the comparison strips the time fields.
-norm() { sed -E 's/"(duration_ms|wall_ms|mean_run_ms|events_per_s)":[0-9.]+/"\1":0/g' "$1"; }
+norm() { sed -E 's/"(duration_ms|wall_ms|cpu_ms|mean_run_ms|events_per_s)":[0-9.]+/"\1":0/g' "$1"; }
 run 0 "$EGGEMBT" run "$TMP/counter.json" --simulate --quiescence 40 --seed 7 --quiet --json "$TMP/seed-a.json" >/dev/null
 run 0 "$EGGEMBT" run "$TMP/counter.json" --simulate --quiescence 40 --seed 7 --quiet --json "$TMP/seed-b.json" >/dev/null
 norm "$TMP/seed-a.json" >"$TMP/seed-a.norm" && norm "$TMP/seed-b.json" >"$TMP/seed-b.norm"
@@ -826,6 +877,7 @@ run 0 "$EGGEMBT" campaign "$ELEVATOR" --simulate --quiescence 40 --max-runs 3 --
     && has "Coverage at equal run counts" && has "cumulative first visits"
 run 0 "$EGGEMBT" campaign "$ELEVATOR" --simulate --quiescence 40 --max-runs 3 --quiet --json "$TMP/time.json"
 grep -q '"duration_ms":[0-9]' "$TMP/time.json" && grep -q '"wall_ms":[0-9]' "$TMP/time.json" \
+    && grep -q '"cpu_ms":[0-9]' "$TMP/time.json" \
     && grep -q '"events_per_s":[0-9]' "$TMP/time.json" && grep -q '"mean_pairwise"' "$TMP/time.json" \
     && grep -q '"coverage_curve":\[{"run":1,"states":[0-9]*,"edges":[0-9]*,"transitions":[0-9]*},' "$TMP/time.json" \
     && grep -q '{"run":3,' "$TMP/time.json" \
@@ -843,11 +895,11 @@ run 0 "$EGGEMBT" compare "$ELEVATOR" "$TMP/cmp-a.jsonl" "$TMP/cmp-b.jsonl" --no-
     --json "$TMP/cmp.json" \
     && has "Overlap" && has "run against run" && has "transition overlap" \
     && has "Timing split" && has "in-out" && has "e2e" \
-    && has "tool v0.3.1" && has "command eggembt campaign"
+    && has "tool v0.3.3" && has "command eggembt campaign"
 grep -q '^group,i,j,transitions,states,edges' "$TMP/ov.csv" || fail "csv lacks its header"
 grep -q '^cross,0,0,' "$TMP/ov.csv" || fail "csv lacks cross rows"
 grep -q '^within-a,0,1,' "$TMP/ov.csv" || fail "csv lacks within rows"
-grep -q '"tool":"v0.3.1","command":"eggembt campaign' "$TMP/cmp.json" \
+grep -q '"tool":"v0.3.3","command":"eggembt campaign' "$TMP/cmp.json" \
     || fail "compare json lacks the session metadata"
 grep -q '"timing":{"upper":{"measured":[1-9]' "$TMP/cmp.json" \
     || fail "compare json lacks the timing split"
@@ -1344,7 +1396,7 @@ grep -q '"algorithm":"mmas"' "$TMP/inspect-pheromone2.json" \
 grep -q '"tau_min":1' "$TMP/inspect-pheromone2.json" \
     || fail "the rebuilt pheromone dump does not report the MMAS floor"
 run 2 "$EGGEMBT" report "$ATM" --log "$TMP/inspect.log" --ant-algorithm nonsense \
-    && has "needs primitive or mmas"
+    && has "needs classic, mmas, pacs or gacs"
 grep -q 'penwidth=3' "$TMP/inspect.dot" || fail "the coverage drawing has no threshold-reached element"
 grep -q 'color="#2e7d32"' "$TMP/inspect.dot" || fail "the coverage drawing has no green element"
 grep -q 'coverage: green = visited' "$TMP/inspect.dot" || fail "the coverage drawing lacks its legend"
@@ -1404,6 +1456,11 @@ grep -q '"type":"campaign"' "$TMP/specs/campaign.jsonl" || fail "the campaign lo
 grep -q '"verdict":"complete"' "$TMP/specs/campaign.jsonl" || fail "the campaign log lacks the complete verdict"
 grep -q '"spec_version":"2.0.0"' "$TMP/specs/campaign.jsonl" || fail "the campaign log lacks the spec version"
 grep -q '"sut_version":"sut-7"' "$TMP/specs/campaign.jsonl" || fail "the campaign log lacks the SUT version"
+# DeepSeek V4.1 Flash (T4/T5, v0.3.3): the campaign entry carries CPU time
+# and the marking cap's count, even when the cap is off (max_markings 0).
+grep -q '"cpu_ms":' "$TMP/specs/campaign.jsonl" || fail "the campaign log lacks the CPU time"
+grep -q '"new_markings":' "$TMP/specs/campaign.jsonl" || fail "the campaign log lacks the marking count"
+grep -q '"max_markings":' "$TMP/specs/campaign.jsonl" || fail "the campaign log lacks the marking cap"
 grep -q 'Test Manager: Phase 7 complete' "$TMP/specs/campaign.jsonl" || fail "the campaign log lacks the note"
 # Appending keeps one header.
 run 0 "$EGGEMBT" run "$TMP/specs/meta.json" --simulate --quiescence 40 --quiet \
@@ -1438,7 +1495,7 @@ begin campaign-log-reader
 run 0 "$EGGEMBT" campaign-log "$TMP/specs/campaign.jsonl" --no-color \
     && has "format eggembt-log" && has "spec logged specification 1, SUT sut-1" \
     && has "entries 1 campaign(s), 1 run(s)" && has "coverage  states 2/2" \
-    && hasnt "run 1   pass"
+    && has "CPU" && hasnt "run 1   pass"
 run 0 "$EGGEMBT" campaign-log "$TMP/specs/campaign.jsonl" --runs --no-color \
     && has "run 1   pass" && has "completed"
 run 0 "$EGGEMBT" campaign-log "$TMP/specs/campaign.jsonl" \

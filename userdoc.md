@@ -1145,40 +1145,95 @@ What the ants find changes the landscape the next real run is steered by:
 - everything **evaporates** per iteration: attract loses 10%, repel loses
   2%; no deposit exceeds the ceiling `tauMax` 10;
 - edges covered to the threshold are **saturated** and lose their attraction
-  — outright under the primitive rule, down to `tauMin` under MMAS; the
+  — outright under the classic rule, down to `tauMin` under MMAS; the
   colony moves the campaign on instead of flogging covered ground.
 
-**Primitive and MMAS trails.** The default colony is the *primitive* rule:
-both channels start at zero, only deposits raise them, and a saturated edge
-loses its attraction outright. `--ant-algorithm mmas` applies the Max-Min Ant
-System's optimistic start and bounds to the attractive channel: every edge
-starts at `tauMax`, and evaporation and saturation keep it between `tauMin`
-and `tauMax`. The floor is `--mmas-tau-min-ratio R` (default 0.05, so
-`tauMin` is 0.5 with the default `tauMax` 10). The repel channel keeps its
+**Classic, MMAS, PACS, and GACS trails.** The default colony is the *classic*
+rule: both channels start at zero, only deposits raise them, and a saturated
+edge loses its attraction outright. `--ant-algorithm mmas` applies the
+Max-Min Ant System's optimistic start and bounds to the attractive channel:
+every edge starts at `tauMax`, and evaporation and saturation keep it between
+`tauMin` and `tauMax`. The floor is `--mmas-tau-min-ratio R` (default 0.05,
+so `tauMin` is 0.5 with the default `tauMax` 10). The repel channel keeps its
 `[0, tauMax]` range, because zero means "no catastrophe was taught here";
 the sparse `(marking, T-suffix)` pair store also keeps `[0, tauMax]`, because
-a floor there would retain every pair ever deposited. `classic` is accepted
-as a synonym for `primitive`.
+a floor there would retain every pair ever deposited.
+
+`--ant-algorithm pacs` adds a population of elite walks. Every walk is
+scored by the rewards its arrivals earned (a sought target 3, a fresh
+frontier 2, a catastrophe -2, and an expansion 1), and the best
+`--ant-population N` walks (default 10) are kept. Only a walk with a
+positive score competes, and an edge counts once per walk even if the walk
+crosses it twice. An edge used by a share of that population gains up to
+1.0 of extra attractive weight, scaled by the share, so a route that
+repeatedly pays is preferred without waiting for the edge channels to
+evaporate into the same shape. This is a translation, not the published
+PACS: the comparison paper names PACS only as a population-based ACO and
+does not define its update; its reported evaluation is on the TSP. Here the
+population is a bonus over the same edge channels, because a test run is
+not a tour and its reward is not a path length.
+
+`--ant-algorithm gacs` follows the GACS of Wang, Zhang, and Li (2026).
+It keeps the MMAS bounds and the elite population, and adds three
+mechanisms. A candidate list keeps the `--gacs-candidates K` strongest
+input edges at a branching marking (default 25; 0 disables the pruning),
+the TSP paper's nearest-neighbour list translated to the current
+weights. The deposit weight grows with the iteration count from 1
+toward 3 (the paper's `omega(t)` in [1,3]); the fixed horizon of 500
+iterations is the point at which the curve is within 1/e of its maximum,
+because a campaign has no fixed iteration total. When the total arrival
+reward fails to improve for `--gacs-stagnation N` iterations (default
+15), the attractive channel is smoothed toward `tauMax` by
+`--gacs-smoothing R` (default 0.3), the paper's stagnation rule with
+`Istag = 15` and `lambda = 0.3`. The candidate list does not prune the
+SUT's own moves: the SUT offers those, the tester cannot choose them.
+
+`--lookahead N` gives every choice a forward view. Before the ant weighs an
+edge, it walks the model breadth-first up to N steps (0..8, default 0) from
+the marking the edge would enter, and adds 1.0 to the attractive weight when
+that view contains a still-sought target, an unexpanded marking, or an
+uncovered outgoing edge; a forbidden marking in the view adds 1.0 to the
+repel. The search is capped at 256 markings, so one choice cannot turn into
+a full exploration. The view is a hint, not a second oracle: it only sees
+the model's current graph and the coverage database, and its counter
+(`lookahead_checks`) shows in the JSON.
 
 The rule does not change which events deposit: every ant still lays its
-lessons at arrival. It changes the arithmetic those lessons live in. Both
-rules are visible in the output: the `Guidance` block ends the colony line
-with `primitive` or `mmas (attract floor N)`, the campaign JSON carries
-`ant_algorithm` and `mmas_tau_min_ratio`, and the pheromone dump carries
-`algorithm` and `tau_min`.
+lessons at arrival. It changes the arithmetic those lessons live in, and
+the variants add a population or a forward view on top. All are visible in
+the output: the `Guidance` block ends the colony line with `classic`,
+`mmas`, `pacs` or `gacs` (with the floor, population, candidate list,
+smoothing events or look-ahead checks that apply), the campaign JSON
+carries `ant_algorithm` and the variant's knobs, and the pheromone dump
+carries `algorithm` and `tau_min`.
 
-The measurement is the reason MMAS stays opt-in. On the 1000-state fork
-benchmark behind §7.4 it produces exactly the same crashes, productive runs,
-and coverage as the primitive rule, with and without the T-suffix: the pair
-layer and the event deposits dominate the initial edge values. On the
+The measurement is the reason the variants stay opt-in. On the 1000-state
+fork benchmark behind §7.4 all four rules produce exactly the same crashes,
+productive runs, and coverage, with and without the T-suffix: the pair layer
+and the event deposits dominate the initial edge values. On the 50-state
 readers-writers model, twenty seeds of eight 300-event runs with the T-suffix
-give 64.9 covered edges on average for MMAS and 64.6 for primitive, with a
+give 64.9 covered edges on average for MMAS and 64.6 for classic, with a
 paired standard deviation of 18 edges: ten wins, nine losses, and one tie,
 which is noise, not an improvement. A zero floor and a 0.005 floor move the
-mean by less than one standard error. The 32,252-state long-running pipeline
-is likewise mixed (primitive 280/272/278 edges over three seeds, MMAS
-283/285/276). The option is therefore a way to test the trail rule, not a
-replacement for the default.
+mean by less than one standard error. The 32,252-state long-running
+pipeline is where the scale effect finally shows: at a 120-second budget on
+one seed and ant seed 0, classic reaches 7,970
+markings and 9,033 edges in 106.6 CPU seconds, MMAS 8,115/9,205 in 107.9,
+PACS 8,063/9,145 in 107.0, GACS 6,020/6,925 in 108.0, the two-step forward
+view 7,207/8,110 in 107.7, and GACS with one-step look-ahead 5,566/6,415 in
+106.0. Every campaign stopped on the time budget, not the 800-run cap after
+285 to 365 runs, and all six consumed 106.0 to 108.0 CPU seconds. MMAS is
+1.8% ahead of classic in markings and 1.9% in edges, but at equal 356 runs
+its lead is only 0.2%, and most of the final gap is nine extra runs. PACS is
+1.2% ahead at the budget yet identical to classic through 355 runs; its
+bonus changed its first choice at run 356, and its final advantage is seven
+extra runs. GACS is 24.5% below classic at the budget and 16.3% below at
+equal 304 runs, with 1,278 smoothing events. The forward view does not pay
+for its search: two-step look-ahead is 9.6% below classic at the budget
+because it completes 15% fewer runs, though 0.4% ahead at equal 303 runs;
+one-step look-ahead on GACS is 7.5% below GACS at the budget and 3.1% below
+at equal 285 runs. One seed is a sample, not a ranking, so every variant
+remains an experiment rather than a new default.
 
 The colony steers through the **suggester**, the part that decides which
 input the next run sends; `--seed N` seeds the run's random tie-breaks
@@ -1670,12 +1725,13 @@ Campaign shape:
 | option | default | meaning |
 |--------|---------|---------|
 | `--max-runs N` | 20 (campaign), 1 (run) | runs per campaign; `eggembt run` accepts only 1 and points to `eggembt campaign` otherwise |
+| `--max-markings N` | 0 (off) | stop after N newly covered markings in this campaign; the run that crosses the cap is kept (§8.5) |
 | `--max-events N` | 10000 | events per run; reaching it ends the run normally and marks it stopped ("run length limit", §8.5, §12.10) |
 | `--threshold N` | 1 | visits after which a state/edge counts as covered |
 | `--initial NAME` | all | start only from this initial marking; repeatable |
 | `--seed N` | 0 | seed for random tie-breaks; 0 = deterministic order; same seed reproduces a campaign |
 | `--no-analyze` | off | skip the static analysis of the model |
-| `--max-states N` | 1000000 | limit of the reachability graph (§3.3) |
+| `--max-states N` | 1000000 | limit of the reachability graph (§3.3); not a marking cap, use `--max-markings` for that |
 | `--budget DURATION` | 0 (no limit) | wall-clock budget for the whole campaign: a bare number is seconds, or use `ms`, `s`, `m`, `h` (`500ms`, `90s`, `10m`, `2h`); the campaign stops there as a normal stop (§8.5) |
 | `--sync-events` | off | hold the SUT at the model's `"sync"` events until the tracker has handled and acknowledged them (§2.3); needs a plug-in that can acknowledge |
 | `--hunt-rare` | off | hunt the transitions the model marks `"rare"`: they outrank every other goal, an enabled rare move gets its `wait-for` as a dwell, and the campaign stays incomplete while one is unseen with attempts left (§8.5) |
@@ -1712,8 +1768,13 @@ Guidance (the ant colony, §7):
 |--------|---------|---------|
 | `--no-ants` | off | switch the colony off |
 | `--ant-seed N` | 1 | seed of the colony's walks |
-| `--ant-algorithm A` | primitive | `primitive` \| `classic` \| `mmas`; MMAS starts the attractive channel at `tauMax` and keeps it above the floor (§7.1) |
-| `--mmas-tau-min-ratio R` | 0.05 | the MMAS floor as a fraction of `tauMax`, 0–1 (§7.1) |
+| `--ant-algorithm A` | classic | `classic` \| `mmas` \| `pacs` \| `gacs`; MMAS starts the attractive channel at `tauMax` and keeps it above the floor, PACS adds a population of elite walks, GACS adds a candidate list, adaptive deposits and stagnation smoothing (§7.1) |
+| `--mmas-tau-min-ratio R` | 0.05 | the MMAS/GACS floor as a fraction of `tauMax`, 0–1 (§7.1) |
+| `--ant-population N` | 10 | PACS/GACS elite walks; 1–10000 (§7.1) |
+| `--gacs-candidates N` | 25 | GACS's candidate-list size at a branching marking; 0 disables it (§7.1) |
+| `--gacs-stagnation N` | 15 | non-improving GACS iterations before smoothing (§7.1) |
+| `--gacs-smoothing R` | 0.3 | GACS's smoothing fraction toward `tauMax`, 0–1 (§7.1) |
+| `--lookahead N` | 0 (off) | steps of forward view per choice; 0–8 (§7.1) |
 | `--unexplored-attraction N` | 1, or the model's `strategy.frontier_deposit` | the ants' deposit on an unexplored marking or an uncovered edge; 0–1000, higher values push the campaign toward the unresolved frontier (§7.1) |
 | `--target-attraction N` | 2.0 | the ants' deposit when they reach a still-sought target; 0–1000, capped at `tauMax` like every deposit (§7.1, §12.1) |
 | `--flat-catastrophe` | off | catastrophe deposits stay flat instead of growing with the way in |
@@ -1893,7 +1954,7 @@ Inspection (`report` only; §10.5):
 | `--net-dot FILE` | write the Petri net itself for Graphviz, coloured by which places and transitions the campaign reached |
 | `--net-coverage FILE` | write the same counts as JSON: every place with its visits and every transition with its hits (§10.5) |
 | `--tsuffix N` | rebuild the pair store at the campaign's `--tsuffix`, so `--dump-pheromone` can show it |
-| `--ant-algorithm A` | rebuild the edge channels with the campaign's trail rule (`primitive` or `mmas`) |
+| `--ant-algorithm A` | rebuild the edge channels with the campaign's trail rule (`classic`, `mmas`, `pacs` or `gacs`) |
 | `--mmas-tau-min-ratio R` | the MMAS floor used by that rebuild, 0–1 |
 
 `report` also accepts `--coverage-elements` and `--dump-pheromone` from the
@@ -2063,11 +2124,13 @@ which transitions were seen, but starts the attempt budget fresh.
 
 Rare goals outrank coverage, so the campaign does not call itself complete
 while a rare transition is unseen and still has attempts. The hard limits
-remain hard: `--max-runs`, `--max-events`, `--max-states`, and `--budget`.
-When one of the first two cuts the hunt short, the stop reason says so:
+remain hard: `--max-runs`, `--max-markings`, `--max-events`,
+`--max-states`, and `--budget`. When a run, marking, or wall-clock cap cuts
+the hunt short, the stop reason says so:
 
 ```
 run limit reached; rare transitions still unseen
+marking limit reached; rare transitions still unseen
 time budget reached; rare transitions still unseen
 ```
 
@@ -2098,11 +2161,12 @@ would otherwise have (in particular 0, unless `--require-complete` finds the
 coverage incomplete). And a budget does not pretend the campaign finished:
 `"complete"` stays false unless the campaign really covered everything. The
 default is 0 — no limit — so a campaign still stops on `--max-runs`,
-`--max-events` or completeness.
+`--max-markings`, `--max-events`, or completeness.
 
-**Usage caps.** `--max-runs`, `--max-events`, `--max-states`, and `--budget`
-are the campaign's usage caps: they bound how much of the experiment is run,
-not what the SUT can do. A run or campaign that reaches one is shown as
+**Usage caps.** `--max-runs`, `--max-markings`, `--max-events`,
+`--max-states`, and `--budget` are the campaign's usage caps: they bound how
+much of the experiment is run, not what the SUT can do. A run or campaign
+that reaches one is shown as
 `stopped`, with the cap as the explanation, and the outcome keeps its honest
 value: an ordinary run stays `completed`, while a run that reached an error
 marking at its last event stays `error_reached`. The console says it twice,
@@ -2114,11 +2178,14 @@ in the run line (which starts `run 1    stopped`) and in the closing line
 `"termination":"usage-cap"`; the campaign JSON and the campaign log add
 `termination_reason`, the short cap name.
 
-A campaign stopped by `--max-runs` or `--budget` normally ends `incomplete`
-with a stop reason that names the cap (`run limit reached`, `time budget
-reached`). `--max-states` bounds the reachability graph, so it caps the
-markings the tool will create before it stops expanding; a campaign whose
-coverage is complete over that truncated graph still says
+A campaign stopped by `--max-runs`, `--max-markings` or `--budget` normally
+ends `incomplete` with a stop reason that names the cap (`run limit
+reached`, `marking limit reached`, `time budget reached`). `--max-markings`
+counts the fresh markings this campaign credited and stops after the run
+that crosses the cap, so the final count can exceed it by the run's last
+new markings. It is not `--max-states`, which bounds the reachability graph
+and therefore the markings the tool will create before it stops expanding;
+a campaign whose coverage is complete over that truncated graph still says
 `stopped (usage cap: state limit reached); coverage complete`, because its
 completeness is a fact about the explored graph, not the whole model.
 `--max-events` bounds one run and lets the campaign continue while runs
@@ -2247,7 +2314,9 @@ number that starts again. The run verdict is the manager's word:
 `pass` (completed), `finding` (error reached), `crash` (SUT crashed),
 `fail` (deviation, quiescence, or livelock), or `aborted`. The campaign verdict is
 `complete` or `incomplete`; the entry also carries the stop reason, the run,
-fault, and crash counts, the wall-clock time, and the coverage figures.
+fault, and crash counts, the wall-clock and CPU time, and the coverage
+figures. When `--max-markings` was set, it also carries the fresh markings
+the campaign counted and the cap.
 
 ```
 {"type":"header","format":"eggembt-log","version":1,"campaign":1,"tool":"v0.2.9","time":"2026-12-07T06:15:00Z","spec":"logged","spec_version":"1.4","sut_version":"build-4711","command":"eggembt run logged.json --simulate --quiescence 40 --max-runs 1 --no-color --log-note 'Test Manager: Phase 7 complete.'","notes":["Test Manager: Phase 7 complete."]}
@@ -2268,8 +2337,9 @@ typo cannot quietly mix two formats.
 [--json FILE]` reads the diary back.
 The default view prints the header and one block per campaign: its verdict
 and stop reason, the run, fault, and crash counts, the coverage, the
-wall-clock time, the notes, and the command line when it differs from the
-header's. `--campaign N` selects one attempt and `--last N` the last few;
+wall-clock and CPU time, the marking cap when one was set, the notes, and
+the command line when it differs from the header's. `--campaign N` selects
+one attempt and `--last N` the last few;
 `--runs` adds every run entry of the selected attempts, oldest first, with its
 verdict, outcome, event count, the states and edges it added, and its
 duration. `--json FILE` writes the header, the runs, the campaigns, and the
@@ -2664,7 +2734,10 @@ Time  campaign 25.5 ms, mean run 25.4 ms (longest 25.4 ms), 313.7 events/s
 `model`, `spec_name`, `spec_version`, `sut_version`, `complete`,
 `stop_reason`, `termination`, `termination_reason`, `runs`, `coverage`,
 `warnings`, `seed`,
-`ant_seed`, `ants`, `ant_walks`, `ant_iterations`,
+`ant_seed`, `ants`, `ant_walks`, `ant_iterations`, `ant_algorithm`,
+`mmas_tau_min_ratio`, `ant_population`, `gacs_candidates`,
+`gacs_stagnation`, `gacs_smoothing`, `lookahead`, `population_replacements`,
+`smoothing_events`, `lookahead_checks`, `new_markings`, `max_markings`,
 `catastrophe_time_pricing`, `coverage_threshold`, `deadlock_policy`,
 `livelock_policy`, `satisfied_target_policy`, `dump_on_deviation`, `dump_on_quiescence`,
 `dump_on_livelock`, `tsuffix`, `unexplored_attraction`, `restored_pheromones`,
@@ -2694,7 +2767,14 @@ carries `"budget_reached"` — true for the run the wall-clock budget cut
 short (§8.5). `termination` is `"usage-cap"` when a usage cap ended the
 campaign, with `termination_reason` naming it; both keys are absent
 otherwise. A run cut by its own cap carries `"termination":"usage-cap"` and
-keeps its `outcome` (normally `completed`) (§8.5). `hunt_rare` is the boolean campaign switch and
+keeps its `outcome` (normally `completed`) (§8.5). `new_markings` and
+`max_markings` are the campaign's fresh markings and its cap (0 = none,
+§8.5); the `ant_*`, `gacs_*`, and `lookahead` keys name the rule and its
+knobs (§7.1), and `population_replacements`, `smoothing_events`, and
+`lookahead_checks` say how often the chosen mechanism actually ran. The
+`time` object carries `wall_ms`, `mean_run_ms`, `events_per_s`, and
+`cpu_ms`, the process's user plus system CPU time (§14.3). `hunt_rare` is
+the boolean campaign switch and
 `rare_transitions` is always present (possibly empty), one object per marked
 transition: `{transition, label?, p, attempts, wait_for_ms, seen,
 attempts_used}`. `seen` is definite transition coverage, so an ambiguous
@@ -2876,7 +2956,7 @@ transition's definite steps, the same number the drawing colours by.
 what steered the ants:
 
 ```
-{"model": "atm", "algorithm": "primitive", "tsuffix": 4, "tau_max": 10,
+{"model": "atm", "algorithm": "classic", "tsuffix": 4, "tau_max": 10,
  "tau_min": 0, "iterations": 37, "ant_walks": 740,
  "edges": [{"from": "...", "transition": "insert_card", "label": "card.insert",
             "to": "...", "attract": 0, "repel": 0.5007, "region": 0}],
@@ -2888,7 +2968,7 @@ what steered the ants:
 with the key in full (§7.2), empty when the layer is off. Names replace ids on
 purpose: edge ids only mean something inside the session that made them.
 `algorithm` and `tau_min` name the trail rule; `tau_min` is 0 under the
-primitive rule and the MMAS floor otherwise (§7.1).
+classic rule and the MMAS floor otherwise (§7.1).
 
 `report` rebuilds the colony from the log, which records steps but not its
 settings — so give it the campaign's `--tsuffix N`, or the pair store comes out
@@ -3107,7 +3187,7 @@ any time; a campaign-log entry cannot, because the diary also carries
 | **run / campaign / round** | one encounter with the SUT / all runs of one invocation / one invocation (§4) |
 | **attempt (of a log)** | one campaign invocation's span in a run log, marked by a `session` line and named `campaign` in the campaign log; `report --attempt N` and `campaign-log --campaign N` select one (§8.3, §8.8, §10.7) |
 | **run log** | the record every run is appended to — a file or a named log in a MariaDB database; a session line opens each attempt, continued runs replay, and `report`, `compare`, and `logs` read it (§4, §7.3, §8.3, §10.7) |
-| **usage cap** | a campaign boundary (`--max-runs`, `--max-events`, `--max-states`, or `--budget`) that ends the experiment before coverage is complete; a capped run or campaign is shown as `stopped` with the cap as its explanation, and the JSON/log carry `termination` (§8.5) |
+| **usage cap** | a campaign boundary (`--max-runs`, `--max-markings`, `--max-events`, `--max-states`, or `--budget`) that ends the experiment before coverage is complete; a capped run or campaign is shown as `stopped` with the cap as its explanation, and the JSON/log carry `termination` (§8.5) |
 | **MariaDB run log** | the optional database backend: `mariadb://` URL, one `eggembt_logs` row per named log with the schema version, one `eggembt_sessions` row per attempt with its quiescence timer, one `eggembt_runs` row per run with its attempt, note-truncation flag, and full run JSON, and one `eggembt_transitions` row per run and transition for visit and duration statistics (§8.3) |
 | **firing interval (upper bound)** | the event-to-event time that carried a visit; includes transport and timer grain, so it bounds the firing time rather than sampling it (§8.3) |
 | **input-to-output interval** | the agent's capture of an input acknowledgement to its capture of the identifying output; excludes the transport to and from the tester (§8.3) |
@@ -3241,12 +3321,13 @@ from the log and then applies the same watch.
 
 The unresolved frontier's deposit has the same ceiling. The ants' default
 is 1.0; `--unexplored-attraction N` can raise it to 1000, but 64, 256, and
-1000 produce the same campaign run for run on the long-running pipeline,
-because the five-step back-propagation halo is already at `tauMax` at every
-depth when N is 64. At equal runs, values 4 and 16 stay within about 1 % of
-the default, while 0 has about 28 % fewer markings and 25 % fewer edges at
-200 runs. The default is the setting to keep; an exceptional value is not a
-tuning win.
+1000 produce identical campaigns through 308 runs on the long-running
+pipeline, because the five-step back-propagation halo is already at
+`tauMax` at every depth when N is 64. At 50, 100, and 200 equal runs,
+values 4 and 16 stay within about 1 % of the default, and 64, 256, and
+1000 within half a percent through 290 runs; 0 has 30 % fewer markings
+and 28 % fewer edges at 100 runs, and 28 %/25 % fewer at 200. The default
+is the setting to keep; an exceptional value is not a tuning win.
 
 ### 12.2 The pair layer matches exactly, so it is only as good as the repetition
 
@@ -3313,13 +3394,14 @@ argue for a lower per-suggestion rate: the default is tuned for intervals of
 tens of suggestions, not hundreds. Boundary aging needs no such adjustment,
 because its retention is one rate step per run whatever the run length; its
 risk is the opposite one, a stale lesson steering a whole run. The
-long-running campaigns price that risk: at equal runs, boundary aging was
-about 10 % behind vanilla on the repair-heavy pipeline. Neither schedule is
+long-running campaigns price that risk: at 100 equal runs, boundary aging was
+about 10 % behind vanilla on the repair-heavy pipeline; at 800 runs the gap
+had narrowed to 1–2 %, and it used about 15 % less CPU. Neither schedule is
 uniformly better; the interval and the staleness decide.
 
 The bounded-trail variant of §7.1 does not change this picture on the
 measured models: with MMAS the fork and the 200-step deep corridor have the
-same crashes and productive runs as with the primitive rule, and the
+same crashes and productive runs as with the classic rule, and the
 readers-writers means differ by less than one standard error. A floor keeps
 a trail from being forgotten, but the decisions here are dominated by the
 pair layer and by the deposits themselves, so a floor alone is not a
@@ -3426,8 +3508,8 @@ the point of the switch, but it is also a real cost:
 - **An unreachable rare transition keeps the campaign alive.** If its
   enabling place never holds a token in the explored graph, no dwell can
   happen and no attempt can be spent, but the transition stays pending; the
-  campaign runs to `--max-runs`, `--max-events`, `--max-states` or
-  `--budget`, and the stop reason names the rare hunt.
+  campaign runs to `--max-runs`, `--max-markings`, `--max-events`,
+  `--max-states` or `--budget`, and the stop reason names the rare hunt.
 - **The idle timeout is suspended during a dwell.** A SUT that hangs inside
   one is noticed only when the dwell ends; a stop request and the budget are
   still honoured.
@@ -3799,16 +3881,48 @@ The setup used for the long-running pipeline is:
       --budget 300s --max-runs 180 \
       --log contrib/long-running.runs.jsonl \
       --log-file contrib/long-running.campaign.jsonl \
-      --log-note "L1 daily campaign, 15 December 2026, day 1"
+      --log-note "L1 daily campaign, 15 December 2026, day 1: about 5000 new markings"
 
 Day 1 stopped on the run limit after 180 runs and 91.8 seconds, at 5,032 of
-32,252 markings and 5,568 of 43,002 edges. A three-run continuation from a
-copy of the log restored those runs and reached 5,090 markings and 5,635
-edges. `--log` replays the old runs, restores their coverage and their
-pheromone (50 % carry-over by default), and starts a new attempt; the
-campaign log is the day's management record. The easy frontier is consumed
-first, so the marginal yield per run falls; the series is reported in
-`journal.md` §69 and continued daily.
+32,252 markings and 5,568 of 43,002 edges. Day 2 kept the same model, agent,
+priority, and quiescence, raised the run cap to 240, and added the marking
+cap:
+
+    ./build/eggembt campaign contrib/long-running.json \
+      --agent "./build/long-running-agent both-fixed" \
+      --quiescence 40 --goal-priority coverage \
+      --budget 300s --max-runs 240 --max-markings 5000 \
+      --log contrib/long-running.runs.jsonl \
+      --log-file contrib/long-running.campaign.jsonl \
+      --log-note "L1 daily campaign, 15 December 2026, day 2: about 5000 new markings"
+
+It added 240 runs, 3,864 markings, and 4,584 edges, in 111.9 seconds and
+103.5 seconds of CPU, reaching 8,896 of 32,252 markings (28%) and 10,152 of
+43,002 edges (24%), with all 138 transitions again. The run limit stopped
+it, not the marking cap, so the cap is headroom rather than the control.
+`--log` replays the old runs, restores their coverage and their pheromone
+(50 % carry-over by default), and starts a new attempt; the campaign log is
+the day's management record. The easy frontier is consumed first, so the
+marginal yield per run fell from 28.0 to 16.1 new markings as the series
+continued.
+
+Day 3 used the same command with the day 3 note:
+
+    ./build/eggembt campaign contrib/long-running.json \
+      --agent "./build/long-running-agent both-fixed" \
+      --quiescence 40 --goal-priority coverage \
+      --budget 300s --max-runs 240 --max-markings 5000 \
+      --log contrib/long-running.runs.jsonl \
+      --log-file contrib/long-running.campaign.jsonl \
+      --log-note "L1 daily campaign, 17 December 2026, day 3: about 5000 new markings"
+
+It added 240 runs, 2,718 markings, and 3,291 edges, in 97.7 seconds and
+88.4 seconds of CPU, reaching 11,614 of 32,252 markings (36%) and 13,443 of
+43,002 edges (31%), with all 138 transitions again. The run limit stopped
+it again; the 5,000-marking cap is still headroom. The marginal yield fell
+from 16.1 to 11.3 new markings per run, and the daily additions have more
+than halved since day 1 (5,032, 3,864, 2,718). The series is reported in
+`journal.md` §69--70 and continued daily.
 
 ### 13.10 A checklist
 
@@ -3880,8 +3994,9 @@ enough. On the 200-step corridor the default loses the lesson and five
 crashes follow; `--evaporation-repel 0.005`, four times slower, recovers the
 boundary result exactly (two crashes, two long runs, 605 edges). Boundary
 aging needs no rate change for retention, because one run costs one step,
-but it keeps a wrong lesson for the whole run, and at equal runs it was
-about 10 % behind vanilla on the repair-heavy long-running model.
+but it keeps a wrong lesson for the whole run, and at 100 equal runs it was
+about 10 % behind vanilla on the repair-heavy long-running model; at 800
+runs the gap was 1–2 %, with about 15 % less CPU.
 
 So tune retention against the interval between the deposit and the
 decision, and tune staleness against the chance that the lesson is wrong.
@@ -3911,31 +4026,44 @@ label means.
 ### 14.3 Campaign boundary conditions: wall time and CPU
 
 A campaign is an experiment with a boundary. `--budget` stops it wherever
-the clock says, `--max-runs` and `--max-events` stop it at a count, and
-`--max-states` stops the graph from growing past a limit. The stop reason
-is part of the result: "run limit reached" and "time budget reached" are
-not the same campaign as "coverage complete", even when the printed
-coverage numbers look similar.
+the clock says, `--max-runs`, `--max-markings`, and `--max-events` stop it
+at a count, and `--max-states` stops the graph from growing past a limit.
+The stop reason is part of the result: "run limit reached" and "time budget
+reached" are not the same campaign as "coverage complete", even when the
+printed coverage numbers look similar.
 
 Wall time is the least portable boundary. The same budget buys fewer runs
 on a loaded machine, and the campaign's per-run rate depends on the SUT,
-the agent, the transport, and the scheduler. The long-running experiment
-(§12.3, `journal.md` §61) ran two campaigns at a time on a four-core
-desktop and bracketed the load effect with solo campaigns; the 480-second
-budget stopped between 133 and 185 runs. A coverage comparison across
+the agent, the transport, and the scheduler. A coverage comparison across
 machines at equal wall time is therefore not a comparison of the tools; it
 is a comparison of the machines. Compare at equal runs, or record the
 budget, the load, and the stop reason with every result.
 
+CPU time is the portable companion. The campaign report adds the process's
+user and system CPU time in `time.cpu_ms`, and the console prints it after
+the wall time (`campaign 480 s, ..., CPU 392 s`). It is the work the tester
+did, so it does not grow merely because the machine was busy; a loaded run
+does fewer runs, but each run costs about the same CPU. It still includes
+the cost of the trail rule: GACS's forward view and candidate list do more
+work per choice than the classic rule, and that difference should appear in
+the CPU column rather than be hidden in a wall-time average.
+
+One numerical detail belongs here. The classic rule lets an unattended
+trail decay toward zero; after enough iterations a float reaches the
+denormal range, where arithmetic is much slower. The colony flushes a trail
+below `1e-30` to zero. That value is negligible beside the weight's `+0.1`
+base, so no choice changes, but the CPU time does: on a 100-run probe the
+flush cut classic's CPU by 13% with an identical coverage curve. MMAS never
+sees the artifact because its floor is `tauMin = 0.5`.
+
 CPU availability also changes what `--poll` means. The wait is event-driven,
 so an arriving event is not delayed by the timeout; lowering the timeout
-shortens the silent stretches between the loop's own timer checks. In the
-480-second experiment, `--poll 1` gave 154 runs and 4,470 markings / 4,925
-edges, against 136 runs and 4,096 / 4,497 at the default. The extra runs
-followed the same per-run path. That is a throughput trade, not a better
-test, and the lower value costs timeout wake-ups, not a busy loop. A test
-machine that is also doing something else may prefer the default and a
-larger budget.
+shortens the silent stretches between the loop's own timer checks. A lower
+value buys runs by spending timeout wake-ups, not by making a run better:
+the extra runs follow the same per-run path. That is a throughput trade, not
+a better test, and the lower value costs timeout wake-ups, not a busy loop.
+A test machine that is also doing something else may prefer the default and
+a larger budget.
 
 Two boundaries are not performance knobs at all. `--quiescence`,
 `--ack-timeout`, and `--idle-timeout` decide when the oracle calls the SUT

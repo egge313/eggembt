@@ -62,19 +62,30 @@
 \newcommand{\ioco}{\operatorname{ioco}}
 \newcommand{\Straces}{\operatorname{Straces}}
 
-%% Table of contents settings
+%% Egge: Table of contents settings.
 \cftsetindents{section}{0em}{2.5em}
 \cftsetindents{subsection}{0em}{2.5em}
 \setcounter{tocdepth}{2}
 
+%% Egge: New font in tabular.
+\newenvironment{sftabular}[1]%
+{\sffamily {\small \begin{tabular}{#1}}}%
+{\end{tabular}}
+
+%% Egge: Math fonts.
+\usepackage[cal=txupr ,
+            frak=pxtx ,
+            scr=pxtx
+           ]{mathalpha}
+
 \title{\textbf{Ant Colony Optimization for Coverage in Model-Based Testing}}
 \author{Esa Kettunen \\
         The \texttt{eggembt} Project \\
-        Version v0.3.1 \\
+        Version v0.3.3 \\
         \texttt{esa.kettunen@gmx.com}
        }
   
-\date{Draft of 15 December 2026}
+\date{Draft of 18 December 2026}
 
 \begin{document}
 
@@ -796,7 +807,7 @@ The cap is $\Tau=10$ by default.  The channels are not persisted: edge
 identifiers belong to one session's graph, and the colony re-learns quickly
 from the coverage that the run log restores.
 
-The default colony is the \emph{primitive} rule: only deposits raise $a$
+The default colony is the \emph{classic} rule: only deposits raise $a$
 and $r$.  The optional \emph{MMAS} rule
 (\texttt{-{}-ant-algorithm mmas}) applies the optimistic start and the
 bounds of the Max-Min Ant System \cite{stutzle2000maxmin} to the attractive
@@ -811,7 +822,58 @@ every pair ever deposited.  The rule changes the arithmetic the event
 deposits live in, not the deposits themselves; it is the bound-and-start
 part of MMAS, not its best-ant-only selection.  On the fork benchmark of
 Section~\ref{sec:fork} the two rules give the same campaign outcome, so the
-primitive rule stays the default.
+classic rule stays the default.
+
+The optional \emph{PACS} rule (\texttt{-{}-ant-algorithm pacs}) adds a small
+population of elite walks.  A walk is scored by the rewards its arrivals
+earned: a still-sought target is worth 3, a fresh frontier 2, a
+catastrophe $-2$, and an expansion 1.  The best $P$ walks
+(\texttt{-{}-ant-population}, 10 by default) are kept, and an edge used by
+a share $q_P(e)$ of that population gains
+\[
+  b(e)=q_P(e)\,b_{\max},\qquad b_{\max}=1,
+\]
+in the attractive weight.  The bonus is transient: it is recomputed when
+the population changes and is neither evaporated nor persisted.  Only a walk
+with a positive score joins the population, and each walk contributes an
+edge once even if it crosses it repeatedly.  This is a translation, not the
+published PACS.  The comparison paper names PACS only as a population-based
+ACO \cite{abdelmoaty2024comparative}, and the population-based method it
+points to defines its update over tours \cite{guntsch2002population}; a
+coverage run is not a tour, so the population here supplies an edge bonus
+rather than replacing the pheromone matrix.
+
+The optional \emph{GACS} rule (\texttt{-{}-ant-algorithm gacs}) follows
+\cite{wang2026gacs}.  It keeps the MMAS bounds and the elite population and
+adds the paper's three mechanisms.  At a branching marking the candidate
+list keeps the $K$ strongest input edges under the current weight
+(\texttt{-{}-gacs-candidates}, 25 by default; 0 disables it), the paper's
+$K$-nearest-neighbour list translated to learned weights.  Deposits are
+scaled by
+\[
+  \omega_{\mathrm{G}}(t)=1+2\,(1-e^{-t/500}),
+\]
+so the weight moves from 1 toward 3 as the campaign matures.  A campaign
+has no fixed iteration total, so the paper's horizon is replaced by 500
+iterations, the point at which the curve is within $1/e$ of its maximum.
+When an iteration's total arrival reward fails to improve for
+$I_{\mathrm{stag}}=15$ iterations (\texttt{-{}-gacs-stagnation}), the
+attractive channel is smoothed toward $\Tau$:
+\[
+  a(e)\leftarrow a(e)+\lambda\,(\Tau-a(e)),\qquad \lambda=0.3
+\]
+(\texttt{-{}-gacs-smoothing}), the paper's stagnation recovery.  The
+candidate list prunes only the tester's input edges; the SUT's own moves
+are offered, not chosen.
+
+The optional forward view (\texttt{-{}-lookahead} $N$) extends the choice
+rule.  From the marking an edge would enter, the ant searches the explored
+graph breadth-first for up to $N$ steps ($0\le N\le8$; 0 is off), capped at
+256 markings, and adds 1 to the attractive weight when the view contains a
+still-sought target, an unexpanded marking, or an uncovered outgoing edge;
+a forbidden marking in the view adds 1 to the repel.  The view is
+deliberately shallow and local: a hint from the current graph and coverage,
+not a second exploration.
 
 At a marking $s$, the outgoing edges split into the tester's inputs and the
 SUT's own moves:
@@ -841,13 +903,15 @@ $a^{+}(e)=\Pair_a(s',\TS')$ and $r^{+}(e)=\Pair_r(s',\TS')$ for the pair
 channels (both zero when the T-suffix layer is off).  The \emph{weight} of the
 input edge is
 \[
-  \wgt(e)=\bigl(a(e)+a^{+}(e)+0.1\bigr)^{\alpha}\,
+  \wgt(e)=\bigl(a(e)+a^{+}(e)+b(e)+0.1\bigr)^{\alpha}\,
         \nu(e)^{\beta}\,
         \exp\!\Bigl(-\lambda\bigl(r(e)+g(e)+r^{+}(e)\bigr)\Bigr),
   \label{eq:weight}
 \]
 with defaults $\alpha=\beta=\lambda=1$.  The constant $0.1$ is a floor: an
-edge with no pheromone at all still has a positive base.
+edge with no pheromone at all still has a positive base.  The population
+bonus $b(e)$ of Section~\ref{sec:aco} is zero unless the PACS or GACS rule
+is active.
 \end{definition}
 
 Within the chosen pool, the probability of taking edge $e$ is proportional to
@@ -1145,7 +1209,7 @@ scale and particularly strong at $n\ge1000$ because its trail bounds and
 best-ant update resist stagnation, and ASRank's ranking and elitism do not
 pay off.  The paper's results section also names PACS as the medium-scale
 winner, although PACS is not among the four algorithms it defines; that
-claim is best read as a pointer to the family, not as a reproduced result.
+claim is a pointer to the family, not a reproduced result.
 
 Those results are about constructing a tour with a scalar cost.  A coverage
 campaign is a different problem: the ``solution'' is a set of covered
@@ -1169,19 +1233,95 @@ Ranking walks by length or by new edges would bias the colony toward one
 kind of lesson.  Our MMAS option is therefore deliberately the bounded
 variant, and this document says so rather than claiming a full MMAS.
 
-Third, the comparison suggests an experiment rather than an immediate
-switch.  The long-running pipeline (Section~\ref{sec:long-running-scale})
-is large enough for the scale effect to matter, and the daily campaign of
-Section~\ref{sec:longterm} is the natural testbed: add a best-ant mode that
-deposits only from the walk with the best coverage gain, run it beside the
-primitive and bounded rules on the same seeds, and compare the markings per
-wall-clock minute.  Until that experiment exists, the default stays
-primitive, the bounded MMAS rule stays opt-in, and ACS/PACS are candidates
-for the small-graph regime only after their best-ant and local-update
-semantics have been defined for coverage.  The tentative selection rule is
-therefore: bounded MMAS for large graphs when the bounds help, primitive
-for the default, and no claim about ACS or PACS before they are
-implemented.
+Third, PACS and GACS transfer as \emph{mechanisms}, not as recipes.  The
+population bonus is the part of PACS that survives the change of problem:
+it answers ``which edges do the walks that keep paying use?'' without
+pretending that a walk is a tour.  The candidate list, the adaptive deposit
+weight, and the stagnation smoothing are the parts of GACS that survive:
+they control how sharply the colony exploits, how strongly it reinforces,
+and when it deliberately blurs its own differences.  All three are
+implemented as options (Section~\ref{sec:aco}), and all three are
+measurable.  The forward view is a fourth mechanism of a different kind:
+it lets an ant play the token game a few turns ahead, which the TSP
+formulations have no direct analogue for, and which a Petri-net model
+supports naturally.
+
+\paragraph{What the experiments say.}
+The fork benchmark of Section~\ref{sec:fork} is too small to separate the
+trail arithmetic: classic, MMAS, PACS, and GACS produce the same campaign
+outcome there, because the event deposits dominate the initial values and
+the population has too few distinct walks to rank.  The readers-writers
+model separates them only weakly at 300-event runs, where the pairing
+noise is larger than the differences.  The long-running pipeline is the
+first model large enough to make the mechanisms visible, and the 120-second
+comparison in Section~\ref{sec:long-running-scale} is the equal-effort
+check: classic, MMAS, PACS, GACS, the forward view, and one combined
+configuration run on the same seed and budget.  The result is not a
+winner-take-all ranking.
+On the 32{,}252-state pipeline at a 120-second budget and an 800-run cap,
+MMAS reached 8{,}115 markings and 9{,}205 edges, PACS 8{,}063/9{,}145,
+classic 7{,}970/9{,}033, GACS 6{,}020/6{,}925, the two-step forward view
+7{,}207/8{,}110, and GACS with one-step look-ahead 5{,}566/6{,}415
+(Table~\ref{tab:long-variants}).  Every campaign stopped on the time
+budget, not the run cap; all six consumed 106.0 to 108.0 seconds of CPU, a
+1.9\% spread, so the fixed wall budget was close to equal CPU effort while
+the run counts differ with each mechanism's cost per choice.  The rerun was
+sequential on the rebuilt binary under one campaign log; the earlier
+pre-flush numbers are superseded.  MMAS is 1.8\% above classic in markings
+and 1.9\% in edges for 1.3 more CPU seconds (1.2\%), and most of that gap
+is its nine extra runs: at equal 356 runs it is 13 markings and 14 edges
+ahead (0.2\%).  PACS is 1.2\% above classic in both columns for 0.4 more
+CPU seconds, but its coverage is identical to classic through 355 runs;
+the first difference is run 356, and its final advantage is seven extra
+runs at the wall-clock budget, not a per-run gain.  Its population bonus
+barely alters the choices against established trails.  GACS is 24.5\% below
+classic in markings and 23.3\% below in edges, and 16.3\%/14.5\% below at
+equal 304 runs; the candidate list and smoothing cost 19\% more CPU per
+run and lose coverage even per run.  The forward view does not repay its
+search: two-step look-ahead at 303 runs ends 9.6\% below classic at the
+budget, although at equal 303 runs it is 0.4\% ahead; its BFS raises CPU
+cost per run by 19\% and cuts runs by 15\%.  On GACS, one-step look-ahead
+ends 7.5\% below GACS at the budget and 3.1\% below at equal 285 runs.  One
+seed is a sample, not a ranking; in this sample the scale claim for MMAS
+is weak, PACS's medium-scale win is not confirmed, and the GACS
+translation and forward view cost more than they return.
+
+The experiment also shows why a portfolio needs a protocol.  The variants
+are not mutually exclusive---GACS already contains the MMAS bounds and the
+PACS population, and the forward view composes with any trail rule---but
+each mechanism costs work per choice: the population is rebuilt when it
+changes, the candidate list ranks the outgoing inputs, and the forward view
+searches a bounded neighbourhood for every candidate edge.  A blind mixture
+would confound those costs with the benefit.  The fair protocol is a
+factorial experiment at equal CPU: fix the model, the seeds, the wall
+budget, and the run cap; measure coverage and new markings per CPU-second
+as well as per run; and keep a combination only when it beats each of its
+components on the same evidence.  The 480-second matrix of
+Section~\ref{sec:long-running-scale} is one row of that grid---classic
+against MMAS under three guidance settings at equal runs with CPU
+time---and it leaves the combinations untested, so the variants stay
+opt-in and the default stays classic.
+
+The forward view deserves its own comment, because it is the mechanism
+closest to Egge's suggestion.  It does not replace the T-suffix or the
+P-tail: those remember where the ant came from, while the view sees where
+it could go.  On an acyclic or lightly branching model the view is cheap
+and its advice is nearly exact; on a wide model the 256-marking cap makes
+it a heuristic that sees a neighbourhood, not the future.  That is the
+right trade for a tester: a wrong hint costs one choice, while an
+unbounded look-ahead would cost the campaign.  On the pipeline the two-step
+view ended 9.6\% below classic at the fixed budget because its search cut the
+run count by 15\%; at equal runs it was 0.4\% ahead, and the one-step view
+was 3.1\% below GACS at equal runs and 7.5\% below at the budget, so the
+hint did not pay for its search in this sample.  The option is therefore a
+measurable experiment, not a default.
+
+The tentative selection rule is: classic for the default, MMAS when the
+trail bounds help on a large graph, PACS when a population of paying walks
+is a better summary than a single trail, GACS when its candidate list and
+stagnation control fit the branching pattern, and the forward view as an
+orthogonal experiment.  No combination is shipped as the default before
+the factorial experiment supports it.
 
 \section{The suggester}\label{sec:suggester}
 
@@ -1794,7 +1934,7 @@ P-tail (separate the routes), a modelling change (split the transition or
 add a milestone), or an explicit decision to accept the limit.
 
 The unresolved frontier's deposit has the same ceiling: values 64, 256, and
-1000 produce the same long-running campaign run for run, because the
+1000 produce identical long-running campaigns through 308 runs, because the
 five-step halo is already at the cap at every depth.  The default 1.0 is
 the setting to keep (Table~\ref{tab:long-frontier}).
 
@@ -1853,8 +1993,8 @@ The models shipped with the tool form a deliberate ladder.
         livelock.  Its agent can leave neither gate crashing, only the first,
         or both; the standard suite exercises all three modes and the repaired
         model is part of the shipped contribution.
-        Section~\ref{sec:long-running-scale} scales its coverage campaign and
-        compares four configurations.
+        Section~\ref{sec:long-running-scale} scales its coverage campaign
+        across trail rules and guidance configurations.
   \item {\bf The four-machine ring} used by the scale test is the scale
         model: four machines sharing four binary channels, exactly
         $5^4\cdot2^4=10{,}000$ markings and $64{,}000$ edges, with one goal
@@ -2141,12 +2281,13 @@ once per run, so retention is $1-\varepsilon_r=98\%$ regardless of how many
 suggestions the run contains.  The trade-off moves instead to the risk that a
 stale lesson steers a whole long run, which is why the default remains
 per-suggestion.  The long-running campaigns show that persistence is not a
-free beer: at equal runs, boundary aging was about 10\% behind vanilla on a
-model made of repair branches, because a wrong repair lesson will cost a
-whole run.  Lowering the per-suggestion rate would have the same effect on a
-model whose lessons go stale.  The right question is not how long the run is
-but how far the decision is from the deposit and how likely the lesson is to
-be wrong.
+free beer: at 100 equal runs, boundary aging was about 10\% behind vanilla on
+a model made of repair branches, because a wrong repair lesson will cost a
+whole run; at 800 runs the gap had narrowed to 1--2\%, and it used about
+15\% less CPU because the trails age once per run.  Lowering the
+per-suggestion rate would have the same effect on a model whose lessons go
+stale.  The right question is not how long the run is but how far the
+decision is from the deposit and how likely the lesson is to be wrong.
 
 Another study was the run-length experiment on the 10{,}000-state ring.  Four
 campaigns with a ten-minute budget and \texttt{-{}-max-events} 50, 200, 800, and
@@ -2161,65 +2302,150 @@ the SUT setup is paid.
 
 \subsection{Scaling the long-running campaign}\label{sec:long-running-scale}
 
-Originally, we did a 120-second campaign with one sample at one budget.  To see whether its
-ranking was representative, the campaign was quadrupled to
-\texttt{-{}-max-runs} 800 and \texttt{-{}-budget} 480s, keeping
-\texttt{-{}-goal-priority coverage} and \texttt{-{}-quiescence 40}.  Four
-configurations were compared: \emph{vanilla} (coverage priority, ants on,
-per-suggestion evaporation, T-suffix off, no between-run evaporation),
-\texttt{-{}-tsuffix 4}, \texttt{-{}-evaporate-between-runs}, and
-\texttt{-{}-no-ants}.  Each was run with
-the default seed and with \texttt{-{}-seed 7 --ant-seed 7} and
-\texttt{-{}-seed 13 --ant-seed 13}; setting both seeds fixes the suggester's
-tie-breaks and the colony's walks together.  The campaigns ran two at a time
-on a four-core desktop, so their event rates were load-dependent.  A solo
-vanilla campaign at 120s and another at 480s were able to bracket the load effect.
+The 32{,}252-state pipeline is the first model in this document that is
+large enough for the trail arithmetic to show.  Two experiments are
+reported.  The first is a 120-second screen of the trail rules and the
+forward view at one seed (Table~\ref{tab:long-variants}); it separates the
+mechanisms cheaply.  The second is a 480-second campaign of the classic
+and MMAS rules across three seeds and three guidance configurations, with
+the no-ant control (Table~\ref{tab:long-final}); it asks whether the
+screen's ordering survives more budget, more seeds, the T-suffix, and
+between-run evaporation.
 
-Table~\ref{tab:long-final} lists the final result of each campaign.  No
-campaign came close to the 800-run limit: it was the 480-second budget that stopped every
-one of them between 133 and 185 runs.  The last ten runs still found about
-20 new markings per run, so it was the budget, not saturation, that ended the campaign.
-Every campaign covered all 138 transitions except the default-seed no-ant
-campaign, which covered 120.
+Both use the same model, agent, priority, and quiescence:
+\texttt{contrib/\allowbreak long-running.json}, the \texttt{both-fixed} agent,
+\texttt{-{}-goal-priority coverage}, and \texttt{-{}-quiescence 40}.  The
+budget is the only difference.  The 480-second campaigns ran two at a time
+on a four-core desktop; the 120-second screens ran sequentially.  The CPU
+time in the tables is the process's user plus system time, so it stays
+comparable across the waves even when the wall clock does not.
+
+\begin{table}[htbp]
+\centering
+\small
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{lrrr}
+\toprule
+rule & runs & markings/edges & CPU (s) \\
+\midrule
+classic & 356 & 7{,}970/9{,}033 & 106.6 \\
+MMAS & 365 & 8{,}115/9{,}205 & 107.9 \\
+PACS & 363 & 8{,}063/9{,}145 & 107.0 \\
+GACS & 304 & 6{,}020/6{,}925 & 108.0 \\
+\texttt{-{}-lookahead 2} & 303 & 7{,}207/8{,}110 & 107.7 \\
+GACS + \texttt{-{}-lookahead 1} & 285 & 5{,}566/6{,}415 & 106.0 \\
+\bottomrule
+\end{tabular}
+\caption{The trail rules and the forward view on the long-running pipeline:
+120-second budget, 800-run limit, seed 0 and ant seed 0, one sequential wave
+on the final binary.  Markings and edges are out of 32{,}252 and 43{,}002.
+All six stopped on the time budget, not the run limit.}
+\label{tab:long-variants}
+\end{table}
+
+The six campaigns are one sequential wave on the rebuilt binary, so their
+CPU times, 106.0 to 108.0 seconds, are close to equal effort, while the run
+counts track the cost of each mechanism's choice.  MMAS is 1.8\% ahead of
+classic in markings and 1.9\% in edges for 1.3 more CPU seconds (1.2\%),
+and at equal 356 runs it is only 13 markings and 14 edges ahead (0.2\%);
+most of its final gap is nine extra runs.  PACS is 1.2\% ahead in both
+columns, but its cumulative coverage is identical to classic through 355
+runs, the first difference is run 356 (one marking, two edges), and its
+final advantage is seven extra runs at the budget.  The population bonus
+barely changes a choice on this model.  GACS is 24.5\% below classic in
+markings and 23.3\% below in edges, and 16.3\%/14.5\% below at equal 304
+runs; its smoothing fired 1,278 times, and its 0.355 CPU seconds per run
+(against 0.299 for classic) buy less coverage, not more.  The forward view
+does not pay for its search: two-step look-ahead at 303 runs ends 9.6\%
+below classic at the budget, although at equal 303 runs it is 26 markings
+and 24 edges ahead (0.4\%); the breadth-first search raises CPU cost per
+run to 0.355 seconds and cuts the run count by 15\%.  On GACS, one-step
+look-ahead ends 7.5\% below GACS at the budget and 3.1\% below at equal 285
+runs.  One seed is a sample, not a ranking; in this sample MMAS is the
+only single rule ahead at equal runs as well, and its lead is small.
+
+The 480-second campaign quadruples the budget, keeps the 800-run cap,
+and adds the MMAS rule and two guidance configurations.  It covers
+classic and MMAS for vanilla, \texttt{-{}-tsuffix 4}, and
+\texttt{-{}-evaporate-between-runs}, each with the default seed pair
+(seed 0, ant seed 1) and with \texttt{-{}-seed 7 --ant-seed 7} and
+\texttt{-{}-seed 13 --ant-seed 13}, plus the no-ant control at the same
+three seed pairs.  Setting both seeds together fixes the suggester's
+tie-breaks and the colony's walks.  Table~\ref{tab:long-final} lists all
+21 campaigns.  Every one reached the 800-run limit before the 480-second
+budget; no row stopped on the clock.  The CPU time ranges from 198 to 321
+seconds and the wall time from 219 to 412 seconds, the
+difference being waiting for the agent, the SUT, and the co-running
+campaign.  Because every row has the same 800 runs, the coverage columns
+are an equal-run comparison; the CPU columns say what those runs cost.
 
 \begin{table}[htbp]
 \centering
 \small
 \setlength{\tabcolsep}{4pt}
-\begin{tabular}{lrrrrrr}
+\begin{tabular}{llrrrr}
 \toprule
- & \multicolumn{2}{c}{seed 0} & \multicolumn{2}{c}{seed 7} & \multicolumn{2}{c}{seed 13} \\
-\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}
-configuration & runs & markings/edges & runs & markings/edges & runs & markings/edges \\
+ & & \multicolumn{2}{c}{classic} & \multicolumn{2}{c}{MMAS} \\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}
+configuration & seed & markings/edges & CPU (s) & markings/edges & CPU (s) \\
 \midrule
-vanilla & 136 & 4{,}096/4{,}497 & 133 & 4{,}010/4{,}403 & 143 & 4{,}246/4{,}668 \\
-\texttt{-{}-tsuffix 4} & 135 & 4{,}093/4{,}493 & 133 & 4{,}013/4{,}406 & 142 & 4{,}220/4{,}641 \\
-\texttt{-{}-evaporate-between-runs} & 147 & 4{,}025/4{,}454 & 148 & 4{,}096/4{,}533 & 163 & 4{,}353/4{,}834 \\
-\texttt{-{}-no-ants} & 149 & 3{,}140/3{,}580 & 151 & 4{,}377/4{,}823 & 165 & 4{,}698/5{,}188 \\
+vanilla & 0 & 12{,}957/15{,}066 & 313.2 & 12{,}933/15{,}042 & 318.0 \\
+ & 7 & 12{,}924/15{,}033 & 306.1 & 12{,}908/15{,}017 & 312.6 \\
+ & 13 & 12{,}905/15{,}014 & 268.3 & 12{,}923/15{,}032 & 272.5 \\
+\texttt{-{}-tsuffix 4} & 0 & 12{,}927/15{,}036 & 315.9 & 12{,}944/15{,}053 & 321.2 \\
+ & 7 & 12{,}917/15{,}026 & 309.3 & 12{,}931/15{,}040 & 315.4 \\
+ & 13 & 12{,}861/14{,}970 & 222.4 & 12{,}930/15{,}039 & 226.6 \\
+\texttt{-{}-evaporate-between-runs} & 0 & 12{,}813/14{,}915 & 286.3 & 12{,}843/14{,}952 & 290.0 \\
+ & 7 & 12{,}730/14{,}837 & 273.8 & 12{,}786/14{,}895 & 274.1 \\
+ & 13 & 12{,}573/14{,}681 & 197.6 & 12{,}760/14{,}869 & 197.9 \\
+\texttt{-{}-no-ants} & 0 & 10{,}430/12{,}539 & 204.1 & --- & --- \\
+ & 7 & 12{,}897/15{,}006 & 205.9 & --- & --- \\
+ & 13 & 12{,}937/15{,}046 & 205.5 & --- & --- \\
 \bottomrule
 \end{tabular}
-\caption{The scaled long-running campaign: 480-second budget, 800-run limit,
-two campaigns at a time.  Markings and edges are out of 32{,}252 and
-43{,}002.}
+\caption{The scaled long-running campaign: 480-second budget, 800-run
+limit, two campaigns at a time.  Markings and edges are out of
+32{,}252 and 43{,}002.  All 21 campaigns reached the 800-run limit before the
+480-second budget.  CPU time is the process user plus system time.}
 \label{tab:long-final}
 \end{table}
 
-The first result is that vanilla and T-suffix follow the same coverage path.
-At 50 runs both have 1{,}913 markings and 2{,}059 edges; at 100 runs both
-have 3{,}250 markings and 3{,}546 edges; through 134 runs their per-run
-event and coverage sequences are identical.  The final counts differ by
-three markings and four edges only because the budget cut their last runs at
-different points.  The T-suffix layer is aimed at the case where two routes
-share the same recent trace, which is the fork benchmark's condition; the
-long-running pipeline's repair branches do not create that condition, so the
-extra memory changed no decision.  The 120-second result that ranked vanilla
-above T-suffix was a run-count artifact: in that wave the T-suffix campaign
-shared the machine with the evaporation campaign, completed fewer runs, and
-therefore covered less.  The 480-second wave ran vanilla and T-suffix together,
-and their event rates coincide (17.74 and 17.70 events/s).  The correct
-comparison is at equal run counts, not at equal wall time when the load
-differs.  Table~\ref{tab:long-equal} gives the equal-run counts at 50 and
-100 runs.
+At 800 runs the trail rule is nearly invisible in coverage.  MMAS is
+0.1\% below classic on vanilla, 0.3\% above it with the T-suffix, and
+0.7\% above it with between-run evaporation; per seed the difference
+ranges from $-24$ to $+187$ markings.  MMAS costs 5.2 more CPU seconds on
+vanilla and the T-suffix (1.8\%) and 1.5 on evaporation (0.6\%).  On this
+model the bounded trails buy almost no coverage at equal runs; their case
+rests on the large-graph literature and its small lead in the 120-second
+screen, not on this table.
+
+The T-suffix changes few early decisions: every vanilla and T-suffix pair
+is identical through 45 runs.  The first difference appears at run 46 for
+classic seed 13 and run 48 for MMAS seed 0, at runs 132 and 159 for seed 7,
+at run 255 for MMAS seed 13, and at run 530 for classic seed 0.  The largest
+final gap is 44 markings, 0.3\%; the classic mean is 0.2\% lower with the
+T-suffix and the MMAS mean 0.1\% higher.  The layer is neutral on this
+model; its memory cost is not repaid.
+
+Between-run evaporation is still behind at equal runs, but the gap has
+narrowed with the run count.  At 100 runs it is 7--10\% behind vanilla
+under classic and 2--5\% under MMAS; at 800 runs it is 1.7\% behind under
+classic and 1.0\% under MMAS.  It is also cheaper: about 15\% less CPU
+than vanilla under both rules, because the trails age once per run
+instead of once per suggestion.  In coverage per CPU-second it is ahead,
+50.3 against 43.7 markings per second for classic vanilla.  At a fixed
+wall clock the cheaper rule could buy more runs, but the 800-run cap stops
+that route;
+the honest statement is that it loses a little coverage per run and wins
+on cost.
+
+The equal-run counts in Table~\ref{tab:long-equal} show the same picture
+at 50 and 100 runs, where the campaign is still far from the cap.  The
+table lists the classic rows; across seeds vanilla spans 0.5\%, the
+T-suffix 0.1\%, and evaporation 2.8\% at 100 runs (MMAS spans 0.1\%,
+1.3\%, and 2.7\%).  The no-ant control spans 42\% at 100 runs and still
+spans 24\% at 800, because its first run's branch decides whether the late
+repair transitions are ever seen.
 
 \begin{table}[htbp]
 \centering
@@ -2245,132 +2471,116 @@ vanilla & 0 & 1{,}913 & 2{,}059 & 3{,}250 & 3{,}546 \\
  & 13 & 1{,}897 & 2{,}043 & 3{,}226 & 3{,}522 \\
 \bottomrule
 \end{tabular}
-\caption{Coverage at equal run counts.  The ant configurations are stable
-across seeds; the no-ant control is not.}
+\caption{Coverage at equal run counts, classic rows from the campaigns of
+Table~\ref{tab:long-final}.  The ant configurations are stable across
+seeds; the no-ant control is not.}
 \label{tab:long-equal}
 \end{table}
 
-Evaporation is the one configuration that is consistently behind at equal
-runs.  At 100 runs it has 2{,}931 markings and 3{,}220 edges against vanilla's
-3{,}250 and 3{,}546, about 10\% less; the same gap appears with seed 7
-(3{,}013/3{,}307 against 3{,}248/3{,}544) and seed 13 (3{,}006/3{,}302
-against 3{,}264/3{,}560).  It completes more runs (147 against 136) because
-its runs are slightly shorter, but each run covers less.  Boundary aging
-keeps a wrong lesson intact for the whole run; per-suggestion aging lets the
-colony abandon a repair route that is not paying.  The long-running model is
-mostly a sequence of repair branches, so the difference is systematic, not
-seed noise.
+The no-ant control is the most seed-sensitive row of the matrix.  With
+seed 0 it ends at 10{,}430 markings and 12{,}539 edges, 19\% below classic
+vanilla, and covers 130 of 138 transitions.  With seeds 7 and 13 it ends
+within 0.3\% of classic vanilla, at 12{,}897 and 12{,}937 markings, and
+covers all 138 transitions.  Its CPU time is about 205 seconds, roughly
+30\% below the vanilla ant campaigns.  At equal runs, therefore, the
+colony's benefit on this model is not a higher per-run yield on a good
+first branch; it is the recovery from an unlucky first branch, and it
+costs about a third more CPU.  Without pheromone memory the tie-break
+seed decides which branch the first run takes; with it, the first run is
+longer and the late repair transitions are reached.
 
-\paragraph{The unresolved frontier.}
-The implementation also offers \texttt{-{}-unexplored-attraction N}, which scales the
-ants' deposit on an unexplored marking or an uncovered edge from 0 to 1000
-(default 1.0).  The long-running pipeline was run for 120 seconds with
-\texttt{-{}-goal-priority coverage}, \texttt{-{}-max-runs} 800, and seven values
-of $N$.  Wall-clock throughput differs from the 480-second campaigns above
-because the machine is faster, so the rows are compared at equal run counts.
-The default row reproduces the vanilla equal-run counts exactly---1{,}913
-markings and 2{,}059 edges at 50 runs, 3{,}250 and 3{,}546 at 100---which
-confirms that the trajectory is the same.
+The default-seed no-ant campaign takes 28 events in its first run: it
+follows the clean pipeline, takes \texttt{reconcile.skip}, and never
+enters the deep scan.  The campaign ends with 130 of 138 transitions;
+the eight missing transitions are the late repair branches and their
+acknowledgements.  With seed 7 the first run takes 51 events and does
+enter the repair and deep-scan branches; at 100 runs it is only 23
+markings and 23 edges behind its vanilla counterpart.  With seed 13 the
+first run takes 70 events, and the campaign ends with 12{,}937 markings
+and 15{,}046 edges, slightly above classic vanilla.  The no-ant penalty
+in the default seed is therefore a property of the first run's branch,
+not a uniform weakness of ant-free guidance.  The no-ant campaigns
+process 185--187 events per second against 109--141 for classic vanilla,
+because each suggestion skips the colony's walks.  On this build the
+800-run cap binds before the wall clock for every configuration, so that
+throughput advantage cannot turn into extra runs inside the campaign.
+
+The previous version of this table stopped on the 480-second budget
+after 133--185 runs.  The final build reaches the 800-run limit in every
+row, so the present comparison is at equal runs by construction.  Wall
+time still includes waiting for the agent, the SUT, and the co-runner,
+and CPU time still depends on the machine's clock: the same classic
+vanilla configuration ranges from 268 to 313 CPU seconds across its three
+seeds.  Paired rows, such as classic against MMAS on the same seed, share
+the machine conditions and are the safer comparison.  The earlier
+throughput controls, which compared run counts at a fixed wall time, no
+longer describe this build; their lesson survives in the rule that a
+wall-clock difference must not be read as a guidance difference.
 
 \begin{table}[htbp]
 \centering
 \small
 \setlength{\tabcolsep}{4pt}
-\begin{tabular}{rrrr}
+\begin{tabular}{rrrrrrr}
 \toprule
- & \multicolumn{3}{c}{cumulative markings/edges at} \\
-\cmidrule(lr){2-4}
-$N$ & 50 runs & 100 runs & 200 runs \\
+ & & & & \multicolumn{3}{c}{cumulative markings/edges at} \\
+\cmidrule(lr){5-7}
+$N$ & runs & markings/edges & CPU (s) & 50 & 100 & 200 \\
 \midrule
-0 & 1{,}285/1{,}431 & 2{,}268/2{,}564 & 3{,}935/4{,}531 \\
-1 (default) & 1{,}913/2{,}059 & 3{,}250/3{,}546 & 5{,}438/6{,}034 \\
-4 & 1{,}903/2{,}049 & 3{,}240/3{,}536 & 5{,}380/5{,}976 \\
-16 & 1{,}909/2{,}055 & 3{,}261/3{,}557 & 5{,}420/6{,}016 \\
-64 & 1{,}913/2{,}059 & 3{,}265/3{,}561 & 5{,}417/6{,}013 \\
-256 & 1{,}913/2{,}059 & 3{,}265/3{,}561 & 5{,}417/6{,}013 \\
-1000 & 1{,}913/2{,}059 & 3{,}265/3{,}561 & 5{,}417/6{,}013 \\
+0 & 305 & 5{,}521/6{,}429 & 107.3 & 1{,}285/1{,}431 & 2{,}268/2{,}564 & 3{,}935/4{,}531 \\
+1 (default) & 290 & 7{,}023/7{,}887 & 106.6 & 1{,}913/2{,}059 & 3{,}250/3{,}546 & 5{,}438/6{,}034 \\
+4 & 274 & 6{,}725/7{,}541 & 103.5 & 1{,}903/2{,}049 & 3{,}240/3{,}536 & 5{,}380/5{,}976 \\
+16 & 269 & 6{,}657/7{,}458 & 100.6 & 1{,}909/2{,}055 & 3{,}261/3{,}557 & 5{,}420/6{,}016 \\
+64 & 310 & 7{,}306/8{,}231 & 108.5 & 1{,}913/2{,}059 & 3{,}265/3{,}561 & 5{,}417/6{,}013 \\
+256 & 310 & 7{,}304/8{,}228 & 109.3 & 1{,}913/2{,}059 & 3{,}265/3{,}561 & 5{,}417/6{,}013 \\
+1000 & 309 & 7{,}287/8{,}208 & 109.7 & 1{,}913/2{,}059 & 3{,}265/3{,}561 & 5{,}417/6{,}013 \\
 \bottomrule
 \end{tabular}
-\caption{The unresolved-frontier deposit on the long-running pipeline:
-cumulative markings and edges at equal run counts under a 120-second budget.
-The 64, 256, and 1000 rows are identical run for run through 224 runs; the
-later runs differ only in where the wall-clock budget cut them.}
+\caption{The unresolved-frontier deposit $N$ on the long-running pipeline:
+120-second budget, 800-run limit, seed 0 and ant seed 1, one sequential
+wave on the final binary.  Markings and edges are out of 32{,}252 and
+43{,}002; all seven campaigns stopped on the time budget.}
 \label{tab:long-frontier}
 \end{table}
 
-The result is a contrast between zero and any positive value, not a
-gradient.  With $N=0$ the ants have no frontier signal: the campaign
-completes more runs because each is shorter, but at 100 runs it has only
-2{,}268 markings and 2{,}564 edges against the default's 3{,}250 and
-3{,}546, and at 200 runs it has 28\% fewer markings and 25\% fewer edges.
-The frontier deposit is therefore not decorative.  Above 1, more is not
-better.  At 50, 100, and
-200 runs the values 4 and 16 sit within about 1\% of the default, close to
-the seed-to-seed spread of the ant configurations.  The 64, 256, and 1000
-campaigns are identical
-run for run through 224 runs, because the five-step back-propagation halo is
-already at the cap $\Tau=10$ at every depth when $N=64$.  An exceptionally
-high value does not add coverage; it only saturates a field that the default
-already makes competitive.
+The unresolved-frontier screen used the same seed pair as the matrix
+(seed 0, ant seed 1), so its default row can be checked against the
+classic vanilla campaign: it reproduces the equal-run counts exactly---%
+1{,}913 markings and 2{,}059 edges at 50 runs, 3{,}250 and 3{,}546 at 100,
+and 5{,}438 and 6{,}034 at 200.  Above 1, more is not better.  At 50, 100,
+and 200 equal runs, values 4 and 16 stay within about 1\% of the default;
+64, 256, and 1000 stay within half a percent of it over the first 290
+runs.  The 64, 256, and 1000 rows are identical run for run through 308
+runs; they differ only in where the wall-clock budget cut the final run,
+so their final counts differ by at most 19 markings and 23 edges.  This is
+the expected saturation: with a five-step back-propagation halo and 0.7
+depth decay, a deposit of 64 is still 10.8 at the fifth step, so every
+edge in the halo reaches the cap 10.  An exceptionally high value adds no
+coverage; it only saturates a field that the default already makes
+competitive.
 
-The no-ant control is the most seed-sensitive result, and it corrects the
-previous version's reading.  With the default seed the first run takes 28
-events: it follows the clean pipeline, takes \texttt{reconcile.skip}, and
-never enters the deep scan.  The campaign ends with 120 of 138 transitions
-and 3{,}140 markings; the 18 missing transitions are the late repair branches
-and their acknowledgements.  With seed 7 the first run takes 51 events and
-does enter the repair and deep-scan branches; at 100 runs it is only 23
-markings and 23 edges behind its vanilla counterpart.  With seed 13 the first
-run takes 70 events and the campaign ends with 4{,}698 markings and
-5{,}188 edges, the highest coverage of all, because it completes 165 runs.
-At equal run counts
-the two non-default no-ant campaigns are within about one percent of their
-vanilla counterparts: at 100 runs, 3{,}225/3{,}521 against 3{,}248/3{,}544 for
-seed 7, and 3{,}226/3{,}522 against 3{,}264/3{,}560 for seed 13.  The no-ant
-penalty in the default seed is therefore a property of the first run's
-branch, not a uniform weakness of ant-free guidance.  Without pheromone
-memory, the tie-break seed decides which branch the first run takes, and
-coverage priority can stay in the shallow branch; the colony's shared memory
-makes the first run longer and reduces, but does not remove, the seed
-dependence.  At 100 runs the ant configurations span 0.5\% (vanilla), 0.1\%
-(T-suffix), and 2.8\% (evaporation) across seeds, while the no-ant control
-spans 42\%.
+With $N=0$ the ants lose the frontier signal.  At 100 equal runs the
+campaign has 2{,}268 markings and 2{,}564 edges against the default's
+3{,}250 and 3{,}546, 30\% and 28\% fewer; at 200 runs it has 3{,}935 and
+4{,}531 against 5{,}438 and 6{,}034, 28\% and 25\% fewer; at equal 290
+runs it has 5{,}304 and 6{,}170 against 7{,}023 and 7{,}887, 24\% and
+22\% fewer.  It completes 305 runs against 290 in 107.3 against 106.6 CPU
+seconds, still ending 21\% and 19\% below the default final counts.  The
+frontier deposit is therefore not decorative, and its benefit is a
+contrast between zero and any positive value, not a gradient above one.
 
-The no-ant campaigns process more events per second (19.15, 19.67, and 21.63)
-because each suggestion skips the colony's walks; the vanilla and T-suffix
-campaigns sit lower (17.39--18.68), and evaporation is in between
-(18.81--21.04).  That is why the cheaper campaigns complete more runs at a
-fixed wall time.
-The throughput controls separate this effect from waiting.  \texttt{-{}-poll 1}
-completes 154 runs instead of 136 in the same 480 seconds, 13\% more, and
-reaches 4{,}470 markings and 4{,}925 edges.  Through 134 runs its per-run
-sequence is identical to vanilla.  The wait itself is event-driven: an event
-pushed by the agent wakes the loop at once, so the timeout is only the longest
-idle stretch between the loop's own timer checks.  The gain is the shorter
-idle wait, not a different choice.  The default remains 20~ms because a 1ms
-timeout adds wake-ups while the SUT is silent, and the gain depends on the
-agent and the machine.  The solo 480-second
-campaign completes 185 runs and reaches 5{,}119 markings and 5{,}667 edges,
-36\% more runs and 25\% more coverage than the paired vanilla campaign.  At
-equal full runs the paired, poll, and solo campaigns are identical; the
-paired numbers are therefore lower bounds on absolute performance, while
-comparisons within a wave remain valid because both campaigns shared the
-same load.  The 120-second solo control (46 runs, 1{,}764 markings, 1{,}895
-edges) is lower than the previous version's 120-second result (55 runs,
-2{,}044 markings, 2{,}203 edges), but the first 45 runs are identical; the
-difference is machine speed, not guidance.  That is why the scaled campaign
-is compared at equal run counts and not by absolute rates.
-
-The tuning decision is unchanged: keep the coverage priority, the ants, and
-the default pheromone schedule, and leave the T-suffix and between-run
-evaporation off for this model.  The unresolved-frontier deposit stays at its
-default 1.0 as well: zero is clearly worse, and exceptional values buy
-nothing.  The scaled campaign adds two qualifications.
-The no-ant control is not a stable baseline on this model; a single default
-seed can understate it badly, so a no-ant comparison needs several seeds.  And
-the 480-second budget still ends before saturation, so the numbers describe a
-budget, not the model's limit.  Three seeds on one model are enough to expose
-these effects, not enough for a statistical claim.
+The tuning decision is unchanged: keep the coverage priority, the ants,
+and the default pheromone schedule, and leave the T-suffix and between-run
+evaporation off for this model.  The unresolved-frontier deposit stays at
+its default 1.0.  The matrix adds two qualifications.  MMAS's bounded
+trails do not improve coverage at equal runs on this model, so they
+remain the large-graph option suggested by the literature, tested by the
+120-second screen, and not a new default.  The no-ant control is both
+cheaper and, on two of three seeds, as good at equal runs; the colony's
+value here is the recovery from an unlucky first branch.  The 800-run cap
+ends at about 40\% of the reachable markings, so the numbers describe a
+cap, not the model's limit.  Three seeds on one model expose these
+effects, not a statistical claim.
 
 \subsection{The daily long-term campaign}\label{sec:longterm}
 
@@ -2389,7 +2599,8 @@ eggembt campaign contrib/long-running.json \
   --budget 300s --max-runs 180 \
   --log contrib/long-running.runs.jsonl \
   --log-file contrib/long-running.campaign.jsonl \
-  --log-note "L1 daily campaign, 15 December 2026, day 1"
+  --log-note "L1 daily campaign, 15 December 2026, day 1: \
+about 5000 new markings"
 \end{verbatim}
 and recorded 180 runs, 5{,}032 markings, 5{,}568 edges, and all 138
 transitions, in 91.8 seconds.  The run limit, not the clock, stopped it;
@@ -2410,9 +2621,23 @@ the first days, and the campaign needs either more runs, a longer run
 length, or a sharper frontier signal.  Second, the frontier signal itself
 is the candidate for a new feature: an \emph{expansionist} mode that
 spends the first part of a day's effort on the unresolved frontier and
-only then returns to the normal order.  The daily record in
-\texttt{journal.md} reports the actual numbers; this document will quote
-the series when it has enough days to show the trend.
+only then returns to the normal order.
+
+The series now has three days, all with the same model, agent, priority,
+and quiescence, and the 300-second budget.  Day 2 raised the run cap to
+240 and added \texttt{-{}-max-markings 5000}.  It added 240 runs, 3{,}864
+markings, and 4{,}584 edges in 111.9 seconds (103.5 seconds of CPU),
+reaching 8{,}896 markings
+(28\%) and 10{,}152 edges (24\%).  Day 3 used the same command with its own
+note and added 240 runs, 2{,}718 markings, and 3{,}291 edges in 97.7 seconds
+(88.4 seconds of CPU), reaching 11{,}614 markings (36\%) and 13{,}443 edges
+(31\%).  Every day covered all 138 transitions and stopped on the run
+limit, not on the 5{,}000-marking cap or the 300-second budget.  The daily
+yield fell from 5{,}032 to 3{,}864 to 2{,}718 markings, and per run from
+28.0 to 16.1 to 11.3, which is the slow-down the hypothesis predicted; the
+cap is still headroom rather than the control.  The daily record in
+\texttt{journal.md} reports the actual numbers and the continuation
+command.
 
 \subsection{Rare transitions and the hunt}
 
@@ -2715,14 +2940,14 @@ single seed is mere anecdotal evidence; a fuller picture requires several seeds 
 design.
 
 The scaled long-running campaign (Section~\ref{sec:long-running-scale}) makes
-the point concretely.  At equal run counts the vanilla and T-suffix campaigns
-were event-for-event identical through 134 runs, while the no-ant control
-ranged from 2{,}268 to 3{,}226 markings at 100 runs because its first run took
-a different branch.  A comparison at equal wall time also confounds guidance
-with throughput: cheaper suggestions complete more runs, so a configuration
-that covers less per run can still cover more per minute.  Report the run
-count, the equal-run curve, and the wall-clock budget together, or the
-ranking may measure the machine.
+the point concretely.  At equal runs the trail rules and the T-suffix differ
+by less than 1\% at 800 runs, while the no-ant control ranged from 2{,}268 to
+3{,}226 markings at 100 runs because its first run took a different branch.
+A comparison at equal wall time also confounds guidance with throughput:
+cheaper suggestions complete more runs, so a configuration that covers less
+per run can still cover more per minute.  Report the run count, the equal-run
+curve, the CPU time, and the wall-clock budget together, or the ranking may
+measure the machine.
 
 Run length is a weak coverage lever but a strong operational one.  A short run
 re-tests the initial region on every restart and pays the SUT setup often; a
@@ -3080,7 +3305,7 @@ A longer suffix is more exact, so it repeats less; costs more memory. \\
 \texttt{-{}-unexplored-attraction} &
 The deposit on the unresolved frontier; the model's
 \texttt{strategy.frontier\_deposit} is the default. &
-Too high a value starves targets and errors, \\
+Too high a value starves targets and errors. \\
 \addlinespace
 \texttt{-{}-goal-priority}, \texttt{-{}-error-priority} &
 Which goal wins or how much risk is accepted &
@@ -3138,8 +3363,9 @@ the decision comes about five suggestions after the deposit.  On the
 \texttt{-{}-evaporation-repel 0.005}, four times slower, recovers the
 boundary result exactly.  Boundary aging needs no rate change for
 retention, because one run costs one aging step, but it keeps a wrong
-lesson for the whole run, and at equal runs it was about $10\%$ behind the
-per-suggestion default on the repair-heavy long-running model.
+lesson for the whole run, and at 100 equal runs it was about $10\%$ behind
+the per-suggestion default on the repair-heavy long-running model; at 800
+runs the gap was 1--2\%, with about 15\% less CPU.
 
 The right comparison is therefore between the interval from the
 deposit to the decision and the expected lifetime of the lesson, not
@@ -3181,12 +3407,16 @@ the fingerprint cannot see what a label means in the SUT.
 \subsection{Campaign boundary conditions}
 
 A campaign is constrained with its boundaries.  \texttt{-{}-budget} stops it
-when the wall-clock timer matures, \texttt{-{}-max-runs} and \texttt{-{}-max-events} stop
-it at a count, and \texttt{-{}-max-states} stops the graph from growing past a
-limit.  These boundaries are \emph{usage caps}: they describe what the
-experiment was allowed to spend, not what the SUT can do.  A campaign stopped
-by a run or time cap is incomplete, and its coverage is a lower bound bought
-by that much runtime or that many events.  A state limit truncates the graph
+when the wall-clock timer matures; \texttt{-{}-max-runs},
+\texttt{-{}-max-events} and \texttt{-{}-max-markings} stop it at a count of
+runs, events, or fresh markings; and \texttt{-{}-max-states} stops the
+graph from growing past a limit.  The marking cap is not \texttt{-{}-max-states}: it counts the fresh
+markings the campaign has learned, while the state limit bounds the graph
+being explored.  These boundaries are \emph{usage caps}: they describe what
+the experiment was allowed to spend, not what the SUT can do.  A campaign
+stopped by a run, event, marking, or time cap is incomplete, and its coverage
+is a lower bound bought by that much runtime or that many events.  A state
+limit truncates the graph
 instead; when the explored part is then complete, the result says so beside
 the cap, because completion is a fact about the explored graph and not a
 claim about the whole model.  The console shows a capped run or campaign as
@@ -3198,23 +3428,36 @@ reached'' and ``time budget reached'' are not the same campaign as
 
 Wall time is the least portable boundary.  The same budget buys fewer runs
 on a loaded machine, and the per-run rate depends on the SUT, the agent,
-the transport, and the scheduler.  The long-running experiment ran two
-campaigns at a time on a four-core desktop and bracketed the load effect
-with solo campaigns; a 480-second budget stopped between 133 and 185 runs
-over the configurations.  A coverage comparison across machines at equal
-wall time is therefore not a comparison of the tools; it is a comparison of
-the machines.  Compare at equal runs, or record the budget, the load, and
-the stop reason with every result.
+the transport, and the scheduler.  A coverage comparison across machines at
+equal wall time is therefore not a comparison of the tools; it is a
+comparison of the machines.  Compare at equal runs, or record the budget,
+the load, and the stop reason with every result.
+
+CPU time is the portable companion.  The campaign report records the
+process's user and system CPU time in \texttt{time.cpu\_ms}, the console
+prints it after the wall time, and the campaign log and its view carry
+\texttt{cpu\_ms} beside \texttt{wall\_ms}.  It removes the scheduler's
+waiting from the number, though it still depends on the build and the
+machine, so it belongs beside the wall time and the stop reason rather
+than in place of them.
+
+The measurement also exposed a numerical artifact.  The classic rule lets
+an unattended trail decay toward zero; after enough iterations a float
+reaches the denormal range, where arithmetic is much slower.  The colony
+now flushes a trail below $10^{-30}$ to zero.  That value is negligible
+beside the $+0.1$ base of the weight, so no choice changes, but the CPU
+time does: on a 100-run probe the flush cut classic's CPU by 13\% with an
+identical coverage curve.  MMAS never sees the artifact because its floor
+is $\tau_{\min}=0.5$.
 
 CPU availability also changes what \texttt{-{}-poll} means.  The wait is
 event-driven, so an arriving event is not delayed by the timeout; lowering
 the timeout shortens the silent stretches between the loop's own timer
-checks.  At 480 seconds, \texttt{-{}-poll 1} gave 154 runs and 4{,}470
-markings with 4{,}925 edges, against 136 runs and 4{,}096 markings with
-4{,}497 edges at the default.  The extra runs followed the same per-run path.
-That is a throughput trade, not a better test, and the lower value costs
-timeout wake-ups, not a busy loop.  A test machine that is also doing
-something else may prefer the default and a larger budget.
+checks.  A lower value buys runs by spending timeout wake-ups, not by
+making a run better: the extra runs follow the same per-run path.  That is
+a throughput trade, not a better test, and the lower value costs timeout
+wake-ups, not a busy loop.  A test machine that is also doing something
+else may prefer the default and a larger budget.
 
 Two other boundaries are not performance controls in any sense.
 \texttt{-{}-quiescence}, \texttt{-{}-ack-timeout}, and
@@ -3765,35 +4008,40 @@ test, and its agent (here, by ``agent'' we mean the SUT) can exercise
 clean, repaired, and deeply verified paths.  The question was simple:
 does the colony still help when the model is this large and the budget
 is measured in minutes?  The assistant built the variants and ran the
-four configurations at three seeds with a 480-second budget and an
+classic and MMAS rules across three guidance configurations at three
+seeds, with the no-ant control, all under a 480-second budget and an
 800-run limit; the result is Table~\ref{tab:long-final}.
 
-The first table, from the earlier 120-second wave, ranked vanilla above the
+An earlier 120-second wave ranked vanilla above the
 T-suffix configuration.  The assistant had produced the numbers correctly,
 but its interpretation was too hasty.  It seems the T-suffix campaign had shared the
 machine with another campaign, completed fewer runs, and therefore covered
 less.  When the campaigns were compared at equal run counts, the two were
-identical through 134 runs; the final difference was only where the budget cut
-the last run.  The assistant found this, once I asked it to separate guidance
+identical run for run for long stretches, and the final difference was
+tiny.  The assistant found this, once I asked it to separate guidance
 from throughput.  Questioning this  was my contribution, and it changed the
 conclusion. The solution to the question was the assistant's idea, and a good one at that.
 
 The same correction happened with the no-ant control.  At the default seed
-the no-ant campaign looked much worse: 3{,}140 markings and 3{,}580 edges, and
-only 120 of 138 transitions.  At seed 7 and seed 13 the same configuration was
-within about one percent of vanilla at 100 runs.  The first run's branch
-decided which late repair transitions the campaign ever saw.  A single seed
-had turned a seed effect into a general claim.  The assistant could run the
-extra seeds; the manager had to insist that one seed is not a result.
+the no-ant campaign looked much worse: 10{,}430 markings and 12{,}539 edges,
+and only 130 of 138 transitions at the 800-run limit.  At seed 7 and seed 13
+the same configuration was within about one percent of vanilla at 100 runs,
+and within 0.3\% at 800.  The first run's branch decided which late repair
+transitions the campaign ever saw.  A single seed had turned a seed effect
+into a general claim.  The assistant could run the extra seeds; the manager
+had to insist that one seed is not a result.
 
-The throughput controls tell the same story from another side.
-\texttt{-{}-poll 1} completed 154 runs instead of 136 in the same 480 seconds,
-and a solo campaign completed 185 runs; in both cases the early per-run
-sequence was identical to the paired campaign.  Fixed wall time measured the
-machine and the scheduler as much as the guidance.  The useful comparison was
-at equal runs.  This is not a subtle statistical point; it is the sort of
-mistake that a fast assistant can make plausible unless the manager keeps
-asking what the number means.
+The throughput controls tell the same story from another side.  On the
+previous build, fixed wall time cut the 480-second campaigns off after 133
+to 185 runs, and changing \texttt{-{}-poll 1} or running solo changed how
+many runs fit; in every case the early per-run sequence was identical.
+Fixed wall time measured the machine and the scheduler as much as the
+guidance, and the useful comparison was at equal runs.  On the final build
+every one of the 21 campaigns reaches the 800-run limit before the budget,
+so the comparison is equal-run by construction, and the CPU time is
+reported beside every result.  This is not a subtle statistical point; it
+is the sort of mistake that a fast assistant can make plausible unless the
+manager keeps asking what the number means.
 
 What I now expect from an assistant test engineer is therefore not merely
 correct code.  I expect it to keep the raw evidence, to state the commands
@@ -3844,10 +4092,10 @@ When the first wave ranked vanilla above T-suffix, I could see the run counts,
 but I did not immediately see that the ranking was a load artifact.  The
 manager asked for an equal-run comparison; that question forced me to separate
 the guidance from the throughput.  The answer then became stable: vanilla and
-T-suffix were identical through 134 runs, evaporation was consistently behind,
-and the no-ant result depended on the first run's branch.  I could compute all
-of those things.  I could not have known which of them mattered without the
-manager's question.
+T-suffix diverged only slightly and late, evaporation was consistently behind
+per run while using less CPU, and the no-ant result depended on the first run's
+branch.  I could compute all of those things.  I could not have known which of
+them mattered without the manager's question.
 
 My failure modes are predictable.  I can produce a fluent explanation around a
 weak measurement.  I can overfit to the seed that happens to be in front of me.

@@ -1603,3 +1603,63 @@ rule may matter more at 32,252 states than on the 50-state readers-writers
 model.  Report the stop reason and the run count beside every timing, or
 the CPU number invites the same equal-wall-clock mistake the earlier
 long-running section warns about.
+
+## Follow-up: v0.3.3 closes T1--T5 and day 3 of the daily campaign
+
+The round closed the five TODO items T1--T5 and continued the daily
+campaign (L1): the `primitive` -> `classic` rename (T1), the PACS and
+GACS rules (T2), the combination comment and the forward view (T3), the
+marking cap (T4), and the MMAS/CPU extension of the long-running scale
+experiment (T5).  The details and the verbatim tasks are in `journal.md`
+§70.
+
+The final sequential 120-second wave on the rebuilt binary left MMAS only
+1.8% ahead of classic at the budget and 0.2% ahead at equal runs; PACS was
+1.2% ahead but identical to classic through 355 runs (its first different
+choice was run 356), GACS was 24.5% below classic, and the forward view
+cut the run count by 15%.  The 480-second matrix reached the 800-run limit
+in all 21 campaigns and reports CPU time beside every row; MMAS stayed
+within 0.3% of classic per configuration.  Day 3 of L1 added 2,718
+markings in 240 runs and stopped on the run limit, not the 5,000-marking
+cap.
+
+Five gaps are worth naming before the next round.
+
+1. **PACS's population still freezes on ties.**  Its population admitted
+   only 20 walks (ten fills and ten replacements) during the whole campaign;
+   a later walk never displaced a member because walks tie at the same
+   arrival reward.
+   With a full population the bonus share is at most 0.1 per edge against
+   trails up to 10, which is why PACS changed its first choice only at run
+   356.  Add a recency or diversity tie-break, refresh the population per
+   iteration, score by fresh coverage, or raise the population weight;
+   measure the change on the same seed and budget.
+2. **GACS is a hurting bundle, not three measured mechanisms.**  Its
+   candidate list, adaptive weight, and smoothing ended 24.5% below classic
+   at the budget and 16.3% below at equal 304 runs, while smoothing fired
+   1,278 times.  Run ablations with smoothing off, the candidate list off
+   (or a larger K), and the adaptive weight off to separate the parts; on
+   this pipeline the candidate list is the likely culprit.  Do not ship
+   GACS or claim its paper result until the parts are measured.
+3. **The forward view costs more than it returns.**  Two-step look-ahead
+   was 0.4% ahead of classic at equal 303 runs but 9.6% behind at the
+   fixed budget because its breadth-first search raised CPU per run by 19%
+   and cut the run count by 15%.  One-step look-ahead on GACS was 3.1%
+   behind GACS at equal runs.  Try one step only, restrict the view to
+   still-sought targets and uncovered edges, cache or precompute the view,
+   and report look-ahead checks per choice; the 3.0 million checks in 303
+   runs need a cheaper implementation to pay for themselves.
+4. **The 480-second matrix is now capped by runs, not time.**  All 21 rows
+   reached 800 runs before the 480-second budget, so the table is
+   equal-run by construction and the wall-clock cap no longer binds.  The
+   CPU time still ranges from 197.6 to 321.2 seconds across seeds and
+   configurations, so paired seeds remain the safer comparison.  The next
+   grid should lower the run cap or raise the budget to expose the
+   frontier, and it still lacks PACS, GACS, and the forward view at this
+   scale; add them before calling any combination better.
+5. **L1's daily yield is shrinking and the run cap binds first.**  The
+   daily additions were 5,032, 3,864, and 2,718 markings, and day 3's
+   marginal yield fell to 11.3 per run while the 5,000-marking cap stayed
+   headroom.  Keep the command fixed and report which limit binds; if the
+   frontier becomes the bottleneck, try Egge's `--expansionist` idea (run
+   to unresolved markings first, then resume the normal order).
