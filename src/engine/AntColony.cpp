@@ -64,6 +64,9 @@ void AntColony::ensure()
                                  : 0.0f;
         attract_.resize(n, initial);
         repel_.resize(n, 0.0f);
+        // DeepSeek V4.1 Flash (T12): the per-edge virtual visit counts follow
+        // the lazily growing graph too.
+        antVisits_.resize(n, 0u);
         // DeepSeek V4.1 Flash (T2): a PACS bonus vector follows the graph too.
         populationBonus_.resize(n, 0.0f);
         if (!population_.empty())
@@ -563,7 +566,15 @@ double AntColony::inputWeight(EdgeId e, const TraceCascade &trace) const
 
 double AntColony::weight(EdgeId e, double extraAttract, double extraRepel) const
 {
-    const double novelty = db_.isSaturatedEdge(e) ? 0.01 : 1.0 / (1.0 + static_cast<double>(db_.edge(e).definite));
+    // DeepSeek V4.1 Flash (T12, v0.3.4): Scratch and Persistent replace the
+    // saturating novelty with the count-based formula of the question
+    // document, including the current iteration's virtual ant visits.
+    const double definite = static_cast<double>(db_.edge(e).definite);
+    const double novelty = localUpdateRule(cfg_.algorithm)
+                               ? std::pow(1.0 + definite
+                                              + cfg_.eta * static_cast<double>(antVisits(e)),
+                                          -cfg_.kappa)
+                               : (db_.isSaturatedEdge(e) ? 0.01 : 1.0 / (1.0 + definite));
     // GLM-5.3-Flash: the static off-target region rides with the learned repel
     // (doku section 12 item 5); `extra` carries the (marking, T-suffix) pair
     // layer (doku section 16), both channels in the same places.
@@ -641,6 +652,16 @@ EdgeId AntColony::choose(StateId at, const TraceCascade &trace)
     }
     if (total <= 0.0)
         return pool[static_cast<std::size_t>(uniform01() * static_cast<double>(pool.size())) % pool.size()];
+    // DeepSeek V4.1 Flash (T12, v0.3.4): the ACS pseudo-random-proportional
+    // rule. With probability q0 take the heaviest input edge; otherwise
+    // sample proportionally. Environment moves keep their own rule.
+    if (!takeEnvironment && localUpdateRule(cfg_.algorithm) && uniform01() < cfg_.q0) {
+        std::size_t best = 0;
+        for (std::size_t i = 1; i < weights.size(); ++i)
+            if (weights[i] > weights[best])
+                best = i;
+        return pool[best];
+    }
 
     double pick = uniform01() * total;
     for (std::size_t i = 0; i < pool.size(); ++i) {
@@ -649,6 +670,27 @@ EdgeId AntColony::choose(StateId at, const TraceCascade &trace)
             return pool[i];
     }
     return pool.back();
+}
+
+// DeepSeek V4.1 Flash (T12, v0.3.4): the Scratch/Persistent local update,
+// called right after an ant traverses an input edge. Every input traversal
+// increments that edge's virtual visit count for the current iteration.
+// PERSISTENT also pulls the attractive channel toward a0; SCRATCH leaves the
+// learned channels untouched, and neither mode ever touches the repel channel.
+void AntColony::localUpdate(EdgeId e)
+{
+    if (!localUpdateRule(cfg_.algorithm) || e >= rg_.numEdges())
+        return;
+    if (antVisits_.size() < rg_.numEdges() || attract_.size() < rg_.numEdges())
+        ensure();
+    ++antVisits_[e];
+    ++stats_.localUpdates;
+    if (cfg_.algorithm != AntAlgorithm::Persistent || e >= attract_.size())
+        return;
+    const double xi = std::clamp(cfg_.xi, 0.0, 1.0);
+    const double current = static_cast<double>(attract_[e]);
+    const double next = (1.0 - xi) * current + xi * cfg_.a0;
+    attract_[e] = static_cast<float>(std::clamp(next, 0.0, cfg_.tauMax));
 }
 
 // Returns true if something happened that ends the ant. `reward` is the PACS
@@ -729,6 +771,11 @@ void AntColony::runAnt(StateId start)
         const EdgeId chosen = choose(cur, trace);
         if (chosen == kNoEdge)
             break;  // a dead end: nothing to learn here
+        // DeepSeek V4.1 Flash (T12, v0.3.4): local update right after an
+        // input edge is traversed; an environment move gets neither the
+        // virtual visit nor the persistent pull.
+        if (rg_.net().transitions[rg_.edge(chosen).transition].kind == TransitionKind::Controllable)
+            localUpdate(chosen);
         path.push_back(chosen);
         cur = rg_.edge(chosen).target;
         // DeepSeek V4.1 Flash: prelude/interlude steps stay out of the
@@ -759,6 +806,13 @@ void AntColony::iterate(const std::vector<StateId> &starts, bool evaporate)
     // DeepSeek V4.1 Flash (T2, v0.3.3): GACS's stagnation rule scores one
     // iteration by the total arrival reward its ants earned.
     iterationScore_ = 0.0;
+    // DeepSeek V4.1 Flash (T12, v0.3.4): n_ant(e) resets at the start of
+    // every colony iteration, so only the current iteration's virtual visits
+    // diversify the walk.
+    if (localUpdateRule(cfg_.algorithm)) {
+        ensure();
+        std::fill(antVisits_.begin(), antVisits_.end(), 0u);
+    }
 
     // GLM-5.3-Flash: keep the static off-target region current before anything
     // walks or chooses (a no-op unless the graph grew).

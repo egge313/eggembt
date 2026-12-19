@@ -102,7 +102,9 @@ enum class AntAlgorithm {
     ClassicACO,
     MMAS,
     PACS,
-    GACS
+    GACS,
+    Scratch,
+    Persistent
 };
 
 inline const char *toString(AntAlgorithm algorithm)
@@ -114,10 +116,21 @@ inline const char *toString(AntAlgorithm algorithm)
         return "pacs";
     case AntAlgorithm::GACS:
         return "gacs";
+    case AntAlgorithm::Scratch:
+        return "scratch";
+    case AntAlgorithm::Persistent:
+        return "persistent";
     case AntAlgorithm::ClassicACO:
         break;
     }
     return "classic";
+}
+
+// DeepSeek V4.1 Flash (T12, v0.3.4): Scratch and Persistent use the
+// count-based novelty and the local update of docs/question-egge-claude.md.
+inline bool localUpdateRule(AntAlgorithm algorithm)
+{
+    return algorithm == AntAlgorithm::Scratch || algorithm == AntAlgorithm::Persistent;
 }
 
 // The bounded rules keep the attractive channel in [tauMin, tauMax]. PACS is
@@ -166,6 +179,21 @@ struct AntConfig {
     double gacsOmegaMin = 1.0;
     double gacsOmegaMax = 3.0;
     std::size_t gacsOmegaHorizon = 500;
+
+    // DeepSeek V4.1 Flash (T12, v0.3.4): Scratch and Persistent
+    // (docs/question-egge-claude.md). Both replace the old saturating
+    // novelty with (1 + n_cov + eta * n_ant)^(-kappa), where n_cov is the
+    // edge's definite real-run coverage count and n_ant counts its virtual
+    // ant visits within the current colony iteration. PERSISTENT also pulls
+    // the attractive channel toward a0 after every input traversal:
+    // a(e) <- (1 - xi) * a(e) + xi * a0. SCRATCH leaves the learned channels
+    // untouched. q0 is the probability of greedy exploitation (0 = pure
+    // sampling); a0 defaults to zero.
+    double xi = 0.1;
+    double a0 = 0.0;
+    double q0 = 0.3;
+    double kappa = 1.0;
+    double eta = 0.5;
 
     // DeepSeek V4.1 Flash (T3, v0.3.3): the forward view. With N > 0 an ant
     // looks N steps into the model from the state an edge would enter. A
@@ -299,6 +327,9 @@ struct AntStats {
     std::uint64_t populationReplacements = 0;
     std::uint64_t smoothingEvents = 0;
     std::uint64_t lookaheadChecks = 0;
+    // DeepSeek V4.1 Flash (T12, v0.3.4): input traversals that ran the
+    // Scratch/Persistent local update (the ant's virtual visits).
+    std::uint64_t localUpdates = 0;
 };
 
 class AntColony {
@@ -348,6 +379,12 @@ public:
     // GLM-5.3-Flash: the static off-target region (doku section 12 item 5). Set,
     // not accumulated; recomputed when the graph grows, by iterate().
     double region(EdgeId e) const { return e < region_.size() ? region_[e] : 0.0; }
+    // DeepSeek V4.1 Flash (T12, v0.3.4): the virtual visits the current
+    // Scratch/Persistent novelty sees; reset at the start of each iterate().
+    std::uint32_t antVisits(EdgeId e) const
+    {
+        return e < antVisits_.size() ? antVisits_[e] : 0;
+    }
     double tauMax() const { return cfg_.tauMax; }
     unsigned backpropDepth() const { return cfg_.backpropDepth; }
 
@@ -488,6 +525,7 @@ private:
     void runAnt(StateId start);
     bool arrive(StateId s, double *reward = nullptr);
     EdgeId choose(StateId at, const TraceCascade &trace);
+    void localUpdate(EdgeId e);
     double weight(EdgeId e, double extraAttract, double extraRepel) const;
     std::uint32_t edgeStepHash(EdgeId e) const;
     double uniform01();
@@ -517,6 +555,7 @@ private:
     std::vector<unsigned char> satFlags_;
     std::vector<unsigned char> satWatched_;  // per transition, 1 when watched
     std::vector<float> region_;         // GLM-5.3-Flash: the static off-target region
+    std::vector<std::uint32_t> antVisits_;  // DeepSeek V4.1 Flash (T12): n_ant(e), reset per iteration
     std::size_t regionStatesSeen_ = 0;  // graph size at the last region refresh
     std::size_t regionEdgesSeen_ = 0;
     std::size_t expansionsLeft_ = 0;

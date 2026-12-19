@@ -1465,9 +1465,17 @@ JsonValue campaignJson(const Net &net, const Session &session, const CampaignRep
     o.set("gacs_stagnation", JsonValue::number(static_cast<double>(cfg.ants.gacsStagnation)));
     o.set("gacs_smoothing", JsonValue::number(cfg.ants.gacsSmoothing));
     o.set("lookahead", JsonValue::number(static_cast<double>(cfg.ants.lookaheadSteps)));
+    // DeepSeek V4.1 Flash (T12, v0.3.4): Scratch/Persistent parameters and
+    // activity, always emitted like the other variant knobs.
+    o.set("xi", JsonValue::number(cfg.ants.xi));
+    o.set("a0", JsonValue::number(cfg.ants.a0));
+    o.set("q0", JsonValue::number(cfg.ants.q0));
+    o.set("kappa", JsonValue::number(cfg.ants.kappa));
+    o.set("eta", JsonValue::number(cfg.ants.eta));
     o.set("population_replacements", JsonValue::number(static_cast<double>(ants.populationReplacements)));
     o.set("smoothing_events", JsonValue::number(static_cast<double>(ants.smoothingEvents)));
     o.set("lookahead_checks", JsonValue::number(static_cast<double>(ants.lookaheadChecks)));
+    o.set("local_updates", JsonValue::number(static_cast<double>(ants.localUpdates)));
     o.set("deadlock_policy", JsonValue::string(toString(cfg.targets.deadlock)));
     o.set("livelock_policy", JsonValue::string(toString(cfg.targets.livelock)));
     // DeepSeek V4.1 Flash: the suggester's reaction to a satisfied target
@@ -1791,6 +1799,14 @@ JsonValue pheromoneJson(const Net &net, const Session &session)
     o.set("ptail", JsonValue::number(static_cast<double>(ants.ptailLength())));
     o.set("tau_max", JsonValue::number(ants.tauMax()));
     o.set("tau_min", JsonValue::number(boundedTrail(ants.algorithm()) ? ants.tauMin() : 0.0));
+    // DeepSeek V4.1 Flash (T12, v0.3.4): the Scratch/Persistent knobs travel
+    // with the pheromone dump too, so a stored campaign names its rule fully.
+    const AntConfig &antsCfg = session.config().ants;
+    o.set("xi", JsonValue::number(antsCfg.xi));
+    o.set("a0", JsonValue::number(antsCfg.a0));
+    o.set("q0", JsonValue::number(antsCfg.q0));
+    o.set("kappa", JsonValue::number(antsCfg.kappa));
+    o.set("eta", JsonValue::number(antsCfg.eta));
     o.set("iterations", JsonValue::number(static_cast<double>(ants.stats().iterations)));
     o.set("ant_walks", JsonValue::number(static_cast<double>(ants.stats().ants)));
 

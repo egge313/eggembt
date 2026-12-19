@@ -81,11 +81,11 @@
 \title{\textbf{Ant Colony Optimization for Coverage in Model-Based Testing}}
 \author{Esa Kettunen \\
         The \texttt{eggembt} Project \\
-        Version v0.3.3 \\
+        Version v0.3.4 \\
         \texttt{esa.kettunen@gmx.com}
        }
   
-\date{Draft of 18 December 2026}
+\date{Draft of 19 December 2026}
 
 \begin{document}
 
@@ -586,7 +586,9 @@ Novelty is the colony's term for ``unexplored smells interesting''.  The value
 $0.01$ is deliberately tiny but nonzero: a saturated edge is not absolutely
 forbidden, it merely stops competing with unexplored ones.  At the coverage
 level, saturation also wipes an edge's attractive pheromone during
-evaporation.
+evaporation.  The Scratch and Persistent rules replace the novelty above by
+the count-based expression of Section~\ref{sec:aco}; they do not use the
+$0.01$ floor, but saturation still wipes their saturated edges' attraction.
 
 \paragraph{Visualization.}
 We provide two Graphviz \cite{gansner2000open} renderings as views to the
@@ -866,6 +868,41 @@ attractive channel is smoothed toward $\Tau$:
 candidate list prunes only the tester's input edges; the SUT's own moves
 are offered, not chosen.
 
+The optional \emph{Scratch} and \emph{Persistent} rules, selected by
+\texttt{-{}-ant-algorithm} with value \texttt{scratch} or
+\texttt{persistent}, follow the count-based novelty and local update
+suggested for this problem.  For an input edge they replace the saturating
+novelty $\nu(e)$ with
+\[
+  \nu_{\mathrm{c}}(e)=
+  \bigl(1+d(e)+\eta\,n_{\mathrm{ant}}(e)\bigr)^{-\kappa_{\mathrm{n}}},
+\]
+where $d(e)$ is the edge's definite real-run coverage count and
+$n_{\mathrm{ant}}(e)$ is its number of virtual ant traversals during the
+current colony iteration.  The virtual counts reset at the start of every
+iteration; the defaults are $\eta=0.5$ (\texttt{-{}-eta R}, $0\le\eta\le100$)
+and $\kappa_{\mathrm{n}}=1.0$ (\texttt{-{}-kappa R},
+$0\le\kappa_{\mathrm{n}}\le100$).  This novelty does not saturate at a fixed
+$0.01$: a heavily covered edge loses weight smoothly.  After an ant
+traverses a controllable input edge, $n_{\mathrm{ant}}(e)$ increments once
+and the \texttt{local\_updates} counter advances; environment moves receive
+neither a virtual visit nor a local update.  Under Scratch the learned
+channels are untouched.  Under Persistent the same event also pulls the
+attractive channel toward $a_0$:
+\[
+  a(e)\leftarrow(1-\xi)\,a(e)+\xi\,a_0,
+\]
+with defaults $\xi=0.1$ (\texttt{-{}-xi R}, $0\le\xi\le1$) and $a_0=0$
+(\texttt{-{}-a0 R}, $0\le a_0\le100$), clamped to $[0,\Tau]$.  The repel
+channel is never touched, so a catastrophe lesson is not weakened by the
+walk.
+
+Both rules add the Ant Colony System's pseudo-random-proportional choice on
+input edges: with probability $q_0$ (\texttt{-{}-q0 R}, $0\le q_0\le1$,
+default $0.3$) the ant takes the heaviest candidate input edge; otherwise it
+samples proportionally as before.  A value of $q_0=0$ is pure sampling.
+Environment moves keep their own rule and do not consult $q_0$.
+
 The optional forward view (\texttt{-{}-lookahead} $N$) extends the choice
 rule.  From the marking an edge would enter, the ant searches the explored
 graph breadth-first for up to $N$ steps ($0\le N\le8$; 0 is off), capped at
@@ -911,7 +948,8 @@ input edge is
 with defaults $\alpha=\beta=\lambda=1$.  The constant $0.1$ is a floor: an
 edge with no pheromone at all still has a positive base.  The population
 bonus $b(e)$ of Section~\ref{sec:aco} is zero unless the PACS or GACS rule
-is active.
+is active.  Under the Scratch or Persistent rule, $\nu(e)$ is replaced by
+the count-based $\nu_{\mathrm{c}}(e)$ of Section~\ref{sec:aco}.
 \end{definition}
 
 Within the chosen pool, the probability of taking edge $e$ is proportional to
@@ -929,7 +967,11 @@ its weight:
 with the environment case made uniform when the $\omega$-sum is zero.  The
 two-step draw---environment versus input, then within the pool---is the exact
 implementation; it keeps the SUT's own nondeterminism separate from the
-tester's choice.
+tester's choice.  Under Scratch or Persistent, the input case adds the greedy
+draw: with probability $q_0$ the ant takes an edge maximizing $\wgt(e)$,
+breaking ties by the deterministic order of the pool, and with probability
+$1-q_0$ it samples proportionally as above; the zero-sum fallback and the
+environment case are unchanged.
 
 Equation~\eqref{eq:weight} and the probabilities above make the randomness
 precise.  Fix the explored graph between two growth events.  A walk is a
@@ -1198,8 +1240,54 @@ ants is 20 and the default walk length is 40 steps.
 \section{Considering which ACO variants to select}
 \label{sec:aco-variants}
 
+\subsection{Coverage in exploration, not tour construction}
+\label{sec:coverage-exploration}
+
 The colony in this document is one point in the ACO family, and the choice
-deserves an argument.  A recent comparison of four prominent variants
+deserves an argument.  Its problem is not the travelling salesman's: a
+coverage campaign has no fixed list of cities to visit once and no tour
+length to minimize.  The graph is the reachability graph of a Petri net,
+discovered while the campaign runs; what the colony pursues is coverage in
+exploration---markings, edges, transitions, and declared targets that have
+not been covered yet.  A reward loses its value once the element is
+covered, a run is open-ended, the SUT may move on its own transitions, and
+the graph grows as new states are expanded.  The ``solution'' is not a
+permutation but an accumulation of coverage, including faults the live SUT
+exposed; a deposit is a local lesson about an arrival, not a share of a
+global route length.
+
+Three lines of work describe that problem more directly than the TSP
+benchmark does.  Wagner, Lindenbaum, and Bruckstein's ant-robots
+\cite{wagner1999distributed} cover an unmapped graph with traces that
+evaporate: a robot compares the recency of visits left on adjacent edges,
+prefers less recently visited ground, and the local rules still cover a
+region whose topology changes.  The trace is a memory of exploration, not
+a share of a solution's cost.  Korf's real-time heuristic search
+\cite{korf1990real} treats the online side: an agent interleaves each
+move with an update of its learned heuristic values, so experience changes
+the distances that guide the next move without waiting for a complete
+solution to be built offline.  Rezvanian, Vahidipour, and Sadollah's
+overview of ACO for dynamic optimization \cite{rezvanian2024overview}
+collects the hazards that follow when the objective moves: outdated
+information keeps attracting the search to a region whose value has
+vanished, and diversity loss lets a converged colony fail to track the new
+one.  Their survey closes with adaptive ACO algorithms and pheromone
+strategies that balance exploration and exploitation as conditions change,
+which is what a growing coverage graph presents to the colony.
+
+The model-based-testing literature has also used ACO, usually with the
+fixed-model side of the problem in view.  Kaur, Kaur, and Budwal's review
+\cite{kaur2018application} describes ACO over finite-state models, state
+charts, UML models, and Markov chains to choose or prioritize test paths
+and test sequences.  That work confirms that ant search fits a graph of
+tester transitions, but its goal is a selected path or finite test set
+from a known model; the present campaign accumulates coverage across many
+runs and lets targets, milestones, deviations, and catastrophes change the
+value of the route after each execution.  Those are different objectives
+even when both are drawn on a graph.
+
+The TSP literature is still the largest source of named ACO mechanisms.
+A recent comparison of four prominent variants
 \cite{abdelmoaty2024comparative} evaluates Ant System (AS), Rank-Based Ant
 System (ASRank), Max-Min Ant System (MMAS), and Ant Colony System (ACS) on
 TSP instances from fewer than 100 to more than 1000 cities.  Its findings
@@ -1211,11 +1299,9 @@ pay off.  The paper's results section also names PACS as the medium-scale
 winner, although PACS is not among the four algorithms it defines; that
 claim is a pointer to the family, not a reproduced result.
 
-Those results are about constructing a tour with a scalar cost.  A coverage
-campaign is a different problem: the ``solution'' is a set of covered
-edges, targets, and faults, not a permutation; a run is open-ended; and a
-deposit is a local lesson about an arrival, not a share of a global tour
-length.  Three consequences follow.
+Those results are about constructing a tour with a scalar cost, so they
+transfer as mechanisms rather than as a complete recipe.  Three
+consequences follow.
 
 First, the part of MMAS that transfers is the \emph{trail arithmetic}: the
 optimistic start at $\Tau$ and the $[\tau_{\min},\Tau]$ bounds keep a
@@ -1253,38 +1339,49 @@ outcome there, because the event deposits dominate the initial values and
 the population has too few distinct walks to rank.  The readers-writers
 model separates them only weakly at 300-event runs, where the pairing
 noise is larger than the differences.  The long-running pipeline is the
-first model large enough to make the mechanisms visible, and the 120-second
-comparison in Section~\ref{sec:long-running-scale} is the equal-effort
-check: classic, MMAS, PACS, GACS, the forward view, and one combined
-configuration run on the same seed and budget.  The result is not a
-winner-take-all ranking.
+first model large enough to make the mechanisms visible.  Two 120-second
+screens in Section~\ref{sec:long-running-scale} are the equal-effort
+checks: the 17 December wave runs classic, MMAS, PACS, GACS, the forward
+view, and one combined configuration; the clean 19 December wave runs
+classic, MMAS, Scratch, Persistent, the $q_0$ settings, and the T-suffix
+on the same seed and budget.  The result is not a winner-take-all ranking.
 On the 32{,}252-state pipeline at a 120-second budget and an 800-run cap,
-MMAS reached 8{,}115 markings and 9{,}205 edges, PACS 8{,}063/9{,}145,
-classic 7{,}970/9{,}033, GACS 6{,}020/6{,}925, the two-step forward view
-7{,}207/8{,}110, and GACS with one-step look-ahead 5{,}566/6{,}415
-(Table~\ref{tab:long-variants}).  Every campaign stopped on the time
-budget, not the run cap; all six consumed 106.0 to 108.0 seconds of CPU, a
-1.9\% spread, so the fixed wall budget was close to equal CPU effort while
-the run counts differ with each mechanism's cost per choice.  The rerun was
-sequential on the rebuilt binary under one campaign log; the earlier
-pre-flush numbers are superseded.  MMAS is 1.8\% above classic in markings
-and 1.9\% in edges for 1.3 more CPU seconds (1.2\%), and most of that gap
-is its nine extra runs: at equal 356 runs it is 13 markings and 14 edges
-ahead (0.2\%).  PACS is 1.2\% above classic in both columns for 0.4 more
-CPU seconds, but its coverage is identical to classic through 355 runs;
-the first difference is run 356, and its final advantage is seven extra
-runs at the wall-clock budget, not a per-run gain.  Its population bonus
-barely alters the choices against established trails.  GACS is 24.5\% below
-classic in markings and 23.3\% below in edges, and 16.3\%/14.5\% below at
-equal 304 runs; the candidate list and smoothing cost 19\% more CPU per
-run and lose coverage even per run.  The forward view does not repay its
-search: two-step look-ahead at 303 runs ends 9.6\% below classic at the
-budget, although at equal 303 runs it is 0.4\% ahead; its BFS raises CPU
-cost per run by 19\% and cuts runs by 15\%.  On GACS, one-step look-ahead
-ends 7.5\% below GACS at the budget and 3.1\% below at equal 285 runs.  One
-seed is a sample, not a ranking; in this sample the scale claim for MMAS
-is weak, PACS's medium-scale win is not confirmed, and the GACS
-translation and forward view cost more than they return.
+the 17 December wave stopped every campaign on the time budget after 285
+to 365 runs and 106.0 to 108.0 CPU seconds: MMAS reached 8{,}115 markings
+and 9{,}205 edges, PACS 8{,}063/9{,}145, classic 7{,}970/9{,}033, GACS
+6{,}020/6{,}925, the two-step forward view 7{,}207/8{,}110, and GACS with
+one-step look-ahead 5{,}566/6{,}415 (Table~\ref{tab:long-variants}).  MMAS
+is 1.8\% above classic in markings and 1.9\% in edges for 1.3 more CPU
+seconds (1.2\%), and most of that gap is its nine extra runs: at equal 356
+runs it is 13 markings and 14 edges ahead (0.2\%).  PACS is 1.2\% above
+classic in both columns for 0.4 more CPU seconds, but its coverage is
+identical to classic through 355 runs; the first difference is run 356,
+and its final advantage is seven extra runs, not a per-run gain.  GACS is
+24.5\% below classic in markings and 23.3\% in edges, and 16.3\%/14.5\%
+below at equal 304 runs; its candidate list and smoothing cost 19\% more
+CPU per run and lose coverage per run.  The forward view does not repay
+its search: two-step look-ahead at 303 runs ends 9.6\% below classic at
+the budget, although at equal 303 runs it is 0.4\% ahead, and on GACS
+one-step look-ahead is 7.5\% below at the budget and 3.1\% below at equal
+285 runs.
+
+The 19 December clean wave ran the count-based rules on a busier host; its
+classic and MMAS curves match the 17 December screen run for run through
+252 and 249 complete runs, so the later totals differ because fewer runs
+fit the wall budget (228 to 256), not because the rule changed.  At equal
+228 runs classic has 5{,}928/6{,}608, MMAS is 0.47\% ahead in markings,
+Scratch with $q_0=0$ is 0.37\% ahead, and Persistent with $q_0=0$ is 0.54\%
+ahead.  The greedy draw $q_0=0.3$ falls 1.18\% (Scratch) and 2.06\%
+(Persistent) below classic at 228 equal runs, and pure sampling is
+1.6--2.6\% ahead of it.  At 250 runs Persistent $q_0=0$ is only 7 markings
+above classic and 17 below MMAS, and its persistent pull adds no consistent
+edge over Scratch.  The T-suffix changes no choice in these rows: each
+suffix row follows its non-suffix counterpart through 227 to 243 complete
+runs, and local updates run about 4,500 times per run without a material
+coverage gain.  One seed is a sample, not a ranking; in this sample the
+scale claim for MMAS is weak, PACS's medium-scale win is not confirmed,
+the GACS translation and forward view cost more than they return, and
+Scratch and Persistent add no material coverage advantage.
 
 The experiment also shows why a portfolio needs a protocol.  The variants
 are not mutually exclusive---GACS already contains the MMAS bounds and the
@@ -1320,8 +1417,12 @@ The tentative selection rule is: classic for the default, MMAS when the
 trail bounds help on a large graph, PACS when a population of paying walks
 is a better summary than a single trail, GACS when its candidate list and
 stagnation control fit the branching pattern, and the forward view as an
-orthogonal experiment.  No combination is shipped as the default before
-the factorial experiment supports it.
+orthogonal experiment.  Scratch and Persistent remain experiments: pure
+sampling ($q_0=0$) was the better measured setting on this seed, while the
+default greedy draw $q_0=0.3$ lost 1.2--2.1\% at equal runs, the persistent
+pull added no consistent gain over Scratch, and the T-suffix was not
+exercised in those short rows.  No combination is shipped as the default
+before the factorial experiment supports it.
 
 \section{The suggester}\label{sec:suggester}
 
@@ -2303,22 +2404,35 @@ the SUT setup is paid.
 \subsection{Scaling the long-running campaign}\label{sec:long-running-scale}
 
 The 32{,}252-state pipeline is the first model in this document that is
-large enough for the trail arithmetic to show.  Two experiments are
+large enough for the trail arithmetic to show.  Three experiments are
 reported.  The first is a 120-second screen of the trail rules and the
-forward view at one seed (Table~\ref{tab:long-variants}); it separates the
-mechanisms cheaply.  The second is a 480-second campaign of the classic
-and MMAS rules across three seeds and three guidance configurations, with
-the no-ant control (Table~\ref{tab:long-final}); it asks whether the
-screen's ordering survives more budget, more seeds, the T-suffix, and
-between-run evaporation.
+forward view at one seed (Table~\ref{tab:long-variants}); it separates those
+mechanisms cheaply.  The second is a clean 120-second screen of the
+count-based Scratch and Persistent rules beside classic and MMAS
+(Table~\ref{tab:long-scratch}); it adds the local update, the $q_0$ greedy
+draw, and the T-suffix to the comparison.  The third is a 480-second
+campaign of the classic and MMAS rules across three seeds and three
+guidance configurations, with the no-ant control
+(Table~\ref{tab:long-final}); it asks whether the screen's ordering
+survives more budget, more seeds, the T-suffix, and between-run evaporation.
 
-Both use the same model, agent, priority, and quiescence:
+All use the same model, agent, priority, and quiescence:
 \texttt{contrib/\allowbreak long-running.json}, the \texttt{both-fixed} agent,
 \texttt{-{}-goal-priority coverage}, and \texttt{-{}-quiescence 40}.  The
 budget is the only difference.  The 480-second campaigns ran two at a time
 on a four-core desktop; the 120-second screens ran sequentially.  The CPU
-time in the tables is the process's user plus system time, so it stays
-comparable across the waves even when the wall clock does not.
+time in the tables is the process's user plus system time, so it is less
+sensitive to wall-clock load than wall time, but host load still affects it;
+the comparisons below stay within a wave and at equal run counts.  Host
+load differs between the two 120-second screens: the 17 December wave has
+356 classic runs (355 complete plus a wall-cut 356th) in 106.6 CPU seconds,
+while the 19 December clean wave has 253 (252 complete plus a wall-cut
+253rd) in 100.7 CPU seconds.  The cumulative curves of the two waves match
+run for run through every complete run of the later wave (252 for classic,
+249 for MMAS), so the difference is runs completed per wall second, not
+rule behavior.  The 17 December table remains for PACS, GACS, and the
+forward view, which were not rerun; comparisons below stay within a wave
+and at equal run counts.
 
 \begin{table}[htbp]
 \centering
@@ -2338,12 +2452,12 @@ GACS + \texttt{-{}-lookahead 1} & 285 & 5{,}566/6{,}415 & 106.0 \\
 \end{tabular}
 \caption{The trail rules and the forward view on the long-running pipeline:
 120-second budget, 800-run limit, seed 0 and ant seed 0, one sequential wave
-on the final binary.  Markings and edges are out of 32{,}252 and 43{,}002.
+on 17 December 2026.  Markings and edges are out of 32{,}252 and 43{,}002.
 All six stopped on the time budget, not the run limit.}
 \label{tab:long-variants}
 \end{table}
 
-The six campaigns are one sequential wave on the rebuilt binary, so their
+The six campaigns are one sequential wave on 17 December 2026, so their
 CPU times, 106.0 to 108.0 seconds, are close to equal effort, while the run
 counts track the cost of each mechanism's choice.  MMAS is 1.8\% ahead of
 classic in markings and 1.9\% in edges for 1.3 more CPU seconds (1.2\%),
@@ -2363,6 +2477,73 @@ run to 0.355 seconds and cuts the run count by 15\%.  On GACS, one-step
 look-ahead ends 7.5\% below GACS at the budget and 3.1\% below at equal 285
 runs.  One seed is a sample, not a ranking; in this sample MMAS is the
 only single rule ahead at equal runs as well, and its lead is small.
+
+The clean wave of 19 December is the equal-run comparison for the count-based
+rules.  All ten campaigns stopped on the 120-second time budget after 228
+to 256 runs, well short of the 800-run cap; CPU time was 97.8 to 104.1
+seconds, the spread reflecting host drift across the wave.
+Table~\ref{tab:long-scratch} lists them.  The pure-sampling rows ($q_0=0$)
+sit beside MMAS: at equal 228 runs classic has 5{,}928/6{,}608, MMAS
+5{,}956/6{,}636 (+28/+28, 0.47\%/0.42\%), Scratch 5{,}950/6{,}630
+(+22/+22, 0.37\%/0.33\%), and Persistent 5{,}960/6{,}640 (+32/+32,
+0.54\%/0.48\%).  At equal 250 runs classic has 6{,}349/7{,}095, Persistent
+$q_0=0$ 6{,}356/7{,}102 (+7) and MMAS 6{,}373/7{,}118 (+24/+23).  The
+order among the leading rows changes with the run count, and all gaps stay
+below 0.6\%.  Persistent's final 6{,}468/7{,}231 after 256 runs is mostly
+its three extra runs over classic's 253; Scratch's 6{,}288/7{,}023 after
+247 runs is three runs fewer than MMAS.  The persistent pull toward $a_0=0$
+adds no consistent edge over Scratch: at 100 runs Persistent $q_0=0$ is
+9 markings behind it, at 228 it is 10 ahead.  One seed is not a ranking,
+and these differences are a sample.
+
+The greedy draw costs coverage in this sample.  Setting $q_0=0.3$ lowers
+the count-novelty rows at equal 228 runs to 5{,}858/6{,}538 for Scratch
+(-70/-70, 1.18\% below classic) and 5{,}806/6{,}486 for Persistent
+(-122/-122, 2.06\% below); pure sampling is ahead by 92 markings (1.6\%)
+under Scratch and 154 (2.6\%) under Persistent.  At 100 runs both $q_0=0$
+rows are 96 markings (3.0\%) ahead of their greedy counterparts.  The
+local update ran 1{,}017{,}911 to 1{,}171{,}470 times per campaign, about
+4{,}500 input traversals per run; CPU per run is in the same 0.40--0.43
+second band as the other rows, with host drift dominating the exact cost.
+The T-suffix changes no choice here: every T-suffix row follows its
+non-suffix counterpart's coverage curve run for run through every complete
+run of the suffix row (243 for classic, 240 for Scratch $q_0=0$, 227 for
+Scratch $q_0=0.3$, 237 for Persistent $q_0=0.3$), and its lower final
+total is only the wall-cut last run.  The 480-second campaign below agrees
+for seed 0: its classic T-suffix first differs from vanilla at run 530;
+on other seeds differences appear earlier, so the layer is not inert in
+general, only unexercised in these short rows.
+
+\begin{table}[htbp]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lccrrrr}
+\toprule
+rule & $q_0$ & T-suffix & runs & markings/edges & CPU (s) & local updates \\
+\midrule
+classic & --- & 0 & 253 & 6{,}392/7{,}145 & 100.7 & 0 \\
+classic & --- & 4 & 244 & 6{,}230/6{,}956 & 101.8 & 0 \\
+MMAS & --- & 0 & 250 & 6{,}373/7{,}118 & 101.8 & 0 \\
+Scratch & 0 & 0 & 247 & 6{,}288/7{,}023 & 101.5 & 1{,}113{,}985 \\
+Scratch & 0 & 4 & 241 & 6{,}171/6{,}887 & 102.0 & 1{,}079{,}865 \\
+Scratch & 0.3 & 0 & 246 & 6{,}184/6{,}917 & 101.3 & 1{,}117{,}970 \\
+Scratch & 0.3 & 4 & 228 & 5{,}850/6{,}527 & 97.8 & 1{,}017{,}911 \\
+Persistent & 0 & 0 & 256 & 6{,}468/7{,}231 & 104.1 & 1{,}163{,}799 \\
+Persistent & 0.3 & 0 & 255 & 6{,}284/7{,}043 & 103.6 & 1{,}171{,}470 \\
+Persistent & 0.3 & 4 & 238 & 5{,}973/6{,}681 & 100.7 & 1{,}080{,}517 \\
+\bottomrule
+\end{tabular}
+\caption{The Scratch and Persistent screen on the long-running pipeline:
+120-second budget, 800-run limit, seed 0 and ant seed 0, one clean
+sequential wave on 19 December 2026.  Markings and edges are out of
+32{,}252 and 43{,}002.  All ten stopped on the time budget; T-suffix 0 is
+off and 4 is the suffix length; local updates count input traversals under
+Scratch/Persistent.  Host load made this wave slower per run than the
+17 December screen of Table~\ref{tab:long-variants}, so final run counts
+are not comparable across the two tables.}
+\label{tab:long-scratch}
+\end{table}
 
 The 480-second campaign quadruples the budget, keeps the 800-run cap,
 and adds the MMAS rule and two guidance configurations.  It covers
@@ -2417,7 +2598,7 @@ ranges from $-24$ to $+187$ markings.  MMAS costs 5.2 more CPU seconds on
 vanilla and the T-suffix (1.8\%) and 1.5 on evaporation (0.6\%).  On this
 model the bounded trails buy almost no coverage at equal runs; their case
 rests on the large-graph literature and its small lead in the 120-second
-screen, not on this table.
+screens, not on this table.
 
 The T-suffix changes few early decisions: every vanilla and T-suffix pair
 is identical through 45 runs.  The first difference appears at run 46 for
@@ -2538,7 +2719,7 @@ $N$ & runs & markings/edges & CPU (s) & 50 & 100 & 200 \\
 \end{tabular}
 \caption{The unresolved-frontier deposit $N$ on the long-running pipeline:
 120-second budget, 800-run limit, seed 0 and ant seed 1, one sequential
-wave on the final binary.  Markings and edges are out of 32{,}252 and
+wave on 17 December 2026.  Markings and edges are out of 32{,}252 and
 43{,}002; all seven campaigns stopped on the time budget.}
 \label{tab:long-frontier}
 \end{table}
@@ -2575,8 +2756,11 @@ evaporation off for this model.  The unresolved-frontier deposit stays at
 its default 1.0.  The matrix adds two qualifications.  MMAS's bounded
 trails do not improve coverage at equal runs on this model, so they
 remain the large-graph option suggested by the literature, tested by the
-120-second screen, and not a new default.  The no-ant control is both
-cheaper and, on two of three seeds, as good at equal runs; the colony's
+120-second screens, and not a new default.  The Scratch and Persistent
+rules stay opt-in for the same reason: at equal runs their best pure-sampling
+rows stay within 0.6\% of classic and MMAS, $q_0=0.3$ loses 1.2--2.1\%,
+and the T-suffix changes nothing in these short rows.  The no-ant control
+is both cheaper and, on two of three seeds, as good at equal runs; the colony's
 value here is the recovery from an unlucky first branch.  The 800-run cap
 ends at about 40\% of the reachable markings, so the numbers describe a
 cap, not the model's limit.  Three seeds on one model expose these
@@ -2623,21 +2807,30 @@ is the candidate for a new feature: an \emph{expansionist} mode that
 spends the first part of a day's effort on the unresolved frontier and
 only then returns to the normal order.
 
-The series now has three days, all with the same model, agent, priority,
-and quiescence, and the 300-second budget.  Day 2 raised the run cap to
-240 and added \texttt{-{}-max-markings 5000}.  It added 240 runs, 3{,}864
+The series now has four days, all with the same model, agent, priority,
+quiescence, and 300-second budget.  Day 2 raised the run cap to 240 and
+added \texttt{-{}-max-markings 5000}.  It added 240 runs, 3{,}864
 markings, and 4{,}584 edges in 111.9 seconds (103.5 seconds of CPU),
-reaching 8{,}896 markings
-(28\%) and 10{,}152 edges (24\%).  Day 3 used the same command with its own
-note and added 240 runs, 2{,}718 markings, and 3{,}291 edges in 97.7 seconds
-(88.4 seconds of CPU), reaching 11{,}614 markings (36\%) and 13{,}443 edges
-(31\%).  Every day covered all 138 transitions and stopped on the run
-limit, not on the 5{,}000-marking cap or the 300-second budget.  The daily
-yield fell from 5{,}032 to 3{,}864 to 2{,}718 markings, and per run from
-28.0 to 16.1 to 11.3, which is the slow-down the hypothesis predicted; the
-cap is still headroom rather than the control.  The daily record in
-\texttt{journal.md} reports the actual numbers and the continuation
-command.
+reaching 8{,}896 markings (28\%) and 10{,}152 edges (24\%).  Day 3 used
+the same command with its own note and added 240 runs, 2{,}718 markings,
+and 3{,}291 edges in 97.7 seconds (88.4 seconds of CPU), reaching 11{,}614
+markings (36\%) and 13{,}443 edges (31\%).  Day 4 ran on 19 December
+2026 with the same command.  The append-only log entry, campaign 36, is
+timestamped \texttt{2026-12-19T06:49:10Z} with runs from
+\texttt{06:47:56Z} to \texttt{06:49:10Z}, while its note says ``L1 daily
+campaign, 18 December 2026, day 4: about 5000 new markings''; the diary
+keeps the note verbatim and the date discrepancy is reported rather than
+rewritten.  Day 4 added 240 runs, 2{,}265 markings, and 2{,}745 edges in
+75.0 seconds (67.6 seconds of CPU), reaching 13{,}879 of 32{,}252
+markings (43\%) and 16{,}188 of 43{,}002 edges (38\%), with all 138
+transitions and 137 places.  Every day covered all 138 transitions and
+stopped on the run limit---180 runs on day 1 and 240 on days 2--4---not on
+the 5{,}000-marking cap added on day 2 or the 300-second budget.  The daily
+yield fell from 5{,}032 to 3{,}864 to 2{,}718 to 2{,}265 markings, and per
+run from 28.0 to 16.1 to 11.3 to 9.4, which is the slow-down the hypothesis
+predicted; the cap is still headroom rather than the control.  After day 4
+the series totals 900 runs and 13{,}879 markings; the daily record in
+\texttt{journal.md} reports the actual numbers and the continuation command.
 
 \subsection{Rare transitions and the hunt}
 
@@ -4255,6 +4448,16 @@ $B_{\mathrm{exp}}$ & markings expanded per iteration & 200 \\
 $D$ & back-propagation depth & 5 \\
 $\gamma$ & depth decay & 0.7 \\
 $\alpha,\beta,\lambda$ & attract, novelty, repel exponents & 1, 1, 1 \\
+$\xi$ & Scratch/Persistent local-update rate
+  (\texttt{-{}-xi}) & 0.1 \\
+$a_0$ & Scratch/Persistent local-update baseline
+  (\texttt{-{}-a0}) & 0 \\
+$q_0$ & Scratch/Persistent greedy probability
+  (\texttt{-{}-q0}) & 0.3 \\
+$\kappa_{\mathrm{n}}$ & Scratch/Persistent count-based novelty exponent
+  (\texttt{-{}-kappa}) & 1.0 \\
+$\eta$ & Scratch/Persistent virtual-visit weight
+  (\texttt{-{}-eta}) & 0.5 \\
 $\varepsilon_a$ & attractive evaporation per aging step
   (\texttt{-{}-evaporation-attract}) & 0.10 \\
 $\varepsilon_r$ & repellent evaporation per aging step
@@ -4292,7 +4495,8 @@ semantics engine: classification and matching \\
 $\mathsf{added}$, $\mathsf{modified}$ & net model: change marks and diff \\
 $G_{\mathrm{exp}}$, frontier, incomplete &
 reachability graph \\
-$d(e)$, $\theta$, $\nu(e)$ & coverage database and edge saturation \\
+$d(e)$, $\theta$, $\nu(e)$, $\nu_{\mathrm{c}}(e)$ &
+coverage database, saturation, and count-based novelty \\
 $\cls(s)$, target phases & target board \\
 $\Off$, $g(e)$ & ant colony: off-target region \\
 $a(e),r(e)$ & ant colony: attract and repel pheromone \\

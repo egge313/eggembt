@@ -1563,6 +1563,193 @@ static void testLookaheadCountsFrontierChecks()
     CHECK(colony.stats().lookaheadChecks > 0);
 }
 
+// DeepSeek V4.1 Flash (T12, v0.3.4): Scratch and Persistent follow the
+// count-based novelty and local update of docs/question-egge-claude.md.
+static void testScratchUsesCountBasedNovelty()
+{
+    const Net net = makeChain(false);
+    ReachabilityGraph rg(net);
+    rg.addInitial(0);
+    rg.exploreAll();
+    CoverageConfig ccfg;
+    ccfg.threshold = 10;
+    CoverageDb db(rg, ccfg);
+    pathRun(db, rg, 0, chainPath());
+    const EdgeId e0 = 0;
+    CHECK(db.edge(e0).definite == 1);
+
+    AntConfig defaults;
+    CHECK(near(defaults.xi, 0.1) && near(defaults.a0, 0.0) && near(defaults.q0, 0.3));
+    CHECK(near(defaults.kappa, 1.0) && near(defaults.eta, 0.5));
+
+    AntConfig cfg;
+    cfg.algorithm = AntAlgorithm::Scratch;
+    cfg.antsPerIteration = 1;
+    cfg.maxSteps = 1;
+    cfg.seed = 1;
+    cfg.eta = 2.0;
+    cfg.kappa = 2.0;
+    AntColony colony(rg, db, cfg);
+    CHECK(colony.algorithm() == AntAlgorithm::Scratch);
+    CHECK(std::string(toString(colony.algorithm())) == "scratch");
+    CHECK(localUpdateRule(colony.algorithm()));
+    CHECK(!boundedTrail(colony.algorithm()));
+
+    // Before any ant walks, n_ant is zero: (1 + 1 + 0)^(-2).
+    const double base = 0.1 * std::pow(1.0 + 1.0, -2.0)
+                        * std::exp(-cfg.lambda * colony.region(e0));
+    CHECK(near(colony.inputWeight(e0), base, 1e-9));
+    colony.iterate({0}, /*evaporate=*/false);
+    CHECK(colony.stats().localUpdates == 1);
+    CHECK(colony.antVisits(e0) == 1);
+    CHECK(colony.antVisits(1) == 0);
+    const double visited = 0.1 * std::pow(1.0 + 1.0 + 2.0, -2.0)
+                           * std::exp(-cfg.lambda * (colony.repel(e0) + colony.region(e0)));
+    CHECK(near(colony.inputWeight(e0), visited, 1e-7));
+
+    // n_ant resets at the start of the next colony iteration.
+    colony.iterate({0}, /*evaporate=*/false);
+    CHECK(colony.stats().localUpdates == 2);
+    CHECK(colony.antVisits(e0) == 1);
+    CHECK(near(colony.inputWeight(e0), visited, 1e-7));
+
+    // Classic keeps its historical saturating novelty (1/(1 + n_cov) below
+    // the threshold) and never runs a local update.
+    AntConfig classic;
+    classic.maxSteps = 1;
+    AntColony old(rg, db, classic);
+    CHECK(old.algorithm() == AntAlgorithm::ClassicACO);
+    CHECK(!localUpdateRule(old.algorithm()));
+    old.iterate({0}, /*evaporate=*/false);
+    CHECK(old.stats().localUpdates == 0);
+    CHECK(old.antVisits(e0) == 0);
+    const double classicWeight = 0.1 * (1.0 / (1.0 + 1.0))
+                                 * std::exp(-classic.lambda * old.region(e0));
+    CHECK(near(old.inputWeight(e0), classicWeight, 1e-7));
+}
+
+static void testScratchLeavesLearnedChannelsAlone()
+{
+    const Net net = makeChain(false);
+    ReachabilityGraph rg(net);
+    rg.addInitial(0);
+    rg.exploreAll();
+    CoverageConfig ccfg;
+    ccfg.threshold = 10;
+    CoverageDb db(rg, ccfg);
+    pathRun(db, rg, 0, chainPath());
+
+    AntConfig cfg;
+    cfg.algorithm = AntAlgorithm::Scratch;
+    cfg.antsPerIteration = 1;
+    cfg.maxSteps = 1;
+    cfg.seed = 1;
+    AntColony colony(rg, db, cfg);
+    colony.depositAttract(1, 6.0);
+    colony.depositRepel(1, 3.0);
+    CHECK(near(colony.attract(0), 6.0));
+    CHECK(near(colony.repel(0), 3.0));
+    colony.iterate({0}, /*evaporate=*/false);
+    CHECK(colony.stats().localUpdates == 1);
+    CHECK(near(colony.attract(0), 6.0));
+    CHECK(near(colony.repel(0), 3.0));
+}
+
+static void testPersistentPullsAttractTowardBaseline()
+{
+    const Net net = makeChain(false);
+    ReachabilityGraph rg(net);
+    rg.addInitial(0);
+    rg.exploreAll();
+    CoverageConfig ccfg;
+    ccfg.threshold = 10;
+    CoverageDb db(rg, ccfg);
+    pathRun(db, rg, 0, chainPath());
+
+    AntConfig cfg;
+    cfg.algorithm = AntAlgorithm::Persistent;
+    cfg.antsPerIteration = 1;
+    cfg.maxSteps = 1;
+    cfg.seed = 1;
+    cfg.xi = 0.25;
+    cfg.a0 = 2.0;
+    AntColony colony(rg, db, cfg);
+    CHECK(colony.algorithm() == AntAlgorithm::Persistent);
+    CHECK(std::string(toString(colony.algorithm())) == "persistent");
+    CHECK(localUpdateRule(colony.algorithm()));
+    colony.depositAttract(1, 6.0);
+    colony.depositRepel(1, 3.0);
+    colony.iterate({0}, /*evaporate=*/false);
+    CHECK(colony.stats().localUpdates == 1);
+    CHECK(near(colony.attract(0), 5.0));  // 0.75 * 6 + 0.25 * 2
+    CHECK(near(colony.repel(0), 3.0));    // the repel channel is untouched
+    CHECK(near(colony.attract(1), 0.0));  // only the traversed input is pulled
+}
+
+static void testScratchQ0ExploitationAndSampling()
+{
+    // p0 -x-> p1 -ox-> p0 and p0 -y-> p2 -oy-> p0, with an intentional
+    // target at p0 so the off-target region stays clean for the ant start.
+    NetBuilder b;
+    const auto p0 = b.place("p0");
+    const auto p1 = b.place("p1");
+    const auto p2 = b.place("p2");
+    const auto x = b.transition("x", TransitionKind::Controllable, "x");
+    const auto ox = b.transition("ox", TransitionKind::Observable, "ox");
+    const auto y = b.transition("y", TransitionKind::Controllable, "y");
+    const auto oy = b.transition("oy", TransitionKind::Observable, "oy");
+    b.input(p0, x).output(x, p1);
+    b.input(p1, ox).output(ox, p0);
+    b.input(p0, y).output(y, p2);
+    b.input(p2, oy).output(oy, p0);
+    b.initial("start", {{p0, 1}});
+    b.targetMarking("goal", {{p0, 1}}, MatchMode::Exact, true);
+    const Net net = b.build();
+
+    ReachabilityGraph rg(net);
+    const StateId start = rg.addInitial(0);
+    rg.exploreAll();
+    CoverageConfig ccfg;
+    ccfg.threshold = 10;
+    CoverageDb db(rg, ccfg);
+    pathRun(db, rg, 0, {"x", "ox"});
+    pathRun(db, rg, 0, {"y", "oy"});
+    const EdgeId ex = *rg.findEdge(start, x);
+    const EdgeId ey = *rg.findEdge(start, y);
+    const StateId sx = rg.edge(ex).target;
+    CHECK(ex != ey);
+
+    AntConfig base;
+    base.algorithm = AntAlgorithm::Scratch;
+    base.antsPerIteration = 1;
+    base.maxSteps = 1;
+    base.seed = 7;
+    base.depthDecay = 0.0;
+
+    AntConfig greedyCfg = base;
+    greedyCfg.q0 = 1.0;
+    AntColony greedy(rg, db, greedyCfg);
+    greedy.depositAttract(sx, 5.0);  // x weighs 51 times y
+    bool alwaysX = true;
+    for (int i = 0; i < 20; ++i) {
+        greedy.iterate({start}, /*evaporate=*/false);
+        alwaysX = alwaysX && greedy.antVisits(ex) == 1 && greedy.antVisits(ey) == 0;
+    }
+    CHECK(alwaysX);
+
+    AntConfig sampleCfg = base;
+    sampleCfg.q0 = 0.0;
+    AntColony sampling(rg, db, sampleCfg);
+    sampling.depositAttract(sx, 5.0);
+    int yPicks = 0;
+    for (int i = 0; i < 1000; ++i) {
+        sampling.iterate({start}, /*evaporate=*/false);
+        yPicks += static_cast<int>(sampling.antVisits(ey));
+    }
+    CHECK(yPicks > 0);     // pure proportional sampling still explores y
+    CHECK(yPicks < 1000);
+}
+
 // ---------------------------------------------------------------------------
 
 int main()
@@ -1605,6 +1792,10 @@ int main()
         {"pacsKeepsEliteWalks", testPacsKeepsEliteWalks},  // DeepSeek V4.1 Flash
         {"gacsSmoothsAfterStagnation", testGacsSmoothsAfterStagnation},  // DeepSeek V4.1 Flash
         {"lookaheadCountsFrontierChecks", testLookaheadCountsFrontierChecks},  // DeepSeek V4.1 Flash
+        {"scratchUsesCountBasedNovelty", testScratchUsesCountBasedNovelty},  // DeepSeek V4.1 Flash
+        {"scratchLeavesLearnedChannelsAlone", testScratchLeavesLearnedChannelsAlone},  // DeepSeek V4.1 Flash
+        {"persistentPullsAttractTowardBaseline", testPersistentPullsAttractTowardBaseline},  // DeepSeek V4.1 Flash
+        {"scratchQ0ExploitationAndSampling", testScratchQ0ExploitationAndSampling},  // DeepSeek V4.1 Flash
     };
     for (const auto &t : tests) {
         const int before = g_failures;

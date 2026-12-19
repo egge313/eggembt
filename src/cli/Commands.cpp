@@ -228,6 +228,10 @@ bool parseAntAlgorithm(const std::string &s, AntAlgorithm &out)
     if (s == "mmas")    { out = AntAlgorithm::MMAS;       return true; }
     if (s == "pacs")    { out = AntAlgorithm::PACS;       return true; }
     if (s == "gacs")    { out = AntAlgorithm::GACS;       return true; }
+    // DeepSeek V4.1 Flash (T12, v0.3.4): the count-based novelty and local
+    // update variants of docs/question-egge-claude.md.
+    if (s == "scratch") { out = AntAlgorithm::Scratch;    return true; }
+    if (s == "persistent") { out = AntAlgorithm::Persistent; return true; }
     return false;
 }
 
@@ -829,13 +833,26 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             << "                          deterministic order, the same seed reproduces a campaign\n"
             << "    --no-ants             no ant-colony guidance\n"
             << "    --ant-seed N          seed of the ants' random choices\n"
-            << "    --ant-algorithm A     classic | mmas | pacs | gacs: the colony's trail\n"
-            << "                          rule; mmas bounds the attractive channel, pacs\n"
-            << "                          adds a population of elite walks, gacs adds\n"
-            << "                          candidates, adaptive deposits and smoothing\n"
+            << "    --ant-algorithm A     classic | mmas | pacs | gacs | scratch |\n"
+            << "                          persistent: the colony's rule; mmas bounds\n"
+            << "                          the attractive channel, pacs adds a population\n"
+            << "                          of elite walks, gacs adds candidates, adaptive\n"
+            << "                          deposits and smoothing, and scratch/persistent\n"
+            << "                          use a count-based novelty and local update\n"
             << "                          (default classic)\n"
             << "    --mmas-tau-min-ratio R  the mmas/gacs floor as a fraction of the\n"
             << "                          maximum, 0..1 (default 0.05)\n"
+            << "    --xi R                scratch/persistent local-update rate, 0..1\n"
+            << "                          (default 0.1)\n"
+            << "    --a0 R                scratch/persistent local-update baseline\n"
+            << "                          (default 0)\n"
+            << "    --q0 R                scratch/persistent greedy-exploitation\n"
+            << "                          probability, 0..1 (default 0.3; 0 = pure\n"
+            << "                          proportional sampling)\n"
+            << "    --kappa R             scratch/persistent novelty exponent (default\n"
+            << "                          1.0)\n"
+            << "    --eta R               scratch/persistent virtual-visit weight in\n"
+            << "                          the novelty (default 0.5)\n"
             << "    --ant-population N    PACS/GACS elite walks (default 10)\n"
             << "    --gacs-candidates N   GACS's candidate-list size, 0 = off (default 25)\n"
             << "    --gacs-stagnation N   GACS's non-improving iterations before smoothing\n"
@@ -1029,7 +1046,8 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             << "  --ptail N              rebuild the (marking, P-tail) pairs at length N;\n"
             << "                         give the campaign's --ptail (default 3)\n"
             << "  --ant-algorithm A      rebuild the edge channels with classic (default),\n"
-            << "                         mmas, pacs or gacs; give the campaign's rule\n"
+            << "                         mmas, pacs, gacs, scratch or persistent; give the\n"
+            << "                         campaign's rule\n"
             << "  --mmas-tau-min-ratio R the mmas/gacs floor as a fraction of the maximum, 0..1\n"
             << "  --edge-channel-saturation-detection T...\n"
             << "                         watch the named transitions' incoming edges and report\n"
@@ -1984,7 +2002,7 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
     AntAlgorithm antAlgorithm = AntAlgorithm::ClassicACO;
     if (args.given("ant-algorithm")
         && !parseAntAlgorithm(args.get("ant-algorithm"), antAlgorithm))
-        return usageError(con, "--ant-algorithm needs classic, mmas, pacs or gacs, not \""
+        return usageError(con, "--ant-algorithm needs classic, mmas, pacs, gacs, scratch or persistent, not \""
                                    + args.get("ant-algorithm") + "\"",
                           "report");
     double mmasTauMinRatio = 0.05;
@@ -2747,6 +2765,7 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
                         "quiescence", "livelock-timeout", "livelock-min-events", "idle-timeout", "ack-timeout", "poll",
                         "threshold", "initial", "seed", "ant-seed", "ant-algorithm", "mmas-tau-min-ratio",
                         "ant-population", "gacs-candidates", "gacs-stagnation", "gacs-smoothing", "lookahead",
+                        "xi", "a0", "q0", "kappa", "eta",
                         "max-markings",
                         "unexplored-attraction", "target-attraction", "max-states",
                         "evaporation-attract", "evaporation-repel",  // DeepSeek V4.1 Flash: the rates (v0.2.4)
@@ -2807,6 +2826,9 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
     double unexploredAttraction = 1.0;  // DeepSeek V4.1 Flash: the ants' frontier deposit
     double targetAttraction = 2.0;      // DeepSeek V4.1 Flash (T2): a sought target's deposit
     double gacsSmoothing = 0.3;         // DeepSeek V4.1 Flash (T2, v0.3.3)
+    // DeepSeek V4.1 Flash (T12, v0.3.4): Scratch/Persistent parameters from
+    // docs/question-egge-claude.md.
+    double xi = 0.1, a0 = 0.0, q0 = 0.3, kappa = 1.0, eta = 0.5;
     // DeepSeek V4.1 Flash: the evaporation rates themselves (v0.2.4), in the
     // same fraction-per-aging-step form as AntConfig.
     double evaporationAttract = 0.10, evaporationRepel = 0.02;
@@ -2835,6 +2857,11 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
               args.getInt("gacs-stagnation", gacsStagnation, 1, 1000000, &error) &&
               args.getInt("lookahead", lookahead, 0, 8, &error) &&
               args.getDouble("gacs-smoothing", gacsSmoothing, 0.0, 1.0, &error) &&
+              args.getDouble("xi", xi, 0.0, 1.0, &error) &&
+              args.getDouble("a0", a0, 0.0, 100.0, &error) &&
+              args.getDouble("q0", q0, 0.0, 1.0, &error) &&
+              args.getDouble("kappa", kappa, 0.0, 100.0, &error) &&
+              args.getDouble("eta", eta, 0.0, 100.0, &error) &&
               args.getDouble("crash-level", crashLevel, 0.5, 1.0, &error) &&  // GLM-5.3-Flash
               args.getDouble("unexplored-attraction", unexploredAttraction, 0.0, 1000.0, &error) &&
               args.getDouble("target-attraction", targetAttraction, 0.0, 1000.0, &error) &&
@@ -2853,7 +2880,7 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
     AntAlgorithm antAlgorithm = AntAlgorithm::ClassicACO;
     if (args.given("ant-algorithm")
         && !parseAntAlgorithm(args.get("ant-algorithm"), antAlgorithm))
-        return usageError(log, "--ant-algorithm needs classic, mmas, pacs or gacs, not \""
+        return usageError(log, "--ant-algorithm needs classic, mmas, pacs, gacs, scratch or persistent, not \""
                                    + args.get("ant-algorithm") + "\"",
                           command);
     // DeepSeek V4.1 Flash: keep the file's own model for `--previous`; a
@@ -2950,6 +2977,12 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
     cfg.ants.gacsStagnation = static_cast<std::size_t>(gacsStagnation);
     cfg.ants.gacsSmoothing = gacsSmoothing;
     cfg.ants.lookaheadSteps = static_cast<std::size_t>(lookahead);
+    // DeepSeek V4.1 Flash (T12, v0.3.4): Scratch/Persistent knobs.
+    cfg.ants.xi = xi;
+    cfg.ants.a0 = a0;
+    cfg.ants.q0 = q0;
+    cfg.ants.kappa = kappa;
+    cfg.ants.eta = eta;
     // DeepSeek V4.1 Flash (T4, v0.3.3): a marking cap counts fresh markings,
     // not graph size (--max-states).
     cfg.maxMarkings = static_cast<std::size_t>(maxMarkings);
@@ -3390,6 +3423,10 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
         if (antsCfg.algorithm == AntAlgorithm::GACS)
             log.out << " (candidates " << antsCfg.gacsCandidates << ", smoothing events "
                     << ants.smoothingEvents << ")";
+        if (localUpdateRule(antsCfg.algorithm))
+            log.out << " (xi " << antsCfg.xi << ", a0 " << antsCfg.a0 << ", q0 "
+                    << antsCfg.q0 << ", kappa " << antsCfg.kappa << ", eta "
+                    << antsCfg.eta << ", local updates " << ants.localUpdates << ")";
         if (antsCfg.lookaheadSteps > 0)
             log.out << " (lookahead " << antsCfg.lookaheadSteps << ", checks "
                     << ants.lookaheadChecks << ")";

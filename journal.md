@@ -6627,3 +6627,216 @@ the untracked backup files, the lock file, `publication/svg-inkscape/`,
 `temp/` and the L1 run log are not staged.  Egge's review, commit, and
 push remain.  T6 (the Heawood agent) and the L2/L3 long-term series are
 left for the next round.
+
+## 71. Update: 19 December 2026 (DeepSeek V4.1 Flash)
+
+The tasks in `TODO.md` for this round were:
+
+> T12. [New] Implement Scratch and Persistent from
+> docs/question-egge-claude.md and run them long-running against Classic
+> and MMAS.
+
+> T13. [New] The new documents in docs formulate better what this is all about:
+> Our problem is not a TSP problem but pursuing for coverage in exploration.
+
+> L1. [Unchanged] Using the long-running test for a huge state space, do a daily
+> campaign with the following objective: Try to reach full coverage with
+> a daily effort of, say, max 5000 markings under a wall-clock cap. The
+> next day you will continue with today's pheromones and markings. My
+> hypothesis is that after a while the advance is going to be slow. IMHO
+> we may need to find a way to run eggembt as quickly as possible to the
+> unresolved markings first (this is a candidate for a new feature,
+> something like --expansionist), and only then resume to normal
+> vanilla/T-suffix order of things. Describe the longterm task test
+> setup verbatim. Report daily about the findings and progress.
+
+### T12: Scratch and Persistent, and the clean long-running wave
+
+Two trail rules were added from `docs/question-egge-claude.md`:
+`--ant-algorithm scratch` and `--ant-algorithm persistent`.  Both replace
+the saturating `1/(1 + hits)` novelty on input edges with
+
+    novelty(e) = (1 + n_cov(e) + eta * n_ant(e))^(-kappa)
+
+where `n_cov(e)` is the edge's definite real-run coverage count and
+`n_ant(e)` is its virtual visits in the current colony iteration.  The
+virtual counts reset at the start of every `iterate()`, not the learned
+coverage counts.  After an ant traverses a controllable input edge,
+`n_ant(e)` increments once and `local_updates` advances; the SUT's own
+environment moves get neither a virtual visit nor a local update.
+`scratch` leaves the learned channels untouched.  `persistent` also pulls
+the attractive channel toward `a0`, `a(e) <- (1 - xi) * a(e) + xi * a0`,
+clamped to `[0, tauMax]`; it never touches the repel channel.  Both rules
+use the ACS pseudo-random-proportional choice on input edges: with
+probability `q0` the ant takes the heaviest input edge, otherwise it
+samples proportionally as before.  `q0=0` is pure sampling; environment
+moves keep their own rule.  The coverage saturation wipe still applies to
+Scratch and Persistent; only the novelty factor is replaced, and the
+bounded trails remain MMAS/GACS only.  Classic, MMAS, PACS, GACS, and the
+forward view keep their previous behavior.
+
+The defaults are `xi=0.1`, `a0=0`, `q0=0.3`, `kappa=1.0`, and `eta=0.5`.
+The CLI accepts `xi` in 0..1, `a0`, `kappa`, and `eta` in 0..100, and `q0`
+in 0..1; out-of-range values are usage errors.  The console guidance line
+appends `(xi ..., a0 ..., q0 ..., kappa ..., eta ..., local updates N)`
+for these rules.  Campaign JSON carries `ant_algorithm`, `xi`, `a0`,
+`q0`, `kappa`, `eta`, and `local_updates`; the pheromone dump carries
+`algorithm` and the five knobs; `report --ant-algorithm` accepts the new
+rule names.  Tests were added to `tst_ants.cpp` and `cli_test.sh`
+including `q0=0`, `q0=0.3`, the console line, JSON fields, the pheromone
+dump, and range errors.
+
+The clean T12 wave ran sequentially on 19 December 2026
+(`temp/v034/t12clean/`), seed 0 and ant seed 0, `--max-runs 800
+--quiescence 40 --goal-priority coverage`, 120-second budget.  All ten
+campaigns stopped on the time budget after 228 to 256 runs, well under
+the 800-run cap.  Final markings/edges, CPU seconds, and local updates:
+
+- `classic`: 253 runs, 6,392/7,145, 100.7 CPU s, 0 updates.
+- `classic --tsuffix 4`: 244 runs, 6,230/6,956, 101.8 CPU s, 0.
+- `MMAS`: 250 runs, 6,373/7,118, 101.8 CPU s, 0.
+- `Scratch q0=0`: 247 runs, 6,288/7,023, 101.5 CPU s, 1,113,985.
+- `Scratch q0=0 --tsuffix 4`: 241 runs, 6,171/6,887, 102.0 CPU s,
+  1,079,865.
+- `Scratch q0=0.3`: 246 runs, 6,184/6,917, 101.3 CPU s, 1,117,970.
+- `Scratch q0=0.3 --tsuffix 4`: 228 runs, 5,850/6,527, 97.8 CPU s,
+  1,017,911.
+- `Persistent q0=0`: 256 runs, 6,468/7,231, 104.1 CPU s, 1,163,799.
+- `Persistent q0=0.3`: 255 runs, 6,284/7,043, 103.6 CPU s, 1,171,470.
+- `Persistent q0=0.3 --tsuffix 4`: 238 runs, 5,973/6,681, 100.7 CPU s,
+  1,080,517.
+
+At equal 228 runs classic has 5,928/6,608, MMAS 5,956/6,636 (+28/+28,
++0.47%/+0.42%), Scratch with `q0=0` 5,950/6,630 (+22/+22, +0.37%/+0.33%),
+and Persistent with `q0=0` 5,960/6,640 (+32/+32, +0.54%/+0.48%).  The
+default greedy draw `q0=0.3` loses at equal 228 runs: Scratch is
+5,858/6,538 (-70/-70, -1.18%) and Persistent 5,806/6,486 (-122/-122,
+-2.06%).  At 100 runs both pure-sampling rows are 96 markings (3.0%)
+ahead of their greedy counterparts; at 228 pure sampling is ahead by
+1.6% under Scratch and 2.6% under Persistent.  At 250 runs classic has
+6,349/7,095, Persistent `q0=0` 6,356/7,102 (+7), and MMAS 6,373/7,118
+(+24/+23).  The persistent pull toward `a0=0` adds no consistent edge
+over Scratch: at 100 runs Persistent `q0=0` is 9 markings behind it, at
+228 it is 10 ahead.  Final run-count gaps dominate most final totals:
+Persistent `q0=0` has three runs over classic at 256 against 253, and
+Scratch `q0=0` has three fewer than MMAS at 247 against 250.  CPU per
+run stays in a 0.40--0.43 second band across the rows, and local updates
+run about 4,500 times per run.  T-suffix 4 changes no choice in these
+short rows: each suffix row matches its non-suffix counterpart run for
+run through every complete run of the suffix row (243 for classic, 240
+for Scratch `q0=0`, 227 for Scratch `q0=0.3`, 237 for Persistent
+`q0=0.3`), and its final lower total is the wall-cut last run.
+
+The original T12 wave on 18 December (`temp/v034/t12/`) was also
+sequential at 120 seconds and stopped on the time budget after 259 to
+309 runs; all ten campaigns have the same equal-run curves as the clean
+wave through every complete clean run.  Its final results (runs,
+markings/edges, CPU s) were: classic 259, 6,491/7,261, 104.6;
+classic-ts4 309, 7,281/8,201, 110.5; MMAS 269, 6,668/7,468, 106.8;
+Scratch `q0=0` 299, 7,109/8,001, 109.8; Scratch `q0=0` ts4 305,
+7,197/8,107, 110.4; Scratch `q0=0.3` 309, 7,175/8,095, 110.6; Scratch
+`q0=0.3` ts4 308, 7,168/8,087, 111.0; Persistent `q0=0` 307,
+7,241/8,156, 111.0; Persistent `q0=0.3` 307, 7,137/8,052, 110.2;
+Persistent ts4 303, 7,077/7,981, 110.0.  The earlier 17 December
+v0.3.3 screen (`temp/v032/t3/`) has 356 classic runs (355 complete plus
+a wall-cut 356th), 7,970/9,033 in 106.6 CPU s and 365 MMAS runs (364
+complete), 8,115/9,205 in 107.9 CPU s; the clean wave matches both
+curves through all its complete runs (252 and 249) and has 253 and 250
+runs at 100.7 and 101.8 CPU seconds.  The difference is host load and
+runs completed per wall second, not a change in classic or MMAS: the
+busy desktop was carrying about load 7.6.  The limits are one seed
+(seed 0, ant seed 0), wall-budget truncation of the last run, host load
+across waves, and only equal-run comparisons; the clean wave is a
+sample, not a ranking.  No material coverage win appears, so Scratch
+and Persistent remain opt-in experiments; `q0=0` was the better
+measured setting on this seed than the default `q0=0.3`.
+
+### T13: Coverage in exploration, not tour construction
+
+The publication's Section 7 now opens with the new subsection "Coverage
+in exploration, not tour construction" (`sec:coverage-exploration`).
+It states the problem directly: a coverage campaign has no fixed list
+of cities to visit once and no tour length to minimize.  Its graph is
+the reachability graph of a Petri net, discovered while the campaign
+runs; what the colony pursues is coverage in exploration---markings,
+edges, transitions, and declared targets that have not been covered
+yet---with open-ended runs, SUT moves, growing states, and rewards that
+lose value once covered.  A deposit is a local lesson about an arrival,
+not a share of a global route length.
+
+The subsection cites the lines of work that fit the problem better than
+TSP construction: Wagner, Lindenbaum, and Bruckstein's distributed
+covering by ant-robots with evaporating traces (`wagner1999distributed`)
+(IEEE Transactions on Robotics and Automation 15(5):918--933, 1999,
+DOI 10.1109/70.795795); Korf's real-time heuristic search
+(`korf1990real`; Artificial Intelligence 42(2--3):189--211, 1990,
+DOI 10.1016/0004-3702(90)90054-4); Rezvanian, Vahidipour, and
+Sadollah's overview of ACO for dynamic optimization
+(`rezvanian2024overview`; IntechOpen chapter, 2024, DOI
+10.5772/intechopen.111839, ISBN 9781837691807/9781837691814); and
+Kaur, Kaur, and Budwal's review of ACO in model-based software testing
+(`kaur2018application`; International Journal of Computer Sciences
+and Engineering 6(3):370--374, 2018, DOI 10.26438/ijcse/v6i3.370374).
+The TSP literature remains the largest source of named mechanisms, but
+its results transfer as trail arithmetic and mechanisms, not as a
+complete recipe.  The bibliography was cleaned up in the same pass:
+the misdated `Kaur_Kaur_Budwal_2025` entry was replaced by the
+corrected `kaur2018application`, the three verified references above
+were added (`rezvanian2024overview`, `wagner1999distributed`,
+`korf1990real`), and the duplicate `Wagner1999Distributed` and unused
+`Wagner2000ANTS` and `Yanovski2003Distributed` entries were removed.
+
+The manual's Section 7.1 gained the same framing paragraph, a heading
+naming "Classic, MMAS, PACS, GACS, Scratch, and Persistent trails", the
+Scratch/Persistent semantics and option ranges, and updated guidance
+and JSON descriptions.  The option tables in Section 8.3 and the report
+table list the new algorithm names and five knobs; Section 10.2 names
+the new JSON fields; Section 12.1 states that the saturation wipe is
+unchanged under Scratch/Persistent and that they remain experiments.
+The publication's Definition of saturation gained the same note, and
+Appendix I lists the new defaults and symbols.
+
+### L1: day 4 of the daily campaign
+
+The setup is the same command with the day 4 note:
+
+```
+./build/eggembt campaign contrib/long-running.json \
+  --agent "./build/long-running-agent both-fixed" \
+  --quiescence 40 --goal-priority coverage \
+  --budget 300s --max-runs 240 --max-markings 5000 \
+  --log contrib/long-running.runs.jsonl \
+  --log-file contrib/long-running.campaign.jsonl \
+  --log-note "L1 daily campaign, 18 December 2026, day 4: about 5000 new markings"
+```
+
+The note says 18 December 2026, but campaign entry 36 in the tracked
+`contrib/long-running.campaign.jsonl` is timestamped
+`2026-12-19T06:49:10Z` with runs from `06:47:56Z` to `06:49:10Z`, so day
+4 actually ran on 19 December 2026.  The append-only record keeps the
+note verbatim; the discrepancy is reported rather than rewritten.  The
+run log `contrib/long-running.runs.jsonl` is untracked and now holds
+900 runs.  Day 4 added 240 runs, 2,265 fresh markings, and 2,745 edges
+in 74.97 seconds of wall time and 67.56 seconds of CPU (mean run
+311.86 ms, 127.89 events/s).  It reached 13,879 of 32,252 markings
+(43%) and 16,188 of 43,002 edges (38%), with all 138 transitions and
+137 of 137 places again.  The run limit stopped it, not the 5,000-marking
+cap or the 300-second budget; the frontier is still paying, but the
+per-run yield fell from 11.3 to 9.4 new markings (daily additions
+5,032, 3,864, 2,718, and 2,265 over 900 runs).  The publication and the
+manual's Section 13.9 report the same day 4 figures and the setup
+verbatim; `journal.md` §69--71 records the series.
+
+### Build and records
+
+The product version is `v0.3.4` in `src/Version.h`, and the publication
+title, README, INSTALL, CLI test's version pin, and documentation
+references were updated accordingly.  The publication is dated
+19 December 2026 and was rebuilt with 70 pages, no overfull boxes, and
+no undefined references; Appendix II's source is byte-for-byte identical
+to the committed version.  The full CTest run passed all 22 tests,
+including `cli_test` and `publication_build`.  The tracked changes are
+staged except `TODO.md`; the untracked backup files, lock files,
+`publication/svg-inkscape/`, `temp/`, and the L1 run log are not staged.
+Egge's review, commit, and push remain.  T6 (the Heawood agent), T14,
+and the L2/L3 long-term series are left for the next round.
