@@ -11,10 +11,11 @@ Claude Sonnet 5.5 Medium, and later worked on by GLM and
 DeepSeek. Some figures were provided with the help of Google Gemini.
 Some test example specifications (Petri nets) were written by Kimi,
 and its C++ SUT agent created by Copilot. In some cases DeepSeek
-debugged and fixed those tests.
+debugged and fixed those tests. The idea to use the ACO variants Scratch 
+and Persistent came from Claude.
 
 All of the work is based on Egge's ideas and prompts, though. The software, its tests,
-and documentation have been reviewed in parts corrected by Egge.
+and documentation have been reviewed, edited, and corrected by Egge.
 
 The first version of this manual was written on 17 November 2026.
 
@@ -1161,9 +1162,18 @@ What the ants find changes the landscape the next real run is steered by:
   — outright under the classic rule, down to `tauMin` under MMAS; the
   colony moves the campaign on instead of flogging covered ground.
 
-**Classic, MMAS, PACS, GACS, Scratch, and Persistent trails.** The default
-colony is the *classic* rule: both channels start at zero, only deposits
-raise them, and a saturated edge loses its attraction outright.
+**Trail rules.** The named colony variants are called *trail rules*. A trail
+rule is the complete rule selected by `--ant-algorithm`: how the learned
+channels start, how deposits and evaporation update them, whether bounds
+apply, and any population, candidate-list, novelty, local-update, or memory
+layer the variant adds to the choice. It names the policy under which all
+ants of a campaign walk, not a single walk or edge; the T-suffix, the
+P-tail, and the forward view are orthogonal layers that compose with every
+trail rule. The default is `classic`.
+
+**Classic, MMAS, PACS, GACS, Scratch, Persistent, and Tabu trails.** The
+default colony is the *classic* rule: both channels start at zero, only
+deposits raise them, and a saturated edge loses its attraction outright.
 `--ant-algorithm mmas` applies the
 Max-Min Ant System's optimistic start and bounds to the attractive channel:
 every edge starts at `tauMax`, and evaporation and saturation keep it between
@@ -1203,6 +1213,23 @@ with probability `q0` (`--q0 R`, 0..1, default 0.3) the ant takes the
 heaviest candidate input edge; otherwise it samples proportionally as
 before. `q0 0` is pure sampling, and the environment's moves keep their
 own rule and do not consult `q0`.
+
+`--ant-algorithm tabu` adds a within-walk short-term memory and aspiration
+to input choices. It does not add tabu search's local search: there is no
+tour or candidate solution to perturb here. Each ant keeps its own ring of
+the last `k` edge ids it traversed (`--tabu-tenure N`, default 5; 0 disables
+the memory; the SUT's moves occupy ring slots but are never penalised). When
+a candidate input edge is in the ring, its weight is multiplied by
+`--tabu-penalty R` (default 0.15, 0..1; 1 switches the penalty off and 0 is
+a hard ban with the ordinary uniform fallback if every candidate has zero
+weight), unless aspiration excuses it. An edge aspires if it is itself
+uncovered, if its target is unexpanded or a still-sought target, or if that
+target has an uncovered outgoing edge into a non-forbidden marking; a
+forbidden target is never excused. Environment moves keep their own weights,
+and the suggester and live run control never consult the ring. The soft
+default avoids killing an all-tabu ant: an equally penalised pool keeps the
+same relative probabilities, so the temporal memory only reweights choices
+that differ.
 
 `--ant-algorithm pacs` adds a population of elite walks. Every walk is
 scored by the rewards its arrivals earned (a sought target 3, a fresh
@@ -1247,11 +1274,12 @@ The rule does not change which events deposit: every ant still lays its
 lessons at arrival. It changes the arithmetic those lessons live in, and
 the variants add a population or a forward view on top. All are visible in
 the output: the `Guidance` block ends the colony line with `classic`,
-`mmas`, `pacs`, `gacs`, `scratch` or `persistent` (with the floor,
+`mmas`, `pacs`, `gacs`, `scratch`, `persistent` or `tabu` (with the floor,
 population, candidate list, smoothing events, Scratch/Persistent knobs and
-local updates, or look-ahead checks that apply), the campaign JSON carries
-`ant_algorithm` and the variant's knobs, and the pheromone dump carries
-`algorithm`, `tau_min`, and the Scratch/Persistent knobs.
+local updates, Tabu tenure, penalty, penalties and aspirations, or
+look-ahead checks that apply), the campaign JSON carries `ant_algorithm` and
+the variant's knobs, and the pheromone dump carries `algorithm`, `tau_min`,
+the Scratch/Persistent knobs, and the Tabu knobs.
 
 The measurement is the reason the variants stay opt-in. On the 1000-state
 fork benchmark behind §7.4 classic, MMAS, PACS, and GACS produce exactly
@@ -1297,7 +1325,9 @@ run for run through 227 to 243 complete runs), and the about 4,500 local
 updates per run are visible in the JSON. All ten campaigns stopped on
 the time budget after 228 to 256 runs. One seed is a sample, not a
 ranking, so every variant remains an experiment rather than a new
-default.
+default. The Tabu rule is likewise opt-in: its within-walk memory and
+aspiration are implemented, while the equal-CPU benchmark that would decide
+whether it beats classic or Scratch is still to run.
 
 The colony steers through the **suggester**, the part that decides which
 input the next run sends; `--seed N` seeds the run's random tie-breaks
@@ -1832,13 +1862,15 @@ Guidance (the ant colony, §7):
 |--------|---------|---------|
 | `--no-ants` | off | switch the colony off |
 | `--ant-seed N` | 1 | seed of the colony's walks |
-| `--ant-algorithm A` | classic | `classic` \| `mmas` \| `pacs` \| `gacs` \| `scratch` \| `persistent`; MMAS starts the attractive channel at `tauMax` and keeps it above the floor, PACS adds a population of elite walks, GACS adds a candidate list, adaptive deposits and stagnation smoothing, Scratch/Persistent use count-based novelty and a local update (§7.1) |
+| `--ant-algorithm A` | classic | `classic` \| `mmas` \| `pacs` \| `gacs` \| `scratch` \| `persistent` \| `tabu`; MMAS starts the attractive channel at `tauMax` and keeps it above the floor, PACS adds a population of elite walks, GACS adds a candidate list, adaptive deposits and stagnation smoothing, Scratch/Persistent use count-based novelty and a local update, Tabu adds a recent-edge memory and aspiration to input choices (§7.1) |
 | `--mmas-tau-min-ratio R` | 0.05 | the MMAS/GACS floor as a fraction of `tauMax`, 0–1 (§7.1) |
 | `--xi R` | 0.1 | Scratch/Persistent local-update rate toward `a0`, 0–1 (§7.1) |
 | `--a0 R` | 0 | Scratch/Persistent baseline the local update pulls the attractive channel toward, 0–100 (§7.1) |
 | `--q0 R` | 0.3 | Scratch/Persistent probability of greedy exploitation on an input edge, 0–1; 0 is pure sampling (§7.1) |
 | `--kappa R` | 1.0 | Scratch/Persistent novelty exponent, 0–100 (§7.1) |
 | `--eta R` | 0.5 | Scratch/Persistent weight of virtual ant visits relative to real coverage in the novelty, 0–100 (§7.1) |
+| `--tabu-tenure N` | 5 | Tabu recent-edge memory length per ant; 0 disables the memory, 0–1000000 (§7.1) |
+| `--tabu-penalty R` | 0.15 | Tabu weight multiplier for a remembered non-aspiring input edge, 0–1; 0 is a hard ban, 1 switches the penalty off (§7.1) |
 | `--ant-population N` | 10 | PACS/GACS elite walks; 1–10000 (§7.1) |
 | `--gacs-candidates N` | 25 | GACS's candidate-list size at a branching marking; 0 disables it (§7.1) |
 | `--gacs-stagnation N` | 15 | non-improving GACS iterations before smoothing (§7.1) |
@@ -2023,7 +2055,7 @@ Inspection (`report` only; §10.5):
 | `--net-dot FILE` | write the Petri net itself for Graphviz, coloured by which places and transitions the campaign reached |
 | `--net-coverage FILE` | write the same counts as JSON: every place with its visits and every transition with its hits (§10.5) |
 | `--tsuffix N` | rebuild the pair store at the campaign's `--tsuffix`, so `--dump-pheromone` can show it |
-| `--ant-algorithm A` | rebuild the edge channels with the campaign's trail rule (`classic`, `mmas`, `pacs`, `gacs`, `scratch` or `persistent`) |
+| `--ant-algorithm A` | rebuild the edge channels with the campaign's trail rule (`classic`, `mmas`, `pacs`, `gacs`, `scratch`, `persistent` or `tabu`) |
 | `--mmas-tau-min-ratio R` | the MMAS floor used by that rebuild, 0–1 |
 
 `report` also accepts `--coverage-elements` and `--dump-pheromone` from the
@@ -2805,8 +2837,10 @@ Time  campaign 25.5 ms, mean run 25.4 ms (longest 25.4 ms), 313.7 events/s
 `warnings`, `seed`,
 `ant_seed`, `ants`, `ant_walks`, `ant_iterations`, `ant_algorithm`,
 `mmas_tau_min_ratio`, `ant_population`, `gacs_candidates`,
-`gacs_stagnation`, `gacs_smoothing`, `lookahead`, `population_replacements`,
-`smoothing_events`, `lookahead_checks`, `new_markings`, `max_markings`,
+`gacs_stagnation`, `gacs_smoothing`, `lookahead`, `xi`, `a0`, `q0`, `kappa`,
+`eta`, `tabu_tenure`, `tabu_penalty`, `population_replacements`,
+`smoothing_events`, `lookahead_checks`, `local_updates`, `tabu_penalties`,
+`tabu_aspirations`, `new_markings`, `max_markings`,
 `catastrophe_time_pricing`, `coverage_threshold`, `deadlock_policy`,
 `livelock_policy`, `satisfied_target_policy`, `dump_on_deviation`, `dump_on_quiescence`,
 `dump_on_livelock`, `tsuffix`, `unexplored_attraction`, `restored_pheromones`,
@@ -2838,10 +2872,11 @@ campaign, with `termination_reason` naming it; both keys are absent
 otherwise. A run cut by its own cap carries `"termination":"usage-cap"` and
 keeps its `outcome` (normally `completed`) (§8.5). `new_markings` and
 `max_markings` are the campaign's fresh markings and its cap (0 = none,
-§8.5); the `ant_*`, `gacs_*`, `xi`, `a0`, `q0`, `kappa`, `eta`, and
-`lookahead` keys name the rule and its knobs (§7.1), and
-`population_replacements`, `smoothing_events`, `lookahead_checks`, and
-`local_updates` say how often the chosen mechanism actually ran. The
+§8.5); the `ant_*`, `gacs_*`, `xi`, `a0`, `q0`, `kappa`, `eta`,
+`tabu_tenure`, `tabu_penalty`, and `lookahead` keys name the rule and its
+knobs (§7.1), and `population_replacements`, `smoothing_events`,
+`lookahead_checks`, `local_updates`, `tabu_penalties`, and
+`tabu_aspirations` say how often the chosen mechanism actually ran. The
 `time` object carries `wall_ms`, `mean_run_ms`, `events_per_s`, and
 `cpu_ms`, the process's user plus system CPU time (§14.3). `hunt_rare` is
 the boolean campaign switch and
@@ -3038,7 +3073,8 @@ what steered the ants:
 with the key in full (§7.2), empty when the layer is off. Names replace ids on
 purpose: edge ids only mean something inside the session that made them.
 `algorithm` and `tau_min` name the trail rule; `tau_min` is 0 under the
-classic rule and the MMAS floor otherwise (§7.1).
+classic rule and the MMAS floor otherwise (§7.1). The dump also carries the
+Scratch/Persistent knobs and `tabu_tenure` and `tabu_penalty`.
 
 `report` rebuilds the colony from the log, which records steps but not its
 settings — so give it the campaign's `--tsuffix N`, or the pair store comes out
@@ -3376,7 +3412,9 @@ the `1/(1 + hits)` decay and its 0.01 floor with the count-based formula of
 still loses its attraction during aging. A smoother exploration weight
 therefore does not reopen a covered edge or resolve a target/catastrophe
 collision; the saturation watch remains the first check, and the
-Scratch/Persistent options remain experiments rather than a cure.
+Scratch/Persistent options remain experiments rather than a cure. Tabu
+changes only the input-choice weight multiplier for remembered edges, so it
+too leaves saturation, novelty, and the channel cap unchanged.
 
 **Detecting it.** `--edge-channel-saturation-detection T...` takes one or
 more transition ids. It watches every edge *into* those transitions (the
@@ -4020,7 +4058,28 @@ of CPU, reaching 13,879 of 32,252 markings (43%) and 16,188 of 43,002 edges
 it, not the 5,000-marking cap or the 300-second budget (mean run 311.9 ms,
 127.9 events/s). The marginal yield fell from 11.3 to 9.4 new markings per
 run; the daily additions are now 5,032, 3,864, 2,718, and 2,265 over 900
-runs. The series is reported in `journal.md` §69--71 and continued daily.
+runs.
+
+Day 5 used the same command with the day 5 note:
+
+    ./build/eggembt campaign contrib/long-running.json \
+      --agent "./build/long-running-agent both-fixed" \
+      --quiescence 40 --goal-priority coverage \
+      --budget 300s --max-runs 240 --max-markings 5000 \
+      --log contrib/long-running.runs.jsonl \
+      --log-file contrib/long-running.campaign.jsonl \
+      --log-note "L1 daily campaign, 20 December 2026, day 5: about 5000 new markings"
+
+Campaign entry 37 is timestamped 2026-12-20T03:20:26Z with runs from
+03:19:21Z to 03:20:26Z, so day 5 ran on 20 December 2026 as its note says.
+It added 240 runs, 1,859 markings, and 2,339 edges in 65.1 seconds and 56.3
+seconds of CPU, reaching 15,738 of 32,252 markings (49%) and 18,527 of
+43,002 edges (43%), with all 138 transitions and 137 places again. The run
+limit stopped it, not the 5,000-marking cap or the 300-second budget (mean
+run 270.8 ms, longest 708.8 ms, 145.8 events/s). The marginal yield fell
+from 9.4 to 7.7 new markings per run; the daily additions are now 5,032,
+3,864, 2,718, 2,265, and 1,859 over 1,140 runs. The series is reported in
+`journal.md` §69--72 and continued daily.
 
 ### 13.10 A checklist
 

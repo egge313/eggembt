@@ -22,3 +22,22 @@ T5. Publication: The subsection "Scaling the longrunning campaign"
 needs results for MMAS. Each of the results needs to have the CPU time
 used.
 
+T7. [Scrapped] Some thoughts about different ACO algorithms: As TSP already
+has local optima, we have no such notion. How about the following? As
+for comparing ants, isn't it a weighted sum of their findings, such as
+target=10 (?), milestone=1,5m, error=3, unexplored-marking=1.5. The
+weighted sum would only apply to a backtrace of 5 steps, so that
+backstep 1 gets all its points, backstep 2 get 1/2 of its points,
+backstep 3 gets 1/3, etc.  This is something where 1 step
+forward-looking might be beneficial. Comment: The weight I proposed
+are not carved in stone. Do we need something else?
+
+T11. [New] Implement PACS as based on docs/PACS-definition.pdf. (This
+is done, right?)
+
+T12. [New] Implement Scratch and Persistent from
+docs/question-egge-claude.md and run them long-running against Classic
+and MMAS.
+
+T13. [New] The new documents in docs formulate better what this is all about:
+Our problem is not a TSP problem but pursuing for coverage in exploration.

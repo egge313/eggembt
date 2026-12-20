@@ -590,7 +590,8 @@ double AntColony::inputWeight(EdgeId e) const
     return weight(e, 0.0, 0.0);
 }
 
-EdgeId AntColony::choose(StateId at, const TraceCascade &trace)
+EdgeId AntColony::choose(StateId at, const TraceCascade &trace,
+                         const std::vector<EdgeId> &recent)
 {
     const Net &net = rg_.net();
     const EdgeRange edges = rg_.successors(at);
@@ -644,9 +645,25 @@ EdgeId AntColony::choose(StateId at, const TraceCascade &trace)
         // DeepSeek V4.1 Flash: environment moves are untouched by the pair
         // layer, the population and the forward view -- the SUT's own moves
         // have no arrival context an input trace could describe.
-        const double w = takeEnvironment
-                             ? (cfg_.environmentWeight ? cfg_.environmentWeight(e) : 1.0)
-                             : choiceWeight(e, trace);
+        double w = takeEnvironment
+                       ? (cfg_.environmentWeight ? cfg_.environmentWeight(e) : 1.0)
+                       : choiceWeight(e, trace);
+        // DeepSeek V4.1 Flash (T9, v0.3.5): Tabu's short-term memory applies
+        // to input choices only. A candidate edge in the ant's recent list is
+        // penalised unless the aspiration criterion excused it; count both
+        // cases in the colony's activity statistics. Penalty 1 switches the
+        // penalty off, so it reports no tabu activity.
+        if (!takeEnvironment) {
+            if (cfg_.algorithm == AntAlgorithm::Tabu && cfg_.tabuTenure > 0
+                && std::clamp(cfg_.tabuPenalty, 0.0, 1.0) < 1.0
+                && std::find(recent.begin(), recent.end(), e) != recent.end()) {
+                if (tabuAspires(e))
+                    ++stats_.tabuAspirations;
+                else
+                    ++stats_.tabuPenalties;
+            }
+            w = tabuWeight(e, w, recent);
+        }
         weights.push_back(w > 0.0 ? w : 0.0);
         total += weights.back();
     }
@@ -691,6 +708,55 @@ void AntColony::localUpdate(EdgeId e)
     const double current = static_cast<double>(attract_[e]);
     const double next = (1.0 - xi) * current + xi * cfg_.a0;
     attract_[e] = static_cast<float>(std::clamp(next, 0.0, cfg_.tauMax));
+}
+
+// DeepSeek V4.1 Flash (T9, v0.3.5): the tabu-adjusted input weight. A recent
+// edge is multiplied by tabuPenalty unless aspiration excuses it (or the
+// penalty is 1, where the multiplication is an identity). The caller records
+// the statistics; this helper is also the direct expression of the rule for
+// tests.
+double AntColony::tabuWeight(EdgeId e, double baseWeight,
+                             const std::vector<EdgeId> &recent) const
+{
+    if (cfg_.algorithm != AntAlgorithm::Tabu || cfg_.tabuTenure == 0)
+        return baseWeight;
+    if (e >= rg_.numEdges()
+        || rg_.net().transitions[rg_.edge(e).transition].kind != TransitionKind::Controllable)
+        return baseWeight;
+    if (std::find(recent.begin(), recent.end(), e) == recent.end())
+        return baseWeight;
+    if (tabuAspires(e))
+        return baseWeight;
+    return baseWeight * std::clamp(cfg_.tabuPenalty, 0.0, 1.0);
+}
+
+// DeepSeek V4.1 Flash (T9, v0.3.5): the aspiration criterion. A remembered
+// edge may still be taken without penalty when its target is unexpanded or
+// a still-sought target, when the edge itself is uncovered, or when the
+// target still has an uncovered outgoing edge (the one-step lookahead in the
+// adaptation note). A forbidden target is never excused: catastrophe repel
+// keeps its warning. This is the coverage analogue of "the move beats the
+// best known solution".
+bool AntColony::tabuAspires(EdgeId e) const
+{
+    if (e >= rg_.numEdges())
+        return false;
+    const StateId target = rg_.edge(e).target;
+    if (board_.forbidden(target))
+        return false;
+    if (!rg_.isExpanded(target))
+        return true;
+    if (db_.edge(e).definite == 0)
+        return true;
+    if (board_.classOf(target) == TargetBoard::StateClass::Seeking)
+        return true;
+    EdgeId x = rg_.firstEdge(target);
+    for (const Edge &edge : rg_.successors(target)) {
+        if (!board_.forbidden(edge.target) && db_.edge(x).definite == 0)
+            return true;
+        ++x;
+    }
+    return false;
 }
 
 // Returns true if something happened that ends the ant. `reward` is the PACS
@@ -755,6 +821,10 @@ void AntColony::runAnt(StateId start)
     // wherever it stands.
     TraceCascade trace;
     trace.setLength(cfg_.ptailLength > 0 ? cfg_.ptailLength : cfg_.tsuffixLength);
+    // DeepSeek V4.1 Flash (T9, v0.3.5): this ant's short-term memory: the
+    // edge ids it traversed most recently, oldest first. It is per ant, so a
+    // fresh walk starts with an empty list.
+    std::vector<EdgeId> recent;
     std::vector<EdgeId> path;
     path.reserve(cfg_.maxSteps);
     double score = 0.0;
@@ -768,7 +838,7 @@ void AntColony::runAnt(StateId start)
             --expansionsLeft_;
         }
         ensure();
-        const EdgeId chosen = choose(cur, trace);
+        const EdgeId chosen = choose(cur, trace, recent);
         if (chosen == kNoEdge)
             break;  // a dead end: nothing to learn here
         // DeepSeek V4.1 Flash (T12, v0.3.4): local update right after an
@@ -776,6 +846,15 @@ void AntColony::runAnt(StateId start)
         // virtual visit nor the persistent pull.
         if (rg_.net().transitions[rg_.edge(chosen).transition].kind == TransitionKind::Controllable)
             localUpdate(chosen);
+        // DeepSeek V4.1 Flash (T9, v0.3.5): append the chosen edge to the
+        // ant's recent list and keep at most tabuTenure entries. The SUT's
+        // moves occupy slots in the walk's history too, but only input edges
+        // are ever penalised in choose().
+        if (cfg_.algorithm == AntAlgorithm::Tabu && cfg_.tabuTenure > 0) {
+            recent.push_back(chosen);
+            if (recent.size() > cfg_.tabuTenure)
+                recent.erase(recent.begin());
+        }
         path.push_back(chosen);
         cur = rg_.edge(chosen).target;
         // DeepSeek V4.1 Flash: prelude/interlude steps stay out of the

@@ -6840,3 +6840,133 @@ staged except `TODO.md`; the untracked backup files, lock files,
 `publication/svg-inkscape/`, `temp/`, and the L1 run log are not staged.
 Egge's review, commit, and push remain.  T6 (the Heawood agent), T14,
 and the L2/L3 long-term series are left for the next round.
+
+## 72. Update: 20 December 2026 (DeepSeek V4.1 Flash)
+
+The tasks in `TODO.md` for this round were:
+
+> T9. [New] Tabu search and AOC can be combined. Try to implement it
+> based on docs/tabu-search-and-aco.pdf. Priority: 1.
+> Cf. docs/tabu-search-egge-claude.md.
+
+> T14. [New] Publication: Explain what you mean by "trail rule".
+
+> L1. [Unchanged] Using the long-running test for a huge state space, do a
+> daily campaign with the following objective: Try to reach full coverage
+> with a daily effort of, say, max 5000 markings under a wall-clock cap. The
+> next day you will continue with today's pheromones and markings. My
+> hypothesis is that after a while the advance is going to be slow. IMHO we
+> may need to find a way to run eggembt as quickly as possible to the
+> unresolved markings first (this is a candidate for a new feature,
+> something like --expansionist), and only then resume to normal
+> vanilla/T-suffix order of things. Describe the longterm task test setup
+> verbatim. Report daily about the findings and progress.
+
+### T9: Tabu-guided colony
+
+`AntAlgorithm::Tabu` (`--ant-algorithm tabu`) is a selectable trail rule
+following the transfer discussion in `docs/tabu-search-egge-claude.md`.
+The source paper's tabu search optimises a candidate solution with local
+moves; a coverage campaign has no tour or candidate solution to improve,
+so only the short-term memory and aspiration criterion transfer.  Each
+ant gets its own ring of the last `k` traversed edge ids
+(`--tabu-tenure N`, default 5, range 0..1000000; 0 disables the memory).
+The ring starts empty for every ant and every colony iteration.  The
+SUT's environment moves occupy slots in the ring, but only controllable
+input edges are ever penalised.  A remembered input edge has its choice
+weight multiplied by `--tabu-penalty R` (default 0.15, range 0..1)
+unless aspiration excuses it.  A penalty of 1 switches the penalty off;
+a penalty of 0 is a hard ban, leaving the existing uniform fallback when
+every candidate has zero weight.  The soft default avoids an all-tabu
+dead end: a uniform multiplier preserves the relative probabilities of
+an all-tabu pool.
+
+Aspiration excuses a remembered input edge when the edge itself is
+uncovered, its target is an unexpanded marking or a still-sought target,
+or its target has an uncovered outgoing edge into a non-forbidden marking.
+A forbidden target is never excused.  The rule touches input choices
+only: environment weights, the suggester, and live run control are
+unchanged.  The colony records `tabu_penalties` and `tabu_aspirations`
+in the campaign JSON, prints `tabu (tabu tenure ..., penalty ...,
+penalties ..., aspirations ...)` in the Guidance line, and carries the
+rule name and `tabu_tenure`/`tabu_penalty` in the pheromone dump.  The
+CLI validates both ranges and `report` accepts `tabu` when rebuilding a
+dump.
+
+`tests/tst_ants.cpp` covers the defaults and algorithm predicates,
+per-ant memory reset, neutral settings (tenure 0, penalty 1, classic),
+the hard-ban weight, ring expiry at tenure 1 versus 2, environment edges
+left unpenalised, and aspiration (uncovered edge, unexpanded target,
+uncovered outgoing edge, sought target, and forbidden target not
+excused).  `cli_test.sh` adds Tabu console/JSON/pheromone/campaign tests,
+range errors, and confirms that `--expansionist` remains an unknown
+option.  T15 was not implemented.
+
+### T14: trail rules in the publication and manual
+
+Publication Section 7 ("The ant colony", "Channels and the environment")
+now defines a *trail rule*: the complete rule selected by
+`--ant-algorithm`, fixing channel initialization, deposits, evaporation,
+bounds, and any population, candidate-list, novelty, local-update, or
+memory layer.  It is the policy under which all ants of a campaign walk,
+not a single walk or edge; the T-suffix, the P-tail, and the forward view
+are orthogonal layers that compose with every trail rule, and classic is
+the default.  The section explains the Tabu rule (short-term memory,
+aspiration, input-only scope, and the absence of local-search transfer),
+the weight definition and `Choose` state gain the Tabu factor, the
+selection paragraph marks Tabu as opt-in pending an equal-CPU benchmark,
+and Appendix I lists `$k_{\mathrm{tabu}}$` and `$\phi$`.  The existing
+`1240327` bibliography entry is cited; no bibliography entry was removed.
+
+The manual's Section 7.1 defines trail rules, renames the variant heading
+to include Tabu, and documents the Tabu semantics and option ranges.
+Section 8.3 lists `--tabu-tenure` and `--tabu-penalty`, the report table
+and Section 10.2/10.3 prose name the Tabu rule, JSON fields, activity
+counters, and pheromone-dump knobs, and Section 12.1 notes that Tabu
+leaves saturation and the channel cap unchanged.  Egge's uncommitted
+edits to `userdoc.md` and `publication/kettunen2026.tex` were preserved.
+
+### L1: day 5 of the daily campaign
+
+The setup was the same command with the day 5 note:
+
+```sh
+./build/eggembt campaign contrib/long-running.json \
+  --agent "./build/long-running-agent both-fixed" \
+  --quiescence 40 --goal-priority coverage \
+  --budget 300s --max-runs 240 --max-markings 5000 \
+  --log contrib/long-running.runs.jsonl \
+  --log-file contrib/long-running.campaign.jsonl \
+  --log-note "L1 daily campaign, 20 December 2026, day 5: \
+about 5000 new markings"
+```
+
+Campaign entry 37 in the tracked `contrib/long-running.campaign.jsonl`
+is timestamped `2026-12-20T03:20:26Z` with runs from `03:19:21Z` to
+`03:20:26Z`, so day 5 ran on 20 December 2026 as its note says.  The
+untracked run log `contrib/long-running.runs.jsonl` now holds 1,140
+runs.  Day 5 added 240 runs, 1,859 fresh markings, and 2,339 edges in
+65.10 seconds of wall time and 56.29 seconds of CPU (mean run 270.8 ms,
+longest 708.8 ms, 145.8 events/s).  It reached 15,738 of 32,252 markings
+(49%) and 18,527 of 43,002 edges (43%), with all 138 transitions and 137
+of 137 places again.  The run limit stopped it, not the 5,000-marking
+cap or the 300-second budget; the per-run yield fell from 9.4 to 7.7 new
+markings, and the daily additions are now 5,032, 3,864, 2,718, 2,265,
+and 1,859 over 1,140 runs.  The publication and manual Section 13.9
+report the same day 5 figures and setup; `journal.md` §69--72 records
+the series.
+
+### Build and records
+
+The product version is `v0.3.5` in `src/Version.h`, and the publication
+title, README, INSTALL, CLI test version pins, and documentation
+references were updated accordingly.  The publication is dated
+20 December 2026 and was rebuilt with 71 pages, no overfull boxes, and
+no undefined references; Appendix II's source is byte-for-byte identical
+to the committed version.  The full CTest run passed all 22 tests,
+including `cli_test`, `publication_build`, and `mariadb_backend`.  The
+tracked changes are staged except `TODO.md` and Egge's `TODO-done.md`;
+the untracked backup files, lock files, `contrib/file-server.campaign.jsonl`,
+`contrib/long-running.runs.jsonl`, `publication/svg-inkscape/`, and
+`temp/` are not staged.  Egge's review, commit, and push remain.  T6,
+T8, T10, T15, T16, F2, and the L2/L3 long-term series are left for later.

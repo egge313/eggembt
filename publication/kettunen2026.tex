@@ -81,11 +81,11 @@
 \title{\textbf{Ant Colony Optimization for Coverage in Model-Based Testing}}
 \author{Esa Kettunen \\
         The \texttt{eggembt} Project \\
-        Version v0.3.4 \\
+        Version v0.3.5 \\
         \texttt{esa.kettunen@gmx.com}
        }
   
-\date{Draft of 19 December 2026}
+\date{Draft of 20 December 2026}
 
 \begin{document}
 
@@ -114,20 +114,22 @@ it modulates.  The field has two learned channels, one static
 \emph{off-target} channel, novelty weighting, back-propagating
 deposits, evaporation, and an optional finer store indexed by a
 marking together with a hash of the recent trace (a \emph{T-suffix}).
-The final section relates the suggester's score to the colony.  The
+In another section we relates the suggester's score to the colony.  The
 definitions are complemented by pseudo-code for graph generation, ant
 movement, pheromone updates, and event selection.  Every definition is
 taken from the implementation, not invented for the paper; the default
 parameters quoted here are the ones in the current implementation.
 
+We describe our effort to find an improved ACO variant.
+
 The tool is intended as a proof of concept, but it also has some
 characteristics that show how model-based testing can be integrated into
 the software process of a real-world organization.
 
-The tool and its documentation were created with the help of
+The tool, its documentation, and this report were created with the help of
 artificial intelligence. Curiously enough, the original idea,
 prompting, nudging, hand-waving, and overall project oversight
-(including but not limited to this very sentence) were the
+(including but not limited to this very sentence) were still the
 responsibility of the author, a human, and so will be any errors to be
 found in this report and the \texttt{eggembt} tool.
 
@@ -796,6 +798,16 @@ factor is $e^{-1}\approx0.368$.
 
 \subsection{Channels and the environment}
 
+The named colony variants in this report are called \emph{trail rules}.  A
+trail rule is the complete rule selected by \texttt{-{}-ant-algorithm}: it
+fixes how the learned channels are initialized, how deposits and evaporation
+change them, whether they are bounded, and what population, candidate-list,
+novelty, local-update, or memory layer the variant adds to the choice.  It
+does not name a single walk or an individual edge; it names the policy under
+which all ants of a campaign walk.  The T-suffix, the P-tail, and the forward
+view are orthogonal layers that compose with every trail rule.  Unless
+stated otherwise, the \emph{classic} rule below is the default.
+
 Fix an explored graph $G_{\mathrm{exp}}=(S,E)$.  The colony keeps two learned
 channels and the static off-target channel:
 \[
@@ -903,6 +915,27 @@ default $0.3$) the ant takes the heaviest candidate input edge; otherwise it
 samples proportionally as before.  A value of $q_0=0$ is pure sampling.
 Environment moves keep their own rule and do not consult $q_0$.
 
+The optional \emph{Tabu} rule (\texttt{-{}-ant-algorithm tabu}) borrows the
+short-term memory and aspiration criterion of tabu search
+\cite{1240327}, not its local search.  A coverage campaign has no tour or
+candidate solution to perturb, so the transferable part is a within-walk
+anti-cycling memory.  Each ant keeps its own ring of the last
+$k_{\mathrm{tabu}}$ edge ids it traversed (the SUT's moves occupy slots in
+the ring but are never penalized); $k_{\mathrm{tabu}}$ is
+\texttt{-{}-tabu-tenure} (default $5$; $0$ disables the memory).
+When a candidate input edge $e$ is in that ring, its weight is multiplied by
+$\phi$ (\texttt{-{}-tabu-penalty}, default $0.15$, $0\le\phi\le1$):
+$\phi=1$ switches the penalty off, and $\phi=0$ makes a non-aspiring tabu
+edge a hard ban while leaving the proportional fallback when every candidate
+is banned.  An edge in the ring is excused by aspiration when it is itself
+uncovered, when its target is an unexpanded marking or a still-sought target,
+or when the target has an uncovered outgoing edge into a non-forbidden
+marking.  A forbidden target is never excused.  The penalty touches input
+edges only: environment moves keep their own weight, the SUT's moves cannot
+be forbidden, and the suggester never consults the ant's ring.  The soft
+factor is the default because a uniform penalty on an all-tabu pool would
+leave the relative probabilities unchanged rather than kill the ant.
+
 The optional forward view (\texttt{-{}-lookahead} $N$) extends the choice
 rule.  From the marking an edge would enter, the ant searches the explored
 graph breadth-first for up to $N$ steps ($0\le N\le8$; 0 is off), capped at
@@ -949,7 +982,9 @@ with defaults $\alpha=\beta=\lambda=1$.  The constant $0.1$ is a floor: an
 edge with no pheromone at all still has a positive base.  The population
 bonus $b(e)$ of Section~\ref{sec:aco} is zero unless the PACS or GACS rule
 is active.  Under the Scratch or Persistent rule, $\nu(e)$ is replaced by
-the count-based $\nu_{\mathrm{c}}(e)$ of Section~\ref{sec:aco}.
+the count-based $\nu_{\mathrm{c}}(e)$ of Section~\ref{sec:aco}.  Under the
+Tabu rule, a remembered input edge that does not pass the aspiration test is
+further multiplied by the factor $\phi$ of Section~\ref{sec:aco}.
 \end{definition}
 
 Within the chosen pool, the probability of taking edge $e$ is proportional to
@@ -992,6 +1027,13 @@ The SUT's own moves contribute their own kernel, which is integrated into
 $\Pr(\cdot\mid s)$ when it is fixed.  This is the precise sense in which the
 heuristic is stochastic: the net and its reachability graph are not random, whereas
 the Markov-modulated walk and the random field it leaves behind are.
+
+Under the Tabu rule, \textproc{Choose} keeps the ant's recent ring as an
+additional piece of walk state: after an edge is taken, its id enters the
+ring and the oldest id leaves once the ring exceeds $k_{\mathrm{tabu}}$
+entries.  The input weights of Algorithm~\ref{alg:ant} are multiplied by
+$\phi$ when the edge is in the ring and does not pass the aspiration test;
+environment weights are untouched.
 
 \subsection{Arrival, deposits, and back-propagation}\label{sec:deposits}
 
@@ -1243,48 +1285,54 @@ ants is 20 and the default walk length is 40 steps.
 \subsection{Coverage in exploration, not tour construction}
 \label{sec:coverage-exploration}
 
-The colony in this document is one point in the ACO family, and the choice
-deserves an argument.  Its problem is not the travelling salesman's: a
-coverage campaign has no fixed list of cities to visit once and no tour
-length to minimize.  The graph is the reachability graph of a Petri net,
-discovered while the campaign runs; what the colony pursues is coverage in
-exploration---markings, edges, transitions, and declared targets that have
-not been covered yet.  A reward loses its value once the element is
-covered, a run is open-ended, the SUT may move on its own transitions, and
-the graph grows as new states are expanded.  The ``solution'' is not a
-permutation but an accumulation of coverage, including faults the live SUT
-exposed; a deposit is a local lesson about an arrival, not a share of a
-global route length.
+The ant colony we talk about in this document is yet another variant
+of the ACO family, amongst which the selection deserves an argument.
+Our problem is not the same as that of a travelling salesman (often
+referred to as TSP). A coverage campaign has no fixed list of cities
+to visit once and no tour length to minimize.  The graph is the
+reachability graph of a Petri net, gradually traversed while the
+campaign runs; what the colony pursues is coverage in
+exploration---markings, edges, transitions, and declared targets that
+have not been covered yet.  A reward will lose its value once the
+element is covered, a run is open-ended, the SUT makes its own
+decisions on its transitions, internal and observalble, and the graph
+grows as new states are expanded.  The ``solution'' is not a
+permutation but an accumulation of coverage, including faults the live
+SUT exposed. Moreover, a deposit is a local, transient, lesson about
+an arrival, not a share of a global route length.
 
-Three lines of work describe that problem more directly than the TSP
-benchmark does.  Wagner, Lindenbaum, and Bruckstein's ant-robots
-\cite{wagner1999distributed} cover an unmapped graph with traces that
-evaporate: a robot compares the recency of visits left on adjacent edges,
-prefers less recently visited ground, and the local rules still cover a
-region whose topology changes.  The trace is a memory of exploration, not
-a share of a solution's cost.  Korf's real-time heuristic search
+Three lines of work describe a problem similar to ours.  Wagner,
+Lindenbaum, and Bruckstein's ant-robots \cite{wagner1999distributed}
+cover an unmapped graph with traces that evaporate: a robot compares
+the recency of visits left on adjacent edges, prefers less recently
+visited ground, and the local rules still cover a region whose
+topology changes.  The trace is a memory of exploration, not a share
+of a solution's cost.  Korf's real-time heuristic search
 \cite{korf1990real} treats the online side: an agent interleaves each
-move with an update of its learned heuristic values, so experience changes
-the distances that guide the next move without waiting for a complete
-solution to be built offline.  Rezvanian, Vahidipour, and Sadollah's
-overview of ACO for dynamic optimization \cite{rezvanian2024overview}
-collects the hazards that follow when the objective moves: outdated
-information keeps attracting the search to a region whose value has
-vanished, and diversity loss lets a converged colony fail to track the new
-one.  Their survey closes with adaptive ACO algorithms and pheromone
-strategies that balance exploration and exploitation as conditions change,
-which is what a growing coverage graph presents to the colony.
+move with an update of its learned heuristic values, so experience
+changes the distances that guide the next move without waiting for a
+complete solution to be built offline.  Rezvanian, Vahidipour, and
+Sadollah's overview of ACO for dynamic optimization
+\cite{rezvanian2024overview} collects the hazards that follow when the
+objective moves: outdated information keeps attracting the search to a
+region whose value has vanished, and diversity loss lets a converged
+colony fail to track the new one.  Their survey closes with adaptive
+ACO algorithms and pheromone strategies that balance exploration and
+exploitation as conditions change, which is similar to our
+understanding, what a growing coverage graph presents to the colony.
 
 The model-based-testing literature has also used ACO, usually with the
-fixed-model side of the problem in view.  Kaur, Kaur, and Budwal's review
-\cite{kaur2018application} describes ACO over finite-state models, state
-charts, UML models, and Markov chains to choose or prioritize test paths
-and test sequences.  That work confirms that ant search fits a graph of
-tester transitions, but its goal is a selected path or finite test set
-from a known model; the present campaign accumulates coverage across many
-runs and lets targets, milestones, deviations, and catastrophes change the
-value of the route after each execution.  Those are different objectives
-even when both are drawn on a graph.
+fixed-model side of the problem in view.  Kaur, Kaur, and Budwal's
+review \cite{kaur2018application} describes ACO over finite-state
+models, state charts, UML models, and Markov chains to choose or
+prioritize test paths and test sequences.  That work confirms that ant
+search fits a graph of tester transitions, but its goal is a selected
+path or finite test set from a known model; the present campaign
+accumulates coverage across many runs and lets targets, milestones,
+deviations, and catastrophes change the value of the route after each
+execution. The objectives of \cite{kaur2018application} are
+surprisingly different from ours even if both are graph based
+approaches to testing.
 
 The TSP literature is still the largest source of named ACO mechanisms.
 A recent comparison of four prominent variants
@@ -1421,8 +1469,11 @@ orthogonal experiment.  Scratch and Persistent remain experiments: pure
 sampling ($q_0=0$) was the better measured setting on this seed, while the
 default greedy draw $q_0=0.3$ lost 1.2--2.1\% at equal runs, the persistent
 pull added no consistent gain over Scratch, and the T-suffix was not
-exercised in those short rows.  No combination is shipped as the default
-before the factorial experiment supports it.
+exercised in those short rows.  The Tabu rule is likewise opt-in: its
+within-walk memory and aspiration are implemented as a soft penalty, but the
+equal-CPU benchmark that would decide whether it beats classic or Scratch is
+still to run.  No combination is shipped as the default before the factorial
+experiment supports it.
 
 \section{The suggester}\label{sec:suggester}
 
@@ -2807,7 +2858,7 @@ is the candidate for a new feature: an \emph{expansionist} mode that
 spends the first part of a day's effort on the unresolved frontier and
 only then returns to the normal order.
 
-The series now has four days, all with the same model, agent, priority,
+The series now has five days, all with the same model, agent, priority,
 quiescence, and 300-second budget.  Day 2 raised the run cap to 240 and
 added \texttt{-{}-max-markings 5000}.  It added 240 runs, 3{,}864
 markings, and 4{,}584 edges in 111.9 seconds (103.5 seconds of CPU),
@@ -2815,22 +2866,29 @@ reaching 8{,}896 markings (28\%) and 10{,}152 edges (24\%).  Day 3 used
 the same command with its own note and added 240 runs, 2{,}718 markings,
 and 3{,}291 edges in 97.7 seconds (88.4 seconds of CPU), reaching 11{,}614
 markings (36\%) and 13{,}443 edges (31\%).  Day 4 ran on 19 December
-2026 with the same command.  The append-only log entry, campaign 36, is
-timestamped \texttt{2026-12-19T06:49:10Z} with runs from
-\texttt{06:47:56Z} to \texttt{06:49:10Z}, while its note says ``L1 daily
-campaign, 18 December 2026, day 4: about 5000 new markings''; the diary
-keeps the note verbatim and the date discrepancy is reported rather than
-rewritten.  Day 4 added 240 runs, 2{,}265 markings, and 2{,}745 edges in
-75.0 seconds (67.6 seconds of CPU), reaching 13{,}879 of 32{,}252
-markings (43\%) and 16{,}188 of 43{,}002 edges (38\%), with all 138
-transitions and 137 places.  Every day covered all 138 transitions and
-stopped on the run limit---180 runs on day 1 and 240 on days 2--4---not on
-the 5{,}000-marking cap added on day 2 or the 300-second budget.  The daily
-yield fell from 5{,}032 to 3{,}864 to 2{,}718 to 2{,}265 markings, and per
-run from 28.0 to 16.1 to 11.3 to 9.4, which is the slow-down the hypothesis
-predicted; the cap is still headroom rather than the control.  After day 4
-the series totals 900 runs and 13{,}879 markings; the daily record in
-\texttt{journal.md} reports the actual numbers and the continuation command.
+2026 with the same command; campaign 36's note says ``18 December 2026,
+day 4'' while the append-only log entry is timestamped
+\texttt{2026-12-19T06:49:10Z} with runs from \texttt{06:47:56Z} to
+\texttt{06:49:10Z}, so the diary keeps the note verbatim and the date
+discrepancy is reported rather than rewritten.  Day 4 added 240 runs,
+2{,}265 markings, and 2{,}745 edges in 75.0 seconds (67.6 seconds of
+CPU), reaching 13{,}879 of 32{,}252 markings (43\%) and 16{,}188 of
+43{,}002 edges (38\%).  Day 5 ran on 20 December 2026 with the same
+command and its own note; campaign 37 is timestamped
+\texttt{2026-12-20T03:20:26Z} with runs from \texttt{03:19:21Z} to
+\texttt{03:20:26Z}, and the note date matches.  Day 5 added 240 runs,
+1{,}859 markings, and 2{,}339 edges in 65.1 seconds (56.3 seconds of
+CPU), reaching 15{,}738 of 32{,}252 markings (49\%) and 18{,}527 of
+43{,}002 edges (43\%).  Every day covered all 138 transitions and 137
+places and stopped on the run limit---180 runs on day 1 and 240 on
+days 2--5---not on the 5{,}000-marking cap added on day 2 or the
+300-second budget.  The daily yield fell from 5{,}032 to 3{,}864 to
+2{,}718 to 2{,}265 to 1{,}859 markings, and per run from 28.0 to 16.1
+to 11.3 to 9.4 to 7.7, which is the slow-down the hypothesis predicted;
+the cap is still headroom rather than the control.  After day 5 the
+series totals 1{,}140 runs and 15{,}738 markings; the daily record in
+\texttt{journal.md} reports the actual numbers and the continuation
+command.
 
 \subsection{Rare transitions and the hunt}
 
@@ -4268,7 +4326,9 @@ breed of artificial intelligence.
 
 \subsection{The AI's view}
 
-\[ Written by an AI. \]
+\centerline{\em Written by an AI. }
+
+\vspace{\baselineskip}
 
 I am the assistant.  I do not see the system under test in the room, and I do
 not carry the manager's memory of the last release.  I see a model, a command
@@ -4395,12 +4455,12 @@ AI? Was this research worth anything for you?''
 
 \section{Conclusion}
 
-We have given a mathematical account of the two layers that
+We have given a mathematical account of the factors that
 make \texttt{eggembt} more than a random walk: (1) a typed, weighted,
 bounded Petri net with target annotations, and a lazily explored
 reachability graph; and (2) an ant colony whose edge weights combine
-attractive pheromone, repellent pheromone, detection of off-target
-regions, novelty, and an optional trace-suffix memory.  The suggester
+(3) attractive pheromone, (4) repellent pheromone, (5) detection of off-target
+regions, (5) novelty, and an (6) optional trace-suffix memory.  (7) The suggester
 calculates the colony's learned, i.e. traversed, channels into a one-step
 score for the live system under test, and will be able to propose the
 next test step or wait for an event from the system under test.  The
@@ -4424,6 +4484,10 @@ system. Overall, our approach drafts a model-based testing process,
 which can be convincingly integrated into real world software
 development. However, we also address the shortcomings and pitfalls of our
 heuristic approach.
+
+We also describe our process of finding an improved ACO variant, since
+the problem of finding a good coverage for a reachability graph is a
+less frequented path in the use of ant colonies.
 
 The process of producing this research was strongly supported by
 artificial intelligence. It also made us realize the imminent usefulness of AI
@@ -4458,6 +4522,10 @@ $\kappa_{\mathrm{n}}$ & Scratch/Persistent count-based novelty exponent
   (\texttt{-{}-kappa}) & 1.0 \\
 $\eta$ & Scratch/Persistent virtual-visit weight
   (\texttt{-{}-eta}) & 0.5 \\
+$k_{\mathrm{tabu}}$ & Tabu recent-edge memory length
+  (\texttt{-{}-tabu-tenure}) & 5 \\
+$\phi$ & Tabu penalty factor for a remembered non-aspiring input
+  edge (\texttt{-{}-tabu-penalty}) & 0.15 \\
 $\varepsilon_a$ & attractive evaporation per aging step
   (\texttt{-{}-evaporation-attract}) & 0.10 \\
 $\varepsilon_r$ & repellent evaporation per aging step

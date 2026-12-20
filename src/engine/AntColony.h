@@ -104,7 +104,8 @@ enum class AntAlgorithm {
     PACS,
     GACS,
     Scratch,
-    Persistent
+    Persistent,
+    Tabu
 };
 
 inline const char *toString(AntAlgorithm algorithm)
@@ -120,6 +121,8 @@ inline const char *toString(AntAlgorithm algorithm)
         return "scratch";
     case AntAlgorithm::Persistent:
         return "persistent";
+    case AntAlgorithm::Tabu:
+        return "tabu";
     case AntAlgorithm::ClassicACO:
         break;
     }
@@ -194,6 +197,18 @@ struct AntConfig {
     double q0 = 0.3;
     double kappa = 1.0;
     double eta = 0.5;
+
+    // DeepSeek V4.1 Flash (T9, v0.3.5): Tabu-guided colony, following the
+    // short-term-memory adaptation in docs/tabu-search-egge-claude.md. An ant
+    // remembers the last tabuTenure edge ids it traversed; a remembered input
+    // edge has its weight multiplied by tabuPenalty unless it aspires (its
+    // target is a still-sought target or unexpanded, or it is uncovered or
+    // leads to an uncovered edge). 0 tenure or penalty 1 turns the penalty
+    // off. Environment moves are never penalised. There is no local search:
+    // coverage has no tour to improve, so only the memory and aspiration
+    // transfer.
+    std::size_t tabuTenure = 5;
+    double tabuPenalty = 0.15;
 
     // DeepSeek V4.1 Flash (T3, v0.3.3): the forward view. With N > 0 an ant
     // looks N steps into the model from the state an edge would enter. A
@@ -330,6 +345,10 @@ struct AntStats {
     // DeepSeek V4.1 Flash (T12, v0.3.4): input traversals that ran the
     // Scratch/Persistent local update (the ant's virtual visits).
     std::uint64_t localUpdates = 0;
+    // DeepSeek V4.1 Flash (T9, v0.3.5): candidate input edges penalised by
+    // the recent-edge memory, and candidates let through by aspiration.
+    std::uint64_t tabuPenalties = 0;
+    std::uint64_t tabuAspirations = 0;
 };
 
 class AntColony {
@@ -385,6 +404,11 @@ public:
     {
         return e < antVisits_.size() ? antVisits_[e] : 0;
     }
+    // DeepSeek V4.1 Flash (T9, v0.3.5): the tabu-adjusted input weight. With
+    // the Tabu rule, an edge whose id occurs in the ant's recent list is
+    // multiplied by tabuPenalty unless the aspiration criterion excuses it;
+    // every other rule, and an edge not in the list, returns baseWeight.
+    double tabuWeight(EdgeId e, double baseWeight, const std::vector<EdgeId> &recent) const;
     double tauMax() const { return cfg_.tauMax; }
     unsigned backpropDepth() const { return cfg_.backpropDepth; }
 
@@ -524,8 +548,9 @@ private:
     void refreshOffTargetRegionIfGrown();  // GLM-5.3-Flash: doku section 12 item 5
     void runAnt(StateId start);
     bool arrive(StateId s, double *reward = nullptr);
-    EdgeId choose(StateId at, const TraceCascade &trace);
+    EdgeId choose(StateId at, const TraceCascade &trace, const std::vector<EdgeId> &recent);
     void localUpdate(EdgeId e);
+    bool tabuAspires(EdgeId e) const;
     double weight(EdgeId e, double extraAttract, double extraRepel) const;
     std::uint32_t edgeStepHash(EdgeId e) const;
     double uniform01();

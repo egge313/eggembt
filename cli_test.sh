@@ -58,7 +58,7 @@ hasnt() { ! grep -q -- "$1" "$TMP/out" || fail "output unexpectedly has \"$1\"";
 
 begin version
 # DeepSeek V4.1 Flash: the version follows the git branch (doku section 20).
-run 0 "$EGGEMBT" version && has "^eggembt v0[.]3[.]4$"
+run 0 "$EGGEMBT" version && has "^eggembt v0[.]3[.]5$"
 
 # GLM-5.3-Flash: the credits, byte for byte as Egge asked for them.
 begin credits
@@ -545,10 +545,10 @@ grep -qF '"algorithm":"mmas"' "$TMP/ant-mmas-pheromone.json" \
 grep -qF '"tau_min":1' "$TMP/ant-mmas-pheromone.json" \
     || fail "the pheromone dump does not report the MMAS floor"
 run 2 "$EGGEMBT" run "$DRINKS" --simulate --ant-algorithm nonsense \
-    && has "needs classic, mmas, pacs, gacs, scratch or persistent"
+    && has "needs classic, mmas, pacs, gacs, scratch, persistent or tabu"
 # DeepSeek V4.1 Flash (T1, v0.3.3): the old development name is gone.
 run 2 "$EGGEMBT" run "$DRINKS" --simulate --ant-algorithm primitive \
-    && has "needs classic, mmas, pacs, gacs, scratch or persistent"
+    && has "needs classic, mmas, pacs, gacs, scratch, persistent or tabu"
 run 2 "$EGGEMBT" run "$DRINKS" --simulate --mmas-tau-min-ratio 1.1 \
     && has "needs a number from 0 to 1"
 
@@ -624,6 +624,42 @@ run 2 "$EGGEMBT" run "$DRINKS" --simulate --eta -1 \
     && has "needs a number from 0 to 100"
 run 2 "$EGGEMBT" run "$DRINKS" --simulate --kappa -1 \
     && has "needs a number from 0 to 100"
+
+begin tabu
+# DeepSeek V4.1 Flash (T9, v0.3.5): Tabu is a selectable trail rule. It adds a
+# within-walk recent-edge memory and aspiration to input choices only; the
+# console, JSON report, and pheromone dump name its knobs and activity, and
+# invalid ranges are usage errors.
+run 0 "$EGGEMBT" run "$DRINKS" --simulate --quiescence 40 \
+    --ant-algorithm tabu --no-color \
+    && has ", tabu (tabu tenure 5, penalty 0.15, penalties "
+run 0 "$EGGEMBT" run "$DRINKS" --simulate --quiescence 40 \
+    --ant-algorithm tabu --tabu-tenure 3 --tabu-penalty 0.5 --no-color \
+    --json "$TMP/tabu.json" --dump-pheromone "$TMP/tabu-pheromone.json" \
+    && has ", tabu (tabu tenure 3, penalty 0.5, penalties "
+grep -qF '"ant_algorithm":"tabu"' "$TMP/tabu.json" \
+    || fail "the run json does not report the Tabu colony"
+grep -qE '"tabu_tenure":3[,}]' "$TMP/tabu.json" \
+    && grep -qE '"tabu_penalty":0.5[,}]' "$TMP/tabu.json" \
+    || fail "the run json does not carry the Tabu knobs"
+grep -qE '"tabu_penalties":[1-9][0-9]*' "$TMP/tabu.json" \
+    || fail "the run json reports no Tabu penalties"
+grep -qF '"algorithm":"tabu"' "$TMP/tabu-pheromone.json" \
+    && grep -qE '"tabu_tenure":3[,}]' "$TMP/tabu-pheromone.json" \
+    && grep -qE '"tabu_penalty":0.5[,}]' "$TMP/tabu-pheromone.json" \
+    || fail "the pheromone dump does not carry the Tabu rule and knobs"
+run 0 "$EGGEMBT" campaign "$FILE_SERVER" --simulate --max-runs 4 --max-events 300 \
+    --seed 1 --ant-seed 1 --ant-algorithm tabu --quiet \
+    --json "$TMP/tabu-campaign.json"
+grep -qF '"ant_algorithm":"tabu"' "$TMP/tabu-campaign.json" \
+    || fail "the campaign json does not report the Tabu colony"
+run 2 "$EGGEMBT" run "$DRINKS" --simulate --tabu-tenure -1 \
+    && has "needs a whole number from 0 to 1000000"
+run 2 "$EGGEMBT" run "$DRINKS" --simulate --tabu-penalty 1.1 \
+    && has "needs a number from 0 to 1"
+# T15's expansionist mode is out of scope for v0.3.5 and was not kept.
+run 2 "$EGGEMBT" run "$DRINKS" --simulate --expansionist 4 \
+    && has "unknown option --expansionist"
 
 begin marking-cap
 # DeepSeek V4.1 Flash (T4, v0.3.3): --max-markings stops on fresh markings,
@@ -938,11 +974,11 @@ run 0 "$EGGEMBT" compare "$ELEVATOR" "$TMP/cmp-a.jsonl" "$TMP/cmp-b.jsonl" --no-
     --json "$TMP/cmp.json" \
     && has "Overlap" && has "run against run" && has "transition overlap" \
     && has "Timing split" && has "in-out" && has "e2e" \
-    && has "tool v0.3.4" && has "command eggembt campaign"
+    && has "tool v0.3.5" && has "command eggembt campaign"
 grep -q '^group,i,j,transitions,states,edges' "$TMP/ov.csv" || fail "csv lacks its header"
 grep -q '^cross,0,0,' "$TMP/ov.csv" || fail "csv lacks cross rows"
 grep -q '^within-a,0,1,' "$TMP/ov.csv" || fail "csv lacks within rows"
-grep -q '"tool":"v0.3.4","command":"eggembt campaign' "$TMP/cmp.json" \
+grep -q '"tool":"v0.3.5","command":"eggembt campaign' "$TMP/cmp.json" \
     || fail "compare json lacks the session metadata"
 grep -q '"timing":{"upper":{"measured":[1-9]' "$TMP/cmp.json" \
     || fail "compare json lacks the timing split"
@@ -1439,7 +1475,7 @@ grep -q '"algorithm":"mmas"' "$TMP/inspect-pheromone2.json" \
 grep -q '"tau_min":1' "$TMP/inspect-pheromone2.json" \
     || fail "the rebuilt pheromone dump does not report the MMAS floor"
 run 2 "$EGGEMBT" report "$ATM" --log "$TMP/inspect.log" --ant-algorithm nonsense \
-    && has "needs classic, mmas, pacs, gacs, scratch or persistent"
+    && has "needs classic, mmas, pacs, gacs, scratch, persistent or tabu"
 grep -q 'penwidth=3' "$TMP/inspect.dot" || fail "the coverage drawing has no threshold-reached element"
 grep -q 'color="#2e7d32"' "$TMP/inspect.dot" || fail "the coverage drawing has no green element"
 grep -q 'coverage: green = visited' "$TMP/inspect.dot" || fail "the coverage drawing lacks its legend"

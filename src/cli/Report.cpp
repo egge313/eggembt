@@ -1476,6 +1476,12 @@ JsonValue campaignJson(const Net &net, const Session &session, const CampaignRep
     o.set("smoothing_events", JsonValue::number(static_cast<double>(ants.smoothingEvents)));
     o.set("lookahead_checks", JsonValue::number(static_cast<double>(ants.lookaheadChecks)));
     o.set("local_updates", JsonValue::number(static_cast<double>(ants.localUpdates)));
+    // DeepSeek V4.1 Flash (T9, v0.3.5): Tabu memory parameters and activity,
+    // always emitted like the other variant knobs.
+    o.set("tabu_tenure", JsonValue::number(static_cast<double>(cfg.ants.tabuTenure)));
+    o.set("tabu_penalty", JsonValue::number(cfg.ants.tabuPenalty));
+    o.set("tabu_penalties", JsonValue::number(static_cast<double>(ants.tabuPenalties)));
+    o.set("tabu_aspirations", JsonValue::number(static_cast<double>(ants.tabuAspirations)));
     o.set("deadlock_policy", JsonValue::string(toString(cfg.targets.deadlock)));
     o.set("livelock_policy", JsonValue::string(toString(cfg.targets.livelock)));
     // DeepSeek V4.1 Flash: the suggester's reaction to a satisfied target
@@ -1807,6 +1813,10 @@ JsonValue pheromoneJson(const Net &net, const Session &session)
     o.set("q0", JsonValue::number(antsCfg.q0));
     o.set("kappa", JsonValue::number(antsCfg.kappa));
     o.set("eta", JsonValue::number(antsCfg.eta));
+    // DeepSeek V4.1 Flash (T9, v0.3.5): the Tabu memory knobs travel with
+    // the pheromone dump as well.
+    o.set("tabu_tenure", JsonValue::number(static_cast<double>(antsCfg.tabuTenure)));
+    o.set("tabu_penalty", JsonValue::number(antsCfg.tabuPenalty));
     o.set("iterations", JsonValue::number(static_cast<double>(ants.stats().iterations)));
     o.set("ant_walks", JsonValue::number(static_cast<double>(ants.stats().ants)));
 

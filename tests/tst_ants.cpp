@@ -1750,6 +1750,231 @@ static void testScratchQ0ExploitationAndSampling()
     CHECK(yPicks < 1000);
 }
 
+// DeepSeek V4.1 Flash (T9, v0.3.5): Tabu search contributes its short-term
+// memory and aspiration to the coverage colony, not its tour local search.
+// The recent list is per ant: a covered input edge traversed in the last k
+// steps is penalised on a revisit, and a fresh ant starts with an empty list.
+static void testTabuMemoryPenalisesRecentInputEdges()
+{
+    AntConfig defaults;
+    CHECK(defaults.tabuTenure == 5);
+    CHECK(near(defaults.tabuPenalty, 0.15));
+    CHECK(std::string(toString(AntAlgorithm::Tabu)) == "tabu");
+    CHECK(!localUpdateRule(AntAlgorithm::Tabu));
+    CHECK(!boundedTrail(AntAlgorithm::Tabu));
+
+    // One covered input self-loop p0 -x-> p0. No target marking means the
+    // edge has no aspiration excuse once its target is expanded and covered.
+    NetBuilder b;
+    const auto p0 = b.place("p0");
+    const auto x = b.transition("x", TransitionKind::Controllable, "x");
+    b.input(p0, x).output(x, p0);
+    b.initial("start", {{p0, 1}});
+    const Net net = b.build();
+    ReachabilityGraph rg(net);
+    const StateId start = rg.addInitial(0);
+    rg.exploreAll();
+    CoverageConfig ccfg;
+    ccfg.threshold = 10;
+    CoverageDb db(rg, ccfg);
+    pathRun(db, rg, 0, {"x"});
+    const EdgeId ex = *rg.findEdge(start, x);
+    CHECK(db.edge(ex).definite == 1);
+
+    AntConfig cfg;
+    cfg.algorithm = AntAlgorithm::Tabu;
+    cfg.antsPerIteration = 1;
+    cfg.maxSteps = 2;
+    cfg.seed = 1;
+    cfg.evaporationAttract = 0.0;
+    AntColony colony(rg, db, cfg);
+    const double base = colony.inputWeight(ex);
+    CHECK(near(colony.tabuWeight(ex, base, {}), base, 1e-12));
+    CHECK(near(colony.tabuWeight(ex, base, {ex}), base * 0.15, 1e-12));
+
+    // Step 1 records x; step 2 sees x in the list and penalises it. A second
+    // iteration starts a fresh ant, so the total is one penalty per walk, not
+    // a growing count from a colony-wide list.
+    colony.iterate({start}, /*evaporate=*/false);
+    CHECK(colony.stats().tabuPenalties == 1);
+    CHECK(colony.stats().tabuAspirations == 0);
+    colony.iterate({start}, /*evaporate=*/false);
+    CHECK(colony.stats().tabuPenalties == 2);
+    CHECK(colony.stats().tabuAspirations == 0);
+
+    // Tenure 0 (and penalty 1) switch the memory off; other rules ignore it.
+    AntConfig off = cfg;
+    off.tabuTenure = 0;
+    AntColony noTenure(rg, db, off);
+    CHECK(near(noTenure.tabuWeight(ex, base, {ex}), base, 1e-12));
+    noTenure.iterate({start}, /*evaporate=*/false);
+    CHECK(noTenure.stats().tabuPenalties == 0);
+
+    AntConfig neutral = cfg;
+    neutral.tabuPenalty = 1.0;
+    AntColony noPenalty(rg, db, neutral);
+    CHECK(near(noPenalty.tabuWeight(ex, base, {ex}), base, 1e-12));
+    noPenalty.iterate({start}, /*evaporate=*/false);
+    CHECK(noPenalty.stats().tabuPenalties == 0);
+    CHECK(noPenalty.stats().tabuAspirations == 0);
+
+    AntConfig hard = cfg;
+    hard.tabuPenalty = 0.0;
+    AntColony hardBan(rg, db, hard);
+    CHECK(near(hardBan.tabuWeight(ex, hardBan.inputWeight(ex), {ex}), 0.0, 1e-12));
+
+    AntConfig classic;
+    AntColony other(rg, db, classic);
+    CHECK(near(other.tabuWeight(ex, base, {ex}), base, 1e-12));
+
+    // A two-edge cycle x, y, x, y tests the ring's tenure: with tenure 1 the
+    // first edge has already left the ring when it returns; with tenure 2 both
+    // returning edges are still remembered and penalised.
+    NetBuilder cyc;
+    const auto c0 = cyc.place("c0");
+    const auto c1 = cyc.place("c1");
+    const auto cx = cyc.transition("cx", TransitionKind::Controllable, "cx");
+    const auto cy = cyc.transition("cy", TransitionKind::Controllable, "cy");
+    cyc.input(c0, cx).output(cx, c1);
+    cyc.input(c1, cy).output(cy, c0);
+    cyc.initial("start", {{c0, 1}});
+    const Net cycNet = cyc.build();
+    ReachabilityGraph cycRg(cycNet);
+    const StateId cycStart = cycRg.addInitial(0);
+    cycRg.exploreAll();
+    CoverageConfig cycCfg;
+    cycCfg.threshold = 10;
+    CoverageDb cycDb(cycRg, cycCfg);
+    pathRun(cycDb, cycRg, 0, {"cx", "cy"});
+
+    AntConfig tenure1;
+    tenure1.algorithm = AntAlgorithm::Tabu;
+    tenure1.antsPerIteration = 1;
+    tenure1.maxSteps = 4;
+    tenure1.seed = 1;
+    tenure1.tabuTenure = 1;
+    tenure1.evaporationAttract = 0.0;
+    AntColony ring1(cycRg, cycDb, tenure1);
+    ring1.iterate({cycStart}, /*evaporate=*/false);
+    CHECK(ring1.stats().tabuPenalties == 0);
+
+    AntConfig tenure2 = tenure1;
+    tenure2.tabuTenure = 2;
+    AntColony ring2(cycRg, cycDb, tenure2);
+    ring2.iterate({cycStart}, /*evaporate=*/false);
+    CHECK(ring2.stats().tabuPenalties == 2);
+
+    // An environment edge is never penalised even when its id is in the
+    // recent list of a Tabu ant.
+    const Net catNet = makeCatastropheNet();
+    ReachabilityGraph catRg(catNet);
+    catRg.addInitial(0);
+    catRg.exploreAll();
+    CoverageDb catDb(catRg);
+    AntConfig catCfg;
+    catCfg.algorithm = AntAlgorithm::Tabu;
+    AntColony catColony(catRg, catDb, catCfg);
+    EdgeId back = kNoEdge;
+    for (StateId s = 0; s < catRg.numStates(); ++s) {
+        const EdgeRange range = catRg.successors(s);
+        for (std::size_t i = 0; i < range.size(); ++i) {
+            const EdgeId e = catRg.firstEdge(s) + static_cast<EdgeId>(i);
+            if (catRg.edge(e).transition == *catNet.findTransition("back"))
+                back = e;
+        }
+    }
+    CHECK(back != kNoEdge);
+    const double backBase = catColony.inputWeight(back);
+    CHECK(near(catColony.tabuWeight(back, backBase, {back}), backBase, 1e-12));
+}
+
+// DeepSeek V4.1 Flash (T9, v0.3.5): aspiration lets a remembered edge through
+// when the move still reaches something unresolved: an uncovered edge, an
+// unexpanded target, or a still-sought target. A forbidden target is never
+// excused.
+static void testTabuAspirationExcusesUsefulRevisits()
+{
+    // Uncovered edge, and unexpanded target: both block the tabu penalty.
+    const Net chain = makeChain(false);
+    ReachabilityGraph lazy(chain);
+    const StateId s0 = lazy.addInitial(0);
+    lazy.expand(s0);
+    CoverageDb empty(lazy);
+    AntConfig cfg;
+    cfg.algorithm = AntAlgorithm::Tabu;
+    AntColony aspirationColony(lazy, empty, cfg);
+    const EdgeId e0 = 0;
+    const double uncovered = aspirationColony.inputWeight(e0);
+    CHECK(near(aspirationColony.tabuWeight(e0, uncovered, {e0}), uncovered, 1e-12));
+
+    // An uncovered outgoing edge from the target also excuses the revisit.
+    ReachabilityGraph midRg(chain);
+    midRg.addInitial(0);
+    midRg.exploreAll();
+    CoverageConfig midCfg;
+    midCfg.threshold = 10;
+    CoverageDb midDb(midRg, midCfg);
+    pathRun(midDb, midRg, 0, {"t0"});
+    AntConfig midAnt;
+    midAnt.algorithm = AntAlgorithm::Tabu;
+    const EdgeId mt0 = *midRg.findEdge(0, *chain.findTransition("t0"));
+    AntColony midColony(midRg, midDb, midAnt);
+    const double midBase = midColony.inputWeight(mt0);
+    CHECK(near(midColony.tabuWeight(mt0, midBase, {mt0}), midBase, 1e-12));
+
+    // Once the target's outgoing edge is covered too, t0 no longer aspires.
+    CoverageDb fullDb(midRg, midCfg);
+    pathRun(fullDb, midRg, 0, {"t0", "t1"});
+    AntColony fullColony(midRg, fullDb, midAnt);
+    const double fullBase = fullColony.inputWeight(mt0);
+    CHECK(near(fullColony.tabuWeight(mt0, fullBase, {mt0}), fullBase * 0.15, 1e-12));
+
+    // Still-sought error target: one visit of two, so the board seeks it.
+    NetBuilder b;
+    const auto q0 = b.place("q0");
+    const auto q1 = b.place("q1");
+    const auto q2 = b.place("q2");
+    const auto go = b.transition("go", TransitionKind::Controllable, "go");
+    const auto next = b.transition("next", TransitionKind::Controllable, "next");
+    b.input(q0, go).output(go, q1);
+    b.input(q1, next).output(next, q2);
+    b.initial("start", {{q0, 1}});
+    ErrorOptions o;
+    o.targetHits = 2;
+    b.errorMarking("sought", {{q1, 1}}, MatchMode::Exact, o);
+    const Net net = b.build();
+    ReachabilityGraph rg(net);
+    const StateId start = rg.addInitial(0);
+    rg.exploreAll();
+    CoverageConfig ccfg;
+    ccfg.threshold = 10;
+    CoverageDb db(rg, ccfg);
+    pathRun(db, rg, 0, {"go"});  // one hit: still sought
+    const EdgeId ego = *rg.findEdge(start, go);
+    CHECK(db.edge(ego).definite == 1);
+
+    AntConfig soughtCfg = cfg;
+    soughtCfg.antsPerIteration = 0;
+    AntColony sought(rg, db, soughtCfg);
+    sought.iterate({start}, /*evaporate=*/false);  // refresh the target board
+    const double base = sought.inputWeight(ego);
+    CHECK(near(sought.tabuWeight(ego, base, {ego}), base, 1e-12));
+
+    // A forbidden target is never excused, even when its edge is uncovered.
+    const Net catNet = makeCatastropheNet();
+    ReachabilityGraph catRg(catNet);
+    catRg.addInitial(0);
+    catRg.exploreAll();
+    CoverageDb catDb(catRg);
+    AntConfig catCfg = cfg;
+    catCfg.antsPerIteration = 0;
+    AntColony catColony(catRg, catDb, catCfg);
+    catColony.iterate({0}, /*evaporate=*/false);  // refresh the target board
+    const EdgeId catGo = *catRg.findEdge(0, *catNet.findTransition("go"));
+    const double goBase = catColony.inputWeight(catGo);
+    CHECK(near(catColony.tabuWeight(catGo, goBase, {catGo}), goBase * 0.15, 1e-12));
+}
+
 // ---------------------------------------------------------------------------
 
 int main()
@@ -1796,6 +2021,8 @@ int main()
         {"scratchLeavesLearnedChannelsAlone", testScratchLeavesLearnedChannelsAlone},  // DeepSeek V4.1 Flash
         {"persistentPullsAttractTowardBaseline", testPersistentPullsAttractTowardBaseline},  // DeepSeek V4.1 Flash
         {"scratchQ0ExploitationAndSampling", testScratchQ0ExploitationAndSampling},  // DeepSeek V4.1 Flash
+        {"tabuMemoryPenalisesRecentInputEdges", testTabuMemoryPenalisesRecentInputEdges},  // DeepSeek V4.1 Flash
+        {"tabuAspirationExcusesUsefulRevisits", testTabuAspirationExcusesUsefulRevisits},  // DeepSeek V4.1 Flash
     };
     for (const auto &t : tests) {
         const int before = g_failures;

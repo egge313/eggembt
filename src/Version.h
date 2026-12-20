@@ -156,4 +156,4 @@
 // reproducible publication build and version check (journal §67).
 #pragma once
 
-#define EGGEMBT_VERSION "v0.3.4"
+#define EGGEMBT_VERSION "v0.3.5"
