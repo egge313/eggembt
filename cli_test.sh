@@ -58,7 +58,7 @@ hasnt() { ! grep -q -- "$1" "$TMP/out" || fail "output unexpectedly has \"$1\"";
 
 begin version
 # DeepSeek V4.1 Flash: the version follows the git branch (doku section 20).
-run 0 "$EGGEMBT" version && has "^eggembt v0[.]3[.]5$"
+run 0 "$EGGEMBT" version && has "^eggembt v0[.]3[.]6$"
 
 # GLM-5.3-Flash: the credits, byte for byte as Egge asked for them.
 begin credits
@@ -974,11 +974,11 @@ run 0 "$EGGEMBT" compare "$ELEVATOR" "$TMP/cmp-a.jsonl" "$TMP/cmp-b.jsonl" --no-
     --json "$TMP/cmp.json" \
     && has "Overlap" && has "run against run" && has "transition overlap" \
     && has "Timing split" && has "in-out" && has "e2e" \
-    && has "tool v0.3.5" && has "command eggembt campaign"
+    && has "tool v0.3.6" && has "command eggembt campaign"
 grep -q '^group,i,j,transitions,states,edges' "$TMP/ov.csv" || fail "csv lacks its header"
 grep -q '^cross,0,0,' "$TMP/ov.csv" || fail "csv lacks cross rows"
 grep -q '^within-a,0,1,' "$TMP/ov.csv" || fail "csv lacks within rows"
-grep -q '"tool":"v0.3.5","command":"eggembt campaign' "$TMP/cmp.json" \
+grep -q '"tool":"v0.3.6","command":"eggembt campaign' "$TMP/cmp.json" \
     || fail "compare json lacks the session metadata"
 grep -q '"timing":{"upper":{"measured":[1-9]' "$TMP/cmp.json" \
     || fail "compare json lacks the timing split"

@@ -54,10 +54,6 @@ test runs. They do not try to reach for coverage beyond "node visited
 once". This makes me more and more attached to using temporal logic in
 our tool as well.
 
-T9. [New] Tabu search and AOC can be combined. Try to implement it
-based on docs/tabu-search-and-aco.pdf. Priority: 1.
-Cf. docs/tabu-search-egge-claude.md.
-
 T10. [New] There are other research papers for "Similar research" in
 the directory docs. -- The thing is they seem to be more about test
 sequences more than an exploratory run against the SUT. Our approach
@@ -70,8 +66,6 @@ probability. It's continued presence can tested and, once verified, it
 can be avoided. Later the event (transition) can be relabelled as
 "fixed", with a similar process of verification. (The above is a
 defensive statement, perhaps can be used at some point.)
-
-T14. [New] Publication: Explain what you mean by "trail rule".
 
 T15. [New] Second, the frontier signal itself is the candidate for a
 new feature: an expansionist mode that spends the first part of a

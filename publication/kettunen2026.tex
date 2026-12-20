@@ -81,7 +81,7 @@
 \title{\textbf{Ant Colony Optimization for Coverage in Model-Based Testing}}
 \author{Esa Kettunen \\
         The \texttt{eggembt} Project \\
-        Version v0.3.5 \\
+        Version v0.3.6 \\
         \texttt{esa.kettunen@gmx.com}
        }
   
@@ -836,7 +836,14 @@ every pair ever deposited.  The rule changes the arithmetic the event
 deposits live in, not the deposits themselves; it is the bound-and-start
 part of MMAS, not its best-ant-only selection.  On the fork benchmark of
 Section~\ref{sec:fork} the two rules give the same campaign outcome, so the
-classic rule stays the default.
+classic rule stays the default.  The MMAS floor and the $0.01$ saturated
+novelty of Definition~\ref{def:saturation} are separate factors.  At the
+defaults a saturated MMAS edge keeps $\tau_{\min}=0.5$ and still carries
+$\nu(e)=0.01$, so its weight before repulsion is
+$(0.5+0.1)^{\alpha}(0.01)^{\beta}$, six times classic's
+$(0+0.1)^{\alpha}(0.01)^{\beta}$ at $\alpha=\beta=1$.  The two minima
+multiply; neither replaces the other.  Scratch and Persistent replace the
+$0.01$ novelty and do not use it.
 
 The optional \emph{PACS} rule (\texttt{-{}-ant-algorithm pacs}) adds a small
 population of elite walks.  A walk is scored by the rewards its arrivals
@@ -2889,6 +2896,31 @@ the cap is still headroom rather than the control.  After day 5 the
 series totals 1{,}140 runs and 15{,}738 markings; the daily record in
 \texttt{journal.md} reports the actual numbers and the continuation
 command.
+
+A second daily series (L3) runs beside it for all five alternative trail
+rules plus Tabu: \texttt{-{}-ant-algorithm} \texttt{mmas},
+\texttt{pacs}, \texttt{gacs}, \texttt{scratch}, \texttt{persistent},
+and \texttt{tabu}, each crossed with the two pair layers
+\texttt{-{}-ptail 3} and \texttt{-{}-tsuffix 4}.  The wrapper is
+\begin{verbatim}
+./contrib/long-running-l3.sh 1 "20 December 2026" 4
+\end{verbatim}
+where the arguments are the day number, the date text used in
+\texttt{-{}-log-note}, and the number of concurrent campaigns.  Each of
+the twelve variants keeps its own campaign diary and replay run log
+under \texttt{contrib/\allowbreak long-running-l3/} and uses the same
+model, agent, quiescence, priority, 300-second budget, 240-run limit,
+and 5{,}000-marking cap as L1.  On day 1, 20 December 2026, all twelve
+stopped on the marking cap in 179--236 runs and 68.1--95.4 CPU seconds,
+and all covered all 138 transitions and 137 places.  Tabu used the
+least CPU (68.1--68.5 seconds) and tied MMAS and PACS at 179 runs; GACS
+used the most runs (236) and found the most edges (5{,}704--5{,}715
+against 5{,}539--5{,}576 for the other rules).  P-tail 3 and T-suffix 4
+gave identical counts for MMAS, PACS, Scratch, and Tabu on day 1,
+differed by one run and three edges for Persistent, and by 11 markings
+and 11 edges for GACS.  The day-by-day tables and short analysis of
+both series are kept in
+\texttt{docs/\allowbreak long-running-history.md}.
 
 \subsection{Rare transitions and the hunt}
 

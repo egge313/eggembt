@@ -692,6 +692,35 @@ static void testMMASSaturationLeavesTheFloorAndEraseReturnsToIt()
             CHECK(near(colony.attract(e), 1.0));
 }
 
+// DeepSeek V4.1 Flash (T17, v0.3.6): MMAS's attractive floor and the classic
+// saturated novelty (0.01) are separate factors, so a saturated MMAS edge
+// carries both.  With the default 0.05 ratio the floor is 0.5; the weight of
+// the saturated edge is therefore (0.5 + 0.1) * 0.01, not 0.01 or 0.5 alone.
+static void testMMASSaturatedWeightKeepsBothFloors()
+{
+    const Net net = makeChain(false);
+    ReachabilityGraph rg(net);
+    rg.addInitial(0);
+    rg.exploreAll();
+    CoverageDb db(rg);
+
+    AntConfig cfg;
+    cfg.algorithm = AntAlgorithm::MMAS;
+    cfg.tauMax = 10.0;
+    cfg.mmasTauMinRatio = 0.05;
+    cfg.evaporationAttract = 0.0;
+    cfg.antsPerIteration = 0;
+    AntColony colony(rg, db, cfg);
+    CHECK(near(colony.tauMin(), 0.5));
+
+    pathRun(db, rg, 0, {"t0"});  // saturates edge 0, leaves edge 1 fresh
+    colony.iterate({});
+    CHECK(near(colony.attract(0), 0.5));
+    CHECK(near(colony.inputWeight(0), (0.5 + 0.1) * 0.01));
+    CHECK(near(colony.inputWeight(1), 10.0 + 0.1));
+    CHECK(colony.inputWeight(1) > colony.inputWeight(0));
+}
+
 // ---------------------------------------------------------------------------
 // The colony's influence on the suggester
 // ---------------------------------------------------------------------------
@@ -1997,6 +2026,8 @@ int main()
         {"MMASStartsAtTheCeilingAndKeepsItsFloor", testMMASStartsAtTheCeilingAndKeepsItsFloor},  // CoPilot
         {"MMASSaturationLeavesTheFloorAndEraseReturnsToIt",
          testMMASSaturationLeavesTheFloorAndEraseReturnsToIt},  // CoPilot
+        {"MMASSaturatedWeightKeepsBothFloors",
+         testMMASSaturatedWeightKeepsBothFloors},  // DeepSeek V4.1 Flash
         {"pheromoneSteersTheSuggester", testPheromoneSteersTheSuggester},
         {"statesWithoutATargetMarkingRepel", testStatesWithoutATargetMarkingRepel},  // GLM-5.3-Flash
         {"theRegionSparesUnknownTerritory", testTheRegionSparesUnknownTerritory},  // GLM-5.3-Flash

@@ -104,8 +104,10 @@ coverage; `eggembt help` lists them.
   livelock, POTS, and PNML input).  `examples/agents/` holds C++ systems
   under test, and `examples/gdb/` the debugger demo.
 - `contrib/` — contributed models and agents: the file-server locks, the
-  32,252-state long-running pipeline with its campaign log, the readers-writers
-  lock with its buggy/fixed agent, and the runnable T-suffix fork benchmark
+  32,252-state long-running pipeline with its campaign log, its L3 daily
+  suite (`long-running-l3.sh` and the diaries under `long-running-l3/`),
+  the readers-writers lock with its buggy/fixed agent, and the runnable
+  T-suffix fork benchmark
   (`t-suffix-fork.json` and its agent).  That
   benchmark is the runnable, 208-place reduction of the 1,008-state
   benchmark in `tests/tst_pheromone.cpp`; its 410 edges are fewer than the
@@ -125,6 +127,8 @@ coverage; `eggembt help` lists them.
   troubleshooting.
 - `docs/PLUGIN_PROTOCOL.md` — the JSON-lines protocol between the tester and
   an agent.
+- `docs/long-running-history.md` — the day-by-day tables and analysis for
+  the long-term campaigns on the pipeline model.
 - `publication/` — the LaTeX article, its bibliography and figures, the
   built PDF, and notes on rebuilding it.
 - `journal.md` — the append-only engineering record: decisions, experiments,
@@ -143,7 +147,7 @@ The three commands under Quick start are enough for a working build.
 `cmake --install build --prefix "$HOME/.local"` installs `eggembt`,
 `ref-agent`, and, on POSIX, `gdb-agent`; `INSTALL.md` has the details,
 including the optional MariaDB and gdb dependencies.  The product version is
-`v0.3.5`.
+`v0.3.6`.
 
 ## Documentation map
 

@@ -6970,3 +6970,121 @@ the untracked backup files, lock files, `contrib/file-server.campaign.jsonl`,
 `contrib/long-running.runs.jsonl`, `publication/svg-inkscape/`, and
 `temp/` are not staged.  Egge's review, commit, and push remain.  T6,
 T8, T10, T15, T16, F2, and the L2/L3 long-term series are left for later.
+
+## 73. Update: 20 December 2026 (DeepSeek V4.1 Flash)
+
+The tasks in `TODO.md` for this round were:
+
+> T17. [New] The minimum level for novelty is 0.01, and the minimum
+> value for channels in MMAS is 0.05. Do they have a mutual impact ?
+
+> L0. [House rule] Run all the long running tests head to head, so that
+> they are all in the same day.
+
+> L1. [Unchanged] Using the long-running test for a huge state space,
+> do a daily campaign with the following objective: Try to reach full
+> coverage with
+> a daily effort of, say, max 5000 markings under a wall-clock cap. The
+> next day you will continue with today's pheromones and markings. My
+> hypothesis is that after a while the advance is going to be slow. IMHO
+> we may need to find a way to run eggembt as quickly as possible to the
+> unresolved markings first (this is a candidate for a new feature,
+> something like --expansionist), and only then resume to normal
+> vanilla/T-suffix order of things. Describe the longterm task test
+> setup verbatim. Report daily about the findings and progress.
+
+> L3. [Modified] Start an additional long-running test for all the
+> alternative ACOs plus tabu search with P-tail and T-suffix. Keep up
+> with the original one.
+
+> L4. Just run the long tests once daily. Do not overanalyse. Do
+> not worry about other load on the machine, except in obvious situation
+> (i.e. results worse than 25% off from what is expected). This is the
+> long-running tests: the results will smooth out eventually, even in a
+> couple of days.
+
+> L5. [New] For each day, write an analysis and tables of the results into
+> docs/long-running-history.md.
+
+### T17: MMAS floor and the saturated novelty minimum
+
+`AntColony::inputWeight` keeps the two minima as separate factors.  With
+the default `--tau-max 10` and `--mmas-tau-min-ratio 0.05`, an MMAS edge
+has an attractive floor `tauMin = 0.5`; when the edge is saturated its
+novelty is still `0.01`.  The weight before repulsion is therefore
+`(0.5 + 0.1) * 0.01 = 0.006` at the default exponents, six times the
+classic `(0 + 0.1) * 0.01 = 0.001`.  The two minima multiply; neither
+replaces the other.  Scratch and Persistent replace the `0.01` novelty
+with their count-based term and are not bounded by `tauMin`, so neither
+minimum enters their weight.  No engine change was needed.
+
+`tests/tst_ants.cpp` gains `MMASSaturatedWeightKeepsBothFloors`, which
+sets up a chain, saturates one edge under MMAS with no evaporation, and
+checks `tauMin() == 0.5`, the saturated edge's weight
+`(0.5 + 0.1) * 0.01`, and the fresh edge's weight `10.0 + 0.1`.  The
+manual Section 7.1 and the publication Section 7 state the same
+interaction.
+
+### L3: alternative trail rules with P-tail and T-suffix
+
+`contrib/long-running-l3.sh DAY "DATE TEXT" [JOBS]` starts the additional
+daily suite for the five alternative trail rules (MMAS, PACS, GACS,
+Scratch, Persistent) and Tabu, each with `--ptail 3` and with
+`--tsuffix 4`.  Every variant keeps its own campaign diary
+`contrib/long-running-l3/<rule>-<pair>.campaign.jsonl` (tracked) and its
+own replay log `<rule>-<pair>.runs.jsonl` (untracked); the console output
+goes to `temp/long-running-l3/`.  The script runs four campaigns at a
+time by default, using the same model, agent, `--quiescence 40`,
+`--goal-priority coverage`, 300-second budget, 240-run limit, and
+`--max-markings 5000` as L1, plus `--ant-algorithm` and the pair flag.
+
+Day 1 ran on 20 December 2026, the same day as L1 day 5, with:
+
+```sh
+./contrib/long-running-l3.sh 1 "20 December 2026" 4
+```
+
+All twelve campaigns finished cleanly against `v0.3.6`; each diary has
+one campaign entry timestamped between `2026-12-20T04:33:58Z` and
+`2026-12-20T04:37:54Z`, matching its note date.  All twelve stopped on
+the 5,000-marking cap rather than the 240-run limit or the 300-second
+budget, covered all 138 transitions and 137 places, and recorded
+5,000--5,016 new markings.  Runs were 179--236, wall time 95.2--170.2
+seconds under four-way concurrency, and CPU time 68.1--95.4 seconds.
+Tabu had the lowest CPU time (68.1--68.5 s) and tied MMAS and PACS at 179
+runs; Persistent used 187--188 runs, Scratch 185, and GACS 236.  GACS
+found the most edges, 5,704--5,715, against 5,539--5,576 for the other
+rules.  P-tail 3 and T-suffix 4 gave identical counts for MMAS, PACS,
+Scratch, and Tabu on day 1; Persistent with T-suffix 4 used one more run
+and found three more edges, and GACS with P-tail 3 found 11 more markings
+and 11 more edges.  The results are within the expected first-day range,
+so no rerun was made.
+
+### L5: daily history document
+
+`docs/long-running-history.md` was created.  It records the shared setup,
+the L1 and L3 commands, and day-by-day tables and short analysis.  The
+existing L1 days 1--5 were backfilled from
+`contrib/long-running.campaign.jsonl` and `journal.md` §69--72 (day 5
+itself was reported in §72), including the date discrepancy in day 4's
+note; L3 day 1 is recorded with tables of coverage, runs, wall and CPU
+time, plus the per-run timing table and a short analysis.  The daily
+drill is to append the day's section to this file under the L5 rule; L0
+and L4 are met by running L1 and L3 on the same day and keeping the
+day-1 analysis brief instead of overanalysing concurrent-machine noise.
+
+### Build and records
+
+The product version is `v0.3.6` in `src/Version.h`; the publication
+title, README, INSTALL, and CLI test version pins were updated.  The
+publication is dated 20 December 2026 and was rebuilt with 72 pages, no
+overfull boxes, and no undefined references; Appendix II is unchanged.
+The full CTest run passed all 22 tests after the version pin fix,
+including `tst_ants`, `cli_test`, `publication_build`, and
+`mariadb_backend`.  The tracked changes are staged except `TODO.md` and
+Egge's `TODO-done.md`; the untracked backups, lock files,
+`contrib/file-server.campaign.jsonl`, `contrib/long-running.runs.jsonl`,
+`contrib/long-running-l3/*.runs.jsonl`, `publication/svg-inkscape/`,
+and `temp/` are not staged.  Egge's review, commit, and push remain.
+T6, T8, T10, T15, T16, F2, and the L2 series are left for later; the L1
+and L3 diaries continue tomorrow.

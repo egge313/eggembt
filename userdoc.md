@@ -1181,7 +1181,13 @@ every edge starts at `tauMax`, and evaporation and saturation keep it between
 so `tauMin` is 0.5 with the default `tauMax` 10). The repel channel keeps its
 `[0, tauMax]` range, because zero means "no catastrophe was taught here";
 the sparse `(marking, T-suffix)` pair store also keeps `[0, tauMax]`, because
-a floor there would retain every pair ever deposited.
+a floor there would retain every pair ever deposited. The MMAS floor and the
+saturated novelty minimum are separate factors. With the defaults a saturated
+MMAS edge keeps `attract = 0.5` and still has `novelty = 0.01`, so its weight
+base is `(0.5 + 0.1) * 0.01 = 0.006`, six times classic's
+`(0 + 0.1) * 0.01 = 0.001`; the two minima multiply and neither replaces the
+other. Scratch and Persistent replace the `0.01` novelty and are not bounded
+by `tauMin`, so neither minimum enters their weight.
 
 `--ant-algorithm scratch` and `--ant-algorithm persistent` follow the
 count-based novelty and local update of Egge's question document. Both
@@ -4080,6 +4086,32 @@ run 270.8 ms, longest 708.8 ms, 145.8 events/s). The marginal yield fell
 from 9.4 to 7.7 new markings per run; the daily additions are now 5,032,
 3,864, 2,718, 2,265, and 1,859 over 1,140 runs. The series is reported in
 `journal.md` §69--72 and continued daily.
+
+**The L3 daily suite.** A second daily series runs alongside L1: all five
+alternative trail rules plus Tabu (`--ant-algorithm mmas`, `pacs`, `gacs`,
+`scratch`, `persistent`, `tabu`) crossed with the two pair layers
+`--ptail 3` and `--tsuffix 4`. Each of the twelve variants has its own
+tracked campaign diary and untracked replay run log under
+`contrib/long-running-l3/`, named `<rule>-<pair>.campaign.jsonl` and
+`<rule>-<pair>.runs.jsonl`. The wrapper is:
+
+    ./contrib/long-running-l3.sh 1 "20 December 2026" 4
+
+The arguments are the day number, the date text used in `--log-note`,
+and the number of concurrent campaigns (default 4). The suite uses the
+same model, agent, quiescence, priority, 300-second budget, 240-run
+limit, and 5,000-marking cap as L1, plus `--ant-algorithm` and the pair
+flag. All twelve day 1 campaigns on 20 December 2026 stopped on the
+5,000-marking cap, in 179--236 runs and 68.1--95.4 seconds of CPU, and
+covered all 138 transitions and 137 places. Tabu had the lowest CPU
+(68.1--68.5 s) and tied MMAS and PACS at 179 runs; GACS needed the most
+runs (236) but found the most edges (5,704--5,715 against 5,539--5,576).
+The pair layers changed nothing on day 1 for MMAS, PACS, Scratch, and
+Tabu, one run and three edges for Persistent, and 11 markings and 11
+edges for GACS. The day-by-day tables and short analysis for L1 days
+1--5 and L3 are in `docs/long-running-history.md`; the question of
+whether P-tail and T-suffix diverge later stays open and both diaries
+continue daily.
 
 ### 13.10 A checklist
 

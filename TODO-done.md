@@ -41,3 +41,13 @@ and MMAS.
 
 T13. [New] The new documents in docs formulate better what this is all about:
 Our problem is not a TSP problem but pursuing for coverage in exploration.
+
+2026-12-20:
+
+T9. [New] Tabu search and AOC can be combined. Try to implement it
+based on docs/tabu-search-and-aco.pdf. Priority: 1.
+Cf. docs/tabu-search-egge-claude.md.
+
+T14. [New] Publication: Explain what you mean by "trail rule".
+
+
