@@ -58,7 +58,7 @@ hasnt() { ! grep -q -- "$1" "$TMP/out" || fail "output unexpectedly has \"$1\"";
 
 begin version
 # DeepSeek V4.1 Flash: the version follows the git branch (doku section 20).
-run 0 "$EGGEMBT" version && has "^eggembt v0[.]3[.]7$"
+run 0 "$EGGEMBT" version && has "^eggembt v0[.]3[.]8$"
 
 # GLM-5.3-Flash: the credits, byte for byte as Egge asked for them.
 begin credits
@@ -974,11 +974,11 @@ run 0 "$EGGEMBT" compare "$ELEVATOR" "$TMP/cmp-a.jsonl" "$TMP/cmp-b.jsonl" --no-
     --json "$TMP/cmp.json" \
     && has "Overlap" && has "run against run" && has "transition overlap" \
     && has "Timing split" && has "in-out" && has "e2e" \
-    && has "tool v0.3.7" && has "command eggembt campaign"
+    && has "tool v0.3.8" && has "command eggembt campaign"
 grep -q '^group,i,j,transitions,states,edges' "$TMP/ov.csv" || fail "csv lacks its header"
 grep -q '^cross,0,0,' "$TMP/ov.csv" || fail "csv lacks cross rows"
 grep -q '^within-a,0,1,' "$TMP/ov.csv" || fail "csv lacks within rows"
-grep -q '"tool":"v0.3.7","command":"eggembt campaign' "$TMP/cmp.json" \
+grep -q '"tool":"v0.3.8","command":"eggembt campaign' "$TMP/cmp.json" \
     || fail "compare json lacks the session metadata"
 grep -q '"timing":{"upper":{"measured":[1-9]' "$TMP/cmp.json" \
     || fail "compare json lacks the timing split"
@@ -2147,6 +2147,36 @@ grep -qF '"properties":[{"name":"must-visit","kind":"require","formula":"F q","s
 grep -qF '"temporal_properties":[{"name":"must-visit","kind":"require","formula":"F q","satisfied":0,"violated":1,"unfinished":0,"pending":0}' \
     "$TMP/specs/temporal-campaign.json" \
     || fail "the campaign JSON lacks the temporal summary"
+
+begin ant-temporal-monitor
+# DeepSeek V4.1 Flash: T19 (v0.3.8) -- each ant carries the property residuals
+# and deposits definite predictions. The console line, the run report and the
+# pheromone dump name the switch and the verdict counters; --no-ant-monitor is
+# the ants-without-monitor control and zeroes the activity.
+run 0 "$EGGEMBT" help run && has "--no-ant-monitor"
+run 0 "$EGGEMBT" run "$TMP/specs/temporal-ok.json" --simulate --quiescence 40 --no-color \
+    --json "$TMP/specs/ant-monitor.json" \
+    --dump-pheromone "$TMP/specs/ant-monitor.pheromone.json" \
+    && has "temporal monitor:" && has "0 violated" && has "20 satisfied"
+grep -qF '"ant_temporal_monitor":true' "$TMP/specs/ant-monitor.json" \
+    || fail "the run JSON does not say the ant temporal monitor is on"
+grep -q '"ant_temporal_violations":0' "$TMP/specs/ant-monitor.json" \
+    && grep -q '"ant_temporal_satisfactions":[1-9]' "$TMP/specs/ant-monitor.json" \
+    && grep -q '"ant_temporal_caps":0' "$TMP/specs/ant-monitor.json" \
+    || fail "the run JSON lacks the ant temporal verdict counters"
+grep -qF '"ant_temporal_monitor":true' "$TMP/specs/ant-monitor.pheromone.json" \
+    || fail "the pheromone dump does not say the ant temporal monitor is on"
+run 0 "$EGGEMBT" run "$TMP/specs/temporal-ok.json" --simulate --quiescence 40 --no-color \
+    --no-ant-monitor --json "$TMP/specs/ant-monitor-off.json" \
+    --dump-pheromone "$TMP/specs/ant-monitor-off.pheromone.json" \
+    && hasnt "temporal monitor:"
+grep -qF '"ant_temporal_monitor":false' "$TMP/specs/ant-monitor-off.json" \
+    && grep -qF '"ant_temporal_violations":0' "$TMP/specs/ant-monitor-off.json" \
+    && grep -qF '"ant_temporal_satisfactions":0' "$TMP/specs/ant-monitor-off.json" \
+    && grep -qF '"ant_temporal_caps":0' "$TMP/specs/ant-monitor-off.json" \
+    || fail "the control JSON lacks the switched-off ant temporal counters"
+grep -qF '"ant_temporal_monitor":false' "$TMP/specs/ant-monitor-off.pheromone.json" \
+    || fail "the control pheromone dump does not say the ant temporal monitor is off"
 
 begin livelock-detection-at-run-time
 # the SUT can only tick and tock; with a short livelock timeout the run must end as a livelock

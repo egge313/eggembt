@@ -154,6 +154,11 @@
 // definitions of the phase policy, the phase veto and the hard veto; and
 // three suggestions: arc change declarations with diff validation, plus a
 // reproducible publication build and version check (journal §67).
+//
+// v0.3.8 (22 December 2026): the temporal residual monitor in the ant colony
+// (T19): each ant carries the property residuals along its virtual walk and
+// deposits definite predictions before real runs meet them, with
+// --no-ant-monitor as the ants-without-monitor control (journal T19).
 #pragma once
 
-#define EGGEMBT_VERSION "v0.3.7"
+#define EGGEMBT_VERSION "v0.3.8"

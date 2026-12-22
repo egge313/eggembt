@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "name": "temporal-predictor",
+  "spec_version": "1.0",
+  "sut_version": "sim",
+  "places": [
+    {"id": "ready"},
+    {"id": "pending"},
+    {"id": "done"},
+    {"id": "failed"},
+    {"id": "unsafe"},
+    {"id": "safe_end"}
+  ],
+  "transitions": [
+    {"id": "fast", "kind": "controllable", "label": "fast"},
+    {"id": "request", "kind": "controllable", "label": "request"},
+    {"id": "safe", "kind": "controllable", "label": "safe"},
+    {"id": "ack", "kind": "observable", "label": "ack"},
+    {"id": "nack", "kind": "observable", "label": "nack"}
+  ],
+  "arcs": [
+    {"from": "ready", "to": "fast"},
+    {"from": "fast", "to": "unsafe"},
+    {"from": "ready", "to": "request"},
+    {"from": "request", "to": "pending"},
+    {"from": "ready", "to": "safe"},
+    {"from": "safe", "to": "safe_end"},
+    {"from": "pending", "to": "ack"},
+    {"from": "ack", "to": "done"},
+    {"from": "pending", "to": "nack"},
+    {"from": "nack", "to": "failed"}
+  ],
+  "markings": {
+    "initial": [{"name": "start", "tokens": {"ready": 1}}]
+  },
+  "properties": [
+    {"name": "no-unsafe", "kind": "forbid", "formula": "F unsafe"},
+    {"name": "answer-request", "kind": "require", "formula": "G (pending -> X done)"}
+  ]
+}

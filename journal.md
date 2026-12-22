@@ -7292,3 +7292,115 @@ and tracked diary changes are staged; `TODO.md`, `TODO-done.md`, the run
 logs, backups, lock files, `contrib/file-server.campaign.jsonl`,
 `publication/svg-inkscape/`, and `temp/` are not staged.  Egge's review,
 commit, and push remain.
+
+## 75. Update: 22 December 2026 (DeepSeek V4.1 Flash)
+
+The task in `TODO.md` for this round was:
+
+> T19. [New] Temporal logic and ACO: Implement Claude's suggestion "Ants
+> as predictors". Cf. docs/temporal-logic-and-aco.md.
+
+### T19: ants as temporal predictors
+
+Claude's item 2 is implemented before item 1: each ant carries one temporal
+residual per declared property along its virtual walk and deposits lessons
+on definite verdicts, but the residual is not yet a pheromone memory key.
+`TemporalResidual` in `src/model/Temporal.h/.cpp` is a canonical LTLf
+derivative monitor.  `observe()` consumes one valuation and returns True,
+False, or Unknown on the open prefix; `atEnd()` gives the finite-trace
+truth on the empty suffix; `key()`, `text()`, equality, and structural
+interning expose the canonical residual for diagnostics and for the later
+product-state key.  Boolean and constant simplification and interning
+canonicalize the formulas, so `p OR q` equals `q OR p`, `p -> q` equals
+`NOT p OR q`, and `F (p OR q)` equals `F (q OR p)`.  A residual tree has a
+node cap: 512 nodes, raised to `max(512, 2 * initial tree size)` and
+hard-limited at 16384 nodes.  When a derivative would exceed the cap the
+residual becomes the conservative Unknown, sets `capped()`, and never
+reports a definite verdict.  The intern map is cleared at 65536 entries to
+bound memory.
+
+`AntConfig::temporalMonitor` defaults to true, and the constructor parses
+each property into an initial residual.  Each ant keeps a pending,
+satisfied, or violated state per property and a cap flag.  It observes the
+start marking and every arrival before the ordinary `arrive()` rule, using
+exact graph markings (`minTokens = maxTokens`, not a belief range).  The
+verdict kinds follow the real-run table: definite True satisfies `require`
+and `seek`; definite False satisfies `forbid`; definite False violates
+`require` and definite True violates `forbid`.  A satisfied property
+deposits the target amount times `adaptiveOmega()` with the existing
+`depositAttract()` and back-propagation and the walk continues; a violated
+`require` or `forbid` deposits the catastrophe amount times
+`adaptiveOmega()` with `depositRepel()` and back-propagation, latches that
+property, subtracts 2 from the walk and iteration scores, and ends the ant.
+A walk that runs out of steps leaves pending residuals unfinished: ants
+never call `atEnd()`, so an open prefix never invents a finite-trace
+verdict.  Each definite verdict increments `temporalViolated` or
+`temporalSatisfied`; the first cap per ant increments `temporalResidualCaps`.
+
+The CLI adds the opt-out `--no-ant-monitor`, which is the control of the
+first experiment.  On a model with properties and the monitor on, the
+console guidance line appends `(temporal monitor: V violated, S satisfied)`
+and `, caps C` when a cap was hit.  The campaign JSON always carries
+`ant_temporal_monitor`, `ant_temporal_violations`,
+`ant_temporal_satisfactions`, and `ant_temporal_caps`, and the pheromone
+dump carries `ant_temporal_monitor`.
+
+`contrib/temporal-predictor.json` is the first-experiment model: six
+places, five transitions, initial token in `ready`, forbid property
+`no-unsafe = F unsafe`, and require property `answer-request = G (pending
+-> X done)`.  Input `fast` enters `unsafe`, `safe` enters `safe_end`, and
+`request` enters `pending`, where the SUT chooses `ack` to `done` or
+`nack` to `failed`.  For seeds 1--10, the comparison ran:
+
+    ./build/eggembt campaign contrib/temporal-predictor.json --simulate \
+      --quiescence 40 --deadlock-policy until_covered --threshold 10 \
+      --max-runs 30 --sim-seed S --ant-seed S --sim-weight ack=9 \
+      --sim-weight nack=1 [--no-ant-monitor] --no-color \
+      --json OUT.json --log-file OUT.jsonl
+
+With the monitor on, 100 real runs had 1 property failure (seed 1, run 2,
+`answer-request`); 9 of 10 campaigns had no violation in 10 runs; the 154
+ant temporal violations were all repellent lessons against the bad paths.
+Per seed, the monitor failed only seed 1 (first at run 2); the other nine
+seeds had 0 failures in 10 runs.  With `--no-ant-monitor`, 110 real runs had
+93 property failures, all `no-unsafe`; the first failure came at run 1, 2,
+or 3 (mean 1.7), 8--10 failures per campaign, and 0 ant temporal
+violations.  Per seed the control failed 10, 9, 10, 10, 10, 9, 8, 9, 10,
+and 8 of 11 runs, with the first failure at runs 1, 2, 1, 1, 1, 2, 3, 2,
+1, and 3.  The control repeatedly takes the forbidden `fast` shortcut
+because a real-run property violation ends the run but deposits no
+repellent lesson of its own.  With the monitor the ants predict `unsafe`
+and pose the repel on the way in before a real run reaches it; the one
+remaining failure is the response property in the `nack` branch before
+that branch was learned.
+
+Tests added six blocks to `tests/tst_ants.cpp`: repel and attract with
+back-propagation, satisfaction continues and latches, the forbid dual,
+start-state observation, unfinished walks depositing nothing, and the
+switch plus cap.  `tests/tst_temporal.cpp` gained randomized equivalence
+checks of `observe`, `atEnd`, `key`, `text`, and equality against
+`evaluateTemporal` (including unknown belief values), explicit residual
+cases, canonical syntax independence, and both the initial-size raise and
+the growth cap.  `cli_test.sh` gained the `ant-temporal-monitor` block for
+the help text, console line, campaign JSON, pheromone dump, and the
+`--no-ant-monitor` control.  `tst_ants`, `tst_temporal`, and `tst_session`
+passed; the full CTest run passed 23 of 23 tests, including `cli_test`,
+`publication_build`, and `mariadb_backend`, and the standalone
+`sh cli_test.sh` reported 79 tests, 0 failures.
+
+`userdoc.md` gained the ants-as-predictors paragraph in §6.13, the
+`--no-ant-monitor` option, the guidance/console and JSON/pheromone field
+descriptions, the deposit bullet, the glossary residual entry, and the
+`v0.3.8` banner.  The publication gained the temporal-residual subsection
+and the first-experiment subsection with the table, the residual cap in
+the defaults table, and the symbol-table row; the title block carries
+`Version v0.3.8` and `Draft of 22 December 2026` (Appendix II remains the
+static `v0.1.0`, and no bibliography entry was changed).  `src/Version.h`,
+`README.md`, `INSTALL.md`, and the CLI version pins are `v0.3.8`.  The
+publication was rebuilt with `sh build.sh`: `v0.3.8`, 77 pages, no
+overfull boxes, and no undefined references.  The intended source, test,
+documentation, publication, script, model, and tracked diary changes are
+staged; `TODO.md`, `TODO-done.md`, run logs, backups, lock files,
+`contrib/file-server.campaign.jsonl`, `contrib/long-running*.jsonl`,
+`publication/svg-inkscape/`, and `temp/` are not staged.  Egge's review,
+commit, and push remain.

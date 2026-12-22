@@ -74,6 +74,7 @@
 #include "engine/ReverseIndex.h"
 #include "engine/TSuffix.h"
 #include "engine/TargetBoard.h"
+#include "model/Temporal.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -322,6 +323,17 @@ struct AntConfig {
 
     bool pairLayerOn() const { return tsuffixLength > 0 || ptailLength > 0; }
 
+    // DeepSeek V4.1 Flash (T19, v0.3.8): ants as temporally aware predictors.
+    // When true and the model declares temporal properties, each ant carries
+    // one TemporalResidual per property along its virtual walk over the exact
+    // reachability-graph markings. A definite violated require/forbid deposits
+    // repel (depositCatastrophe) and ends that ant; a definite satisfied
+    // require, forbid or seek deposits attract (depositTarget). The residual
+    // is carried but is not yet a pheromone memory key (item 1 of the
+    // suggestion). False is the ants-without-monitor control of the first
+    // experiment. Off means no temporal verdict is computed by the ants.
+    bool temporalMonitor = true;
+
     // DeepSeek V4.1 Flash (T2, v0.3.1): the transitions whose incoming edge
     // channels are watched for saturation. The command line fills this from
     // --edge-channel-saturation-detection; the report names the transitions.
@@ -349,6 +361,11 @@ struct AntStats {
     // the recent-edge memory, and candidates let through by aspiration.
     std::uint64_t tabuPenalties = 0;
     std::uint64_t tabuAspirations = 0;
+    // DeepSeek V4.1 Flash (T19, v0.3.8): definite temporal verdicts the ants
+    // met along their virtual walks, and residuals that hit the growth cap.
+    std::uint64_t temporalSatisfied = 0;
+    std::uint64_t temporalViolated = 0;
+    std::uint64_t temporalResidualCaps = 0;
 };
 
 class AntColony {
@@ -564,6 +581,16 @@ private:
     void maybeSmoothForStagnation();
     double choiceWeight(EdgeId e, const TraceCascade &trace);
     void forwardView(StateId start, bool &good, bool &bad);
+
+    // DeepSeek V4.1 Flash (T19, v0.3.8): the parsed temporal properties the
+    // ants carry as residuals. Each ant copies the initial residual state;
+    // the copy shares the canonical residual node pool with its template.
+    struct TemporalPropertyResidual {
+        std::string name;
+        TemporalKind kind = TemporalKind::Require;
+        TemporalResidual initial;
+    };
+    std::vector<TemporalPropertyResidual> temporalProps_;
 
     ReachabilityGraph &rg_;
     const CoverageDb &db_;

@@ -1610,6 +1610,13 @@ JsonValue campaignJson(const Net &net, const Session &session, const CampaignRep
     o.set("tabu_penalty", JsonValue::number(cfg.ants.tabuPenalty));
     o.set("tabu_penalties", JsonValue::number(static_cast<double>(ants.tabuPenalties)));
     o.set("tabu_aspirations", JsonValue::number(static_cast<double>(ants.tabuAspirations)));
+    // DeepSeek V4.1 Flash (T19, v0.3.8): the ants' temporal predictor switch
+    // and its definite-verdict activity, always emitted like the other
+    // variant knobs so the schema does not depend on the option.
+    o.set("ant_temporal_monitor", JsonValue::boolean(cfg.ants.temporalMonitor));
+    o.set("ant_temporal_violations", JsonValue::number(static_cast<double>(ants.temporalViolated)));
+    o.set("ant_temporal_satisfactions", JsonValue::number(static_cast<double>(ants.temporalSatisfied)));
+    o.set("ant_temporal_caps", JsonValue::number(static_cast<double>(ants.temporalResidualCaps)));
     o.set("deadlock_policy", JsonValue::string(toString(cfg.targets.deadlock)));
     o.set("livelock_policy", JsonValue::string(toString(cfg.targets.livelock)));
     // DeepSeek V4.1 Flash: the suggester's reaction to a satisfied target
@@ -1945,6 +1952,7 @@ JsonValue pheromoneJson(const Net &net, const Session &session)
     // the pheromone dump as well.
     o.set("tabu_tenure", JsonValue::number(static_cast<double>(antsCfg.tabuTenure)));
     o.set("tabu_penalty", JsonValue::number(antsCfg.tabuPenalty));
+    o.set("ant_temporal_monitor", JsonValue::boolean(antsCfg.temporalMonitor));
     o.set("iterations", JsonValue::number(static_cast<double>(ants.stats().iterations)));
     o.set("ant_walks", JsonValue::number(static_cast<double>(ants.stats().ants)));
 

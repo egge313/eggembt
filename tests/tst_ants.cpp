@@ -2005,6 +2005,310 @@ static void testTabuAspirationExcusesUsefulRevisits()
 }
 
 // ---------------------------------------------------------------------------
+// DeepSeek V4.1 Flash (T19, v0.3.8): ants as temporal predictors
+// ---------------------------------------------------------------------------
+
+static Net makeTemporalStepNet(const std::vector<TemporalProperty> &props)
+{
+    NetBuilder b("ant-temporal");
+    const auto s0 = b.place("s0");
+    const auto s1 = b.place("s1");
+    const auto t = b.transition("t0", TransitionKind::Controllable, "t0");
+    b.input(s0, t).output(t, s1);
+    b.initial("start", {{s0, 1}});
+    b.targetMarking("end", {{s1, 1}}, MatchMode::Exact, /*intentional=*/false);
+    Net net = b.build();
+    net.properties = props;
+    return net;
+}
+
+// A chain s0 -t0-> s1 -t1-> ... whose edges are already explored and covered,
+// so no ordinary arrival event competes with the temporal deposits.
+static void coverChain(ReachabilityGraph &rg, CoverageDb &db,
+                       const std::vector<std::string> &ids)
+{
+    rg.addInitial(0);
+    rg.exploreAll();
+    pathRun(db, rg, 0, ids);
+}
+
+static void testTemporalViolationsRepelAndSatisfactionsAttract()
+{
+    // s0 -t0-> s1 -t1-> bad
+    NetBuilder b("ant-temporal-verdicts");
+    const auto s0 = b.place("s0");
+    const auto s1 = b.place("s1");
+    const auto bad = b.place("bad");
+    const auto t0 = b.transition("t0", TransitionKind::Controllable, "t0");
+    const auto t1 = b.transition("t1", TransitionKind::Controllable, "t1");
+    b.input(s0, t0).output(t0, s1);
+    b.input(s1, t1).output(t1, bad);
+    b.initial("start", {{s0, 1}});
+    b.targetMarking("end-bad", {{bad, 1}}, MatchMode::Exact, /*intentional=*/false);
+    Net net = b.build();
+    net.properties = {
+        {"no-bad", TemporalKind::Require, "G NOT bad"},
+        {"never-bad", TemporalKind::Forbid, "F bad"},
+        {"find-bad", TemporalKind::Seek, "F bad"},
+        {"must-bad", TemporalKind::Require, "F bad"},
+    };
+    ReachabilityGraph rg(net);
+    CoverageDb db(rg);
+    coverChain(rg, db, {"t0", "t1"});
+    const StateId start = 0;
+    const EdgeId e0 = *rg.findEdge(start, *net.findTransition("t0"));
+    const StateId s1id = rg.edge(e0).target;
+    const EdgeId e1 = *rg.findEdge(s1id, *net.findTransition("t1"));
+
+    AntConfig cfg;
+    cfg.antsPerIteration = 1;
+    cfg.maxSteps = 10;
+    cfg.depthDecay = 0.5;
+    cfg.evaporationAttract = 0.0;
+    cfg.evaporationRepel = 0.0;
+    AntColony colony(rg, db, cfg);
+    colony.iterate({start}, /*evaporate=*/false);
+
+    CHECK(colony.stats().temporalViolated == 2);
+    CHECK(colony.stats().temporalSatisfied == 2);
+    CHECK(colony.stats().ants == 1);
+    CHECK(colony.stats().exhausted == 0);
+    // Two violations deposit 3 each at bad; two satisfactions deposit 2 each.
+    CHECK(near(colony.repel(e1), 6.0));
+    CHECK(near(colony.repel(e0), 3.0));
+    CHECK(near(colony.attract(e1), 4.0));
+    CHECK(near(colony.attract(e0), 2.0));
+}
+
+static void testTemporalSatisfactionContinuesAndLatches()
+{
+    // s0 -t0-> s1 -t1-> s2 -t2-> s3
+    NetBuilder b("ant-temporal-latch");
+    std::vector<PlaceIndex> p;
+    for (int i = 0; i < 4; ++i)
+        p.push_back(b.place("p" + std::to_string(i)));
+    for (int i = 0; i < 3; ++i) {
+        const auto t = b.transition("t" + std::to_string(i), TransitionKind::Controllable,
+                                    "t" + std::to_string(i));
+        b.input(p[static_cast<std::size_t>(i)], t)
+            .output(t, p[static_cast<std::size_t>(i) + 1]);
+    }
+    b.initial("start", {{p[0], 1}});
+    b.targetMarking("end-p3", {{p[3], 1}}, MatchMode::Exact, /*intentional=*/false);
+    Net net = b.build();
+    net.properties = {
+        {"find-s2", TemporalKind::Seek, "F p2"},
+        {"must-s2", TemporalKind::Require, "F p2"},
+    };
+    ReachabilityGraph rg(net);
+    CoverageDb db(rg);
+    coverChain(rg, db, {"t0", "t1", "t2"});
+    const StateId start = 0;
+    const EdgeId e0 = *rg.findEdge(start, *net.findTransition("t0"));
+    const StateId s1 = rg.edge(e0).target;
+    const EdgeId e1 = *rg.findEdge(s1, *net.findTransition("t1"));
+    const StateId s2 = rg.edge(e1).target;
+    const EdgeId e2 = *rg.findEdge(s2, *net.findTransition("t2"));
+
+    AntConfig cfg;
+    cfg.antsPerIteration = 1;
+    cfg.maxSteps = 10;
+    cfg.depthDecay = 0.5;
+    cfg.evaporationAttract = 0.0;
+    cfg.evaporationRepel = 0.0;
+    AntColony colony(rg, db, cfg);
+    colony.iterate({start}, /*evaporate=*/false);
+
+    CHECK(colony.stats().temporalSatisfied == 2);
+    CHECK(colony.stats().temporalViolated == 0);
+    CHECK(colony.stats().ants == 1);
+    // Both verdicts fire at p2 and latch: the walk continues to p3 without a
+    // second deposit on the outgoing edge t2.
+    CHECK(near(colony.attract(e1), 4.0));
+    CHECK(near(colony.attract(e0), 2.0));
+    CHECK(near(colony.attract(e2), 0.0));
+    CHECK(near(colony.repel(e1), 0.0));
+    CHECK(near(colony.repel(e0), 0.0));
+}
+
+static void testTemporalForbidSatisfactionIsTheDual()
+{
+    // s0 -t0-> s1 -t1-> bad, with bad unmarked at s1.
+    NetBuilder b("ant-temporal-forbid-satisfied");
+    const auto s0 = b.place("s0");
+    const auto s1 = b.place("s1");
+    const auto bad = b.place("bad");
+    const auto t0 = b.transition("t0", TransitionKind::Controllable, "t0");
+    const auto t1 = b.transition("t1", TransitionKind::Controllable, "t1");
+    b.input(s0, t0).output(t0, s1);
+    b.input(s1, t1).output(t1, bad);
+    b.initial("start", {{s0, 1}});
+    b.targetMarking("end-bad", {{bad, 1}}, MatchMode::Exact, /*intentional=*/false);
+    Net net = b.build();
+    // X bad is definitely false once the next marking (s1) is seen.
+    net.properties = {{"no-next-bad", TemporalKind::Forbid, "X bad"}};
+    ReachabilityGraph rg(net);
+    CoverageDb db(rg);
+    coverChain(rg, db, {"t0", "t1"});
+    const StateId start = 0;
+    const EdgeId e0 = *rg.findEdge(start, *net.findTransition("t0"));
+    const StateId s1id = rg.edge(e0).target;
+    const EdgeId e1 = *rg.findEdge(s1id, *net.findTransition("t1"));
+
+    AntConfig cfg;
+    cfg.antsPerIteration = 1;
+    cfg.maxSteps = 10;
+    cfg.depthDecay = 0.5;
+    cfg.evaporationAttract = 0.0;
+    cfg.evaporationRepel = 0.0;
+    AntColony colony(rg, db, cfg);
+    colony.iterate({start}, /*evaporate=*/false);
+
+    CHECK(colony.stats().temporalSatisfied == 1);
+    CHECK(colony.stats().temporalViolated == 0);
+    CHECK(near(colony.attract(e0), 2.0));
+    CHECK(near(colony.attract(e1), 0.0));
+    CHECK(near(colony.repel(e0), 0.0));
+}
+
+static void testTemporalStartStateIsObserved()
+{
+    {
+        // Forbid s0 is true in the start marking: the ant ends before walking.
+        const Net net = makeTemporalStepNet({{"no-start", TemporalKind::Forbid, "s0"}});
+        ReachabilityGraph rg(net);
+        CoverageDb db(rg);
+        coverChain(rg, db, {"t0"});
+        AntConfig cfg;
+        cfg.antsPerIteration = 1;
+        cfg.maxSteps = 10;
+        cfg.evaporationAttract = 0.0;
+        cfg.evaporationRepel = 0.0;
+        AntColony colony(rg, db, cfg);
+        colony.iterate({0}, /*evaporate=*/false);
+        CHECK(colony.stats().temporalViolated == 1);
+        CHECK(colony.stats().temporalSatisfied == 0);
+        CHECK(colony.stats().ants == 1);
+        CHECK(colony.stats().exhausted == 0);
+        const EdgeId e0 = *rg.findEdge(0, *net.findTransition("t0"));
+        CHECK(near(colony.repel(e0), 0.0));
+        CHECK(near(colony.attract(e0), 0.0));
+    }
+    {
+        // Seek s0 is already true at the start; the walk still continues.
+        const Net net = makeTemporalStepNet({{"has-start", TemporalKind::Seek, "s0"}});
+        ReachabilityGraph rg(net);
+        CoverageDb db(rg);
+        coverChain(rg, db, {"t0"});
+        AntConfig cfg;
+        cfg.antsPerIteration = 1;
+        cfg.maxSteps = 10;
+        cfg.evaporationAttract = 0.0;
+        cfg.evaporationRepel = 0.0;
+        AntColony colony(rg, db, cfg);
+        colony.iterate({0}, /*evaporate=*/false);
+        CHECK(colony.stats().temporalSatisfied == 1);
+        CHECK(colony.stats().temporalViolated == 0);
+        CHECK(colony.stats().exhausted == 1);
+    }
+}
+
+static void testTemporalUnfinishedWalkDepositsNothing()
+{
+    NetBuilder b("ant-temporal-unfinished");
+    const auto s0 = b.place("s0");
+    const auto s1 = b.place("s1");
+    b.place("missing");
+    const auto t = b.transition("t0", TransitionKind::Controllable, "t0");
+    b.input(s0, t).output(t, s1);
+    b.initial("start", {{s0, 1}});
+    b.targetMarking("end", {{s1, 1}}, MatchMode::Exact, /*intentional=*/false);
+    Net net = b.build();
+    // All three are pending on every open prefix. Only atEnd would decide
+    // them, and ants must not call atEnd.
+    net.properties = {
+        {"must-see", TemporalKind::Require, "F missing"},
+        {"seek-see", TemporalKind::Seek, "F missing"},
+        {"forbid-see", TemporalKind::Forbid, "F missing"},
+    };
+    ReachabilityGraph rg(net);
+    CoverageDb db(rg);
+    coverChain(rg, db, {"t0"});
+    AntConfig cfg;
+    cfg.antsPerIteration = 1;
+    cfg.maxSteps = 10;
+    cfg.evaporationAttract = 0.0;
+    cfg.evaporationRepel = 0.0;
+    AntColony colony(rg, db, cfg);
+    colony.iterate({0}, /*evaporate=*/false);
+    CHECK(colony.stats().temporalSatisfied == 0);
+    CHECK(colony.stats().temporalViolated == 0);
+    CHECK(colony.stats().exhausted == 1);
+    const EdgeId e0 = *rg.findEdge(0, *net.findTransition("t0"));
+    CHECK(near(colony.attract(e0), 0.0));
+    CHECK(near(colony.repel(e0), 0.0));
+}
+
+static void testTemporalMonitorSwitchAndCaps()
+{
+    {
+        // Switched off, a property violated at the start does nothing.
+        const Net net = makeTemporalStepNet({{"no-start", TemporalKind::Forbid, "s0"}});
+        ReachabilityGraph rg(net);
+        CoverageDb db(rg);
+        coverChain(rg, db, {"t0"});
+        AntConfig cfg;
+        cfg.antsPerIteration = 1;
+        cfg.maxSteps = 10;
+        cfg.temporalMonitor = false;
+        cfg.evaporationAttract = 0.0;
+        cfg.evaporationRepel = 0.0;
+        AntColony colony(rg, db, cfg);
+        colony.iterate({0}, /*evaporate=*/false);
+        CHECK(colony.stats().temporalSatisfied == 0);
+        CHECK(colony.stats().temporalViolated == 0);
+        CHECK(colony.stats().temporalResidualCaps == 0);
+        CHECK(colony.stats().exhausted == 1);
+        const EdgeId e0 = *rg.findEdge(0, *net.findTransition("t0"));
+        CHECK(near(colony.attract(e0), 0.0));
+        CHECK(near(colony.repel(e0), 0.0));
+    }
+    {
+        // A left-deep until chain grows past the residual cap; the cap is
+        // counted once per ant and the conservative Unknown never deposits.
+        NetBuilder b("ant-temporal-cap");
+        const auto p = b.place("p");
+        b.place("q");
+        const auto s1 = b.place("s1");
+        const auto t = b.transition("t0", TransitionKind::Controllable, "t0");
+        b.input(p, t).output(t, s1);
+        b.initial("start", {{p, 1}});
+        b.targetMarking("end", {{s1, 1}}, MatchMode::Exact, /*intentional=*/false);
+        Net net = b.build();
+        std::string formula = "p U q";
+        for (int i = 1; i < 25; ++i)
+            formula = "(" + formula + ") U q";
+        net.properties = {{"growing", TemporalKind::Require, formula}};
+        ReachabilityGraph rg(net);
+        CoverageDb db(rg);
+        coverChain(rg, db, {"t0"});
+        AntConfig cfg;
+        cfg.antsPerIteration = 1;
+        cfg.maxSteps = 10;
+        cfg.evaporationAttract = 0.0;
+        cfg.evaporationRepel = 0.0;
+        AntColony colony(rg, db, cfg);
+        colony.iterate({0}, /*evaporate=*/false);
+        CHECK(colony.stats().temporalResidualCaps == 1);
+        CHECK(colony.stats().temporalSatisfied == 0);
+        CHECK(colony.stats().temporalViolated == 0);
+        const EdgeId e0 = *rg.findEdge(0, *net.findTransition("t0"));
+        CHECK(near(colony.attract(e0), 0.0));
+        CHECK(near(colony.repel(e0), 0.0));
+    }
+}
+
+// ---------------------------------------------------------------------------
 
 int main()
 {
@@ -2054,6 +2358,16 @@ int main()
         {"scratchQ0ExploitationAndSampling", testScratchQ0ExploitationAndSampling},  // DeepSeek V4.1 Flash
         {"tabuMemoryPenalisesRecentInputEdges", testTabuMemoryPenalisesRecentInputEdges},  // DeepSeek V4.1 Flash
         {"tabuAspirationExcusesUsefulRevisits", testTabuAspirationExcusesUsefulRevisits},  // DeepSeek V4.1 Flash
+        {"temporalViolationsRepelAndSatisfactionsAttract",
+         testTemporalViolationsRepelAndSatisfactionsAttract},  // DeepSeek V4.1 Flash
+        {"temporalSatisfactionContinuesAndLatches",
+         testTemporalSatisfactionContinuesAndLatches},  // DeepSeek V4.1 Flash
+        {"temporalForbidSatisfactionIsTheDual",
+         testTemporalForbidSatisfactionIsTheDual},  // DeepSeek V4.1 Flash
+        {"temporalStartStateIsObserved", testTemporalStartStateIsObserved},  // DeepSeek V4.1 Flash
+        {"temporalUnfinishedWalkDepositsNothing",
+         testTemporalUnfinishedWalkDepositsNothing},  // DeepSeek V4.1 Flash
+        {"temporalMonitorSwitchAndCaps", testTemporalMonitorSwitchAndCaps},  // DeepSeek V4.1 Flash
     };
     for (const auto &t : tests) {
         const int before = g_failures;

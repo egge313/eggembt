@@ -834,6 +834,9 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             << "    --seed N              seed for random tie-breaks in the input choice; 0 keeps the\n"
             << "                          deterministic order, the same seed reproduces a campaign\n"
             << "    --no-ants             no ant-colony guidance\n"
+            << "    --no-ant-monitor      let the ants ignore temporal properties\n"
+            << "                          (default: each ant carries the property\n"
+            << "                          residuals and deposits definite predictions)\n"
             << "    --ant-seed N          seed of the ants' random choices\n"
             << "    --ant-algorithm A     classic | mmas | pacs | gacs | scratch |\n"
             << "                          persistent | tabu: the colony's rule; mmas\n"
@@ -2766,7 +2769,8 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
     ArgSpec spec;
     addCommonSpec(spec);
     addSimSpec(spec);
-    spec.flags.insert({"simulate", "stdio", "no-ants", "no-analyze", "require-complete", "strict",
+    spec.flags.insert({"simulate", "stdio", "no-ants", "no-analyze", "no-ant-monitor",
+                       "require-complete", "strict",
                        "flat-catastrophe", "sync-events", "coverage-elements",
                        "evaporate-between-runs", "evaporate-restored-pheromones", "hunt-rare",
                        "merge-good-only", "merge-bad-only"});  // DeepSeek V4.1 Flash
@@ -3005,6 +3009,9 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
     // DeepSeek V4.1 Flash (T9, v0.3.5): Tabu memory knobs.
     cfg.ants.tabuTenure = static_cast<std::size_t>(tabuTenure);
     cfg.ants.tabuPenalty = tabuPenalty;
+    // DeepSeek V4.1 Flash (T19, v0.3.8): ants as temporal predictors; the
+    // flag is the ants-without-monitor control of the first experiment.
+    cfg.ants.temporalMonitor = !args.has("no-ant-monitor");
     // DeepSeek V4.1 Flash (T4, v0.3.3): a marking cap counts fresh markings,
     // not graph size (--max-states).
     cfg.maxMarkings = static_cast<std::size_t>(maxMarkings);
@@ -3456,6 +3463,14 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
         if (antsCfg.lookaheadSteps > 0)
             log.out << " (lookahead " << antsCfg.lookaheadSteps << ", checks "
                     << ants.lookaheadChecks << ")";
+        if (antsCfg.temporalMonitor && !net.properties.empty())
+            log.out << " (temporal monitor: " << ants.temporalViolated << " violated, "
+                    << ants.temporalSatisfied << " satisfied";
+        if (antsCfg.temporalMonitor && !net.properties.empty()) {
+            if (ants.temporalResidualCaps > 0)
+                log.out << ", caps " << ants.temporalResidualCaps;
+            log.out << ")";
+        }
         log.out << "\n";
     } else {
         log.out << "suggester only: the ant colony is switched off (--no-ants)\n";

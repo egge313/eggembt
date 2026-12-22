@@ -53,4 +53,13 @@ T14. [New] Publication: Explain what you mean by "trail rule".
 T17. [New] The minimum level for novelty is 0.01, and the minimum
 value for channels in MMAS is 0.05. Do they have a mutual impact ?
 
+2026-12-22:
+
+T17. [New, former F2] Feature: We need to introduce temporal logic to
+the specification. A satisfied TL equation matches the bonus of a
+target. A failed TL equation matches the effect of an error. Report
+unfinished equations as well.
+
+T18. [New] Publication: Check the sanity of the changes proposed by
+Claude regarding tabu search. Possibly remove your own editing.
 

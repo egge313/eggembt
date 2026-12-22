@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cctype>
+#include <memory>
 #include <string>
+#include <unordered_map>
 #include <utility>
 
 namespace pn {
@@ -645,6 +647,624 @@ TemporalTruth evaluateTemporal(const TemporalFormula &formula,
     if (formula.nodes.empty() || pos >= trace.size())
         return TemporalTruth::Unknown;
     return evalNode(formula, formula.root, trace, pos, atEnd);
+}
+
+namespace {
+
+constexpr std::size_t kResidualNodeCap = 512;
+constexpr std::size_t kResidualHardCap = 16384;
+constexpr std::size_t kResidualPoolLimit = 65536;
+
+std::uint64_t mixHash(std::uint64_t h, std::uint64_t v)
+{
+    h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+    return h;
+}
+
+}  // namespace
+
+struct TemporalResidual::Node {
+    enum class Op : unsigned char {
+        Atom,
+        Not,
+        And,
+        Or,
+        Always,
+        Eventually,
+        Next,
+        Until,
+        Const
+    };
+
+    Op op = Op::Const;
+    PlaceIndex place = 0;
+    TokenCount threshold = 1;
+    TemporalTruth truth = TemporalTruth::Unknown;
+    std::shared_ptr<const Node> left;
+    std::shared_ptr<const Node> right;
+    std::uint64_t hash = 0;
+    std::size_t treeSize = 1;
+};
+
+struct TemporalResidual::Pool {
+    struct Key {
+        int op = 0;
+        PlaceIndex place = 0;
+        TokenCount threshold = 0;
+        int truth = 0;
+        const Node *left = nullptr;
+        const Node *right = nullptr;
+
+        bool operator==(const Key &o) const
+        {
+            return op == o.op && place == o.place && threshold == o.threshold && truth == o.truth
+                   && left == o.left && right == o.right;
+        }
+    };
+    struct KeyHash {
+        std::size_t operator()(const Key &k) const
+        {
+            std::uint64_t h = static_cast<std::uint64_t>(static_cast<unsigned char>(k.op));
+            h = mixHash(h, static_cast<std::uint64_t>(k.place));
+            h = mixHash(h, static_cast<std::uint64_t>(k.threshold));
+            h = mixHash(h, static_cast<std::uint64_t>(k.truth));
+            h = mixHash(h, static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(k.left)));
+            h = mixHash(h, static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(k.right)));
+            return static_cast<std::size_t>(h);
+        }
+    };
+
+    std::unordered_map<Key, std::shared_ptr<const Node>, KeyHash> intern;
+    std::shared_ptr<const Node> trueNode;
+    std::shared_ptr<const Node> falseNode;
+    std::shared_ptr<const Node> unknownNode;
+
+    Pool()
+    {
+        trueNode = makeConstNode(TemporalTruth::True);
+        falseNode = makeConstNode(TemporalTruth::False);
+        unknownNode = makeConstNode(TemporalTruth::Unknown);
+    }
+
+    std::shared_ptr<const Node> makeConstNode(TemporalTruth truth)
+    {
+        auto n = std::make_shared<Node>();
+        n->op = Node::Op::Const;
+        n->truth = truth;
+        n->treeSize = 1;
+        std::uint64_t h = mixHash(0x726573696475616cull, static_cast<std::uint64_t>(n->op));
+        n->hash = mixHash(h, static_cast<std::uint64_t>(truth));
+        return n;
+    }
+
+    std::shared_ptr<const Node> constant(TemporalTruth truth)
+    {
+        switch (truth) {
+        case TemporalTruth::True:    return trueNode;
+        case TemporalTruth::False:   return falseNode;
+        case TemporalTruth::Unknown: return unknownNode;
+        }
+        return unknownNode;
+    }
+
+    std::size_t cappedSize(std::size_t a, std::size_t b) const
+    {
+        const std::size_t cap = kResidualHardCap + 1;
+        if (a >= cap || b >= cap)
+            return cap;
+        const std::size_t sum = 1 + a + b;
+        return sum > cap ? cap : sum;
+    }
+
+    std::shared_ptr<const Node> raw(Node::Op op, PlaceIndex place, TokenCount threshold,
+                                    TemporalTruth truth, std::shared_ptr<const Node> left,
+                                    std::shared_ptr<const Node> right)
+    {
+        Key k;
+        k.op = static_cast<int>(op);
+        k.place = place;
+        k.threshold = threshold;
+        k.truth = static_cast<int>(truth);
+        k.left = left.get();
+        k.right = right.get();
+        const auto found = intern.find(k);
+        if (found != intern.end())
+            return found->second;
+        if (intern.size() >= kResidualPoolLimit)
+            intern.clear();
+
+        auto n = std::make_shared<Node>();
+        n->op = op;
+        n->place = place;
+        n->threshold = threshold;
+        n->truth = truth;
+        n->left = std::move(left);
+        n->right = std::move(right);
+        const std::size_t ls = n->left ? n->left->treeSize : 0;
+        const std::size_t rs = n->right ? n->right->treeSize : 0;
+        n->treeSize = cappedSize(ls, rs);
+        std::uint64_t h = mixHash(0x726573696475616cull, static_cast<std::uint64_t>(n->op));
+        h = mixHash(h, static_cast<std::uint64_t>(place));
+        h = mixHash(h, static_cast<std::uint64_t>(threshold));
+        h = mixHash(h, static_cast<std::uint64_t>(truth));
+        if (n->left)
+            h = mixHash(h, n->left->hash);
+        if (n->right)
+            h = mixHash(h, n->right->hash);
+        n->hash = h;
+        intern.emplace(k, n);
+        return n;
+    }
+
+    std::shared_ptr<const Node> makeNot(std::shared_ptr<const Node> a)
+    {
+        if (!a)
+            return unknownNode;
+        if (a->op == Node::Op::Const) {
+            switch (a->truth) {
+            case TemporalTruth::True:    return falseNode;
+            case TemporalTruth::False:   return trueNode;
+            case TemporalTruth::Unknown: return unknownNode;
+            }
+        }
+        if (a->op == Node::Op::Not)
+            return a->left ? a->left : unknownNode;
+        return raw(Node::Op::Not, 0, 1, TemporalTruth::Unknown, std::move(a), nullptr);
+    }
+
+    void collect(Node::Op op, const std::shared_ptr<const Node> &a,
+                 std::vector<std::shared_ptr<const Node>> &out)
+    {
+        if (!a)
+            return;
+        if (a->op == op) {
+            collect(op, a->left, out);
+            collect(op, a->right, out);
+            return;
+        }
+        out.push_back(a);
+    }
+
+    std::shared_ptr<const Node> makeAnd(std::shared_ptr<const Node> a,
+                                        std::shared_ptr<const Node> b)
+    {
+        if (!a || !b)
+            return unknownNode;
+        if ((a->op == Node::Op::Const && a->truth == TemporalTruth::False)
+            || (b->op == Node::Op::Const && b->truth == TemporalTruth::False))
+            return falseNode;
+        if (a->op == Node::Op::Const && a->truth == TemporalTruth::True)
+            return b;
+        if (b->op == Node::Op::Const && b->truth == TemporalTruth::True)
+            return a;
+        std::vector<std::shared_ptr<const Node>> parts;
+        collect(Node::Op::And, a, parts);
+        collect(Node::Op::And, b, parts);
+        std::vector<std::shared_ptr<const Node>> out;
+        bool hasUnknown = false;
+        for (const auto &p : parts) {
+            if (!p)
+                continue;
+            if (p->op == Node::Op::Const) {
+                if (p->truth == TemporalTruth::True)
+                    continue;
+                if (p->truth == TemporalTruth::False)
+                    return falseNode;
+                if (hasUnknown)
+                    continue;
+                hasUnknown = true;
+            }
+            bool seen = false;
+            for (const auto &q : out)
+                if (q.get() == p.get()) {
+                    seen = true;
+                    break;
+                }
+            if (!seen)
+                out.push_back(p);
+        }
+        if (out.empty())
+            return trueNode;
+        if (out.size() == 1)
+            return out[0];
+        std::stable_sort(out.begin(), out.end(), [](const auto &x, const auto &y) {
+            return x->hash < y->hash;
+        });
+        auto result = out[0];
+        for (std::size_t i = 1; i < out.size(); ++i)
+            result = raw(Node::Op::And, 0, 1, TemporalTruth::Unknown, result, out[i]);
+        return result;
+    }
+
+    std::shared_ptr<const Node> makeOr(std::shared_ptr<const Node> a,
+                                       std::shared_ptr<const Node> b)
+    {
+        if (!a || !b)
+            return unknownNode;
+        if ((a->op == Node::Op::Const && a->truth == TemporalTruth::True)
+            || (b->op == Node::Op::Const && b->truth == TemporalTruth::True))
+            return trueNode;
+        if (a->op == Node::Op::Const && a->truth == TemporalTruth::False)
+            return b;
+        if (b->op == Node::Op::Const && b->truth == TemporalTruth::False)
+            return a;
+        std::vector<std::shared_ptr<const Node>> parts;
+        collect(Node::Op::Or, a, parts);
+        collect(Node::Op::Or, b, parts);
+        std::vector<std::shared_ptr<const Node>> out;
+        bool hasUnknown = false;
+        for (const auto &p : parts) {
+            if (!p)
+                continue;
+            if (p->op == Node::Op::Const) {
+                if (p->truth == TemporalTruth::False)
+                    continue;
+                if (p->truth == TemporalTruth::True)
+                    return trueNode;
+                if (hasUnknown)
+                    continue;
+                hasUnknown = true;
+            }
+            bool seen = false;
+            for (const auto &q : out)
+                if (q.get() == p.get()) {
+                    seen = true;
+                    break;
+                }
+            if (!seen)
+                out.push_back(p);
+        }
+        if (out.empty())
+            return falseNode;
+        if (out.size() == 1)
+            return out[0];
+        std::stable_sort(out.begin(), out.end(), [](const auto &x, const auto &y) {
+            return x->hash < y->hash;
+        });
+        auto result = out[0];
+        for (std::size_t i = 1; i < out.size(); ++i)
+            result = raw(Node::Op::Or, 0, 1, TemporalTruth::Unknown, result, out[i]);
+        return result;
+    }
+
+    std::shared_ptr<const Node> makeAlways(std::shared_ptr<const Node> a)
+    {
+        if (a && a->op == Node::Op::Const && a->truth == TemporalTruth::True)
+            return trueNode;
+        return raw(Node::Op::Always, 0, 1, TemporalTruth::Unknown, std::move(a), nullptr);
+    }
+
+    std::shared_ptr<const Node> makeEventually(std::shared_ptr<const Node> a)
+    {
+        if (a && a->op == Node::Op::Const && a->truth == TemporalTruth::False)
+            return falseNode;
+        return raw(Node::Op::Eventually, 0, 1, TemporalTruth::Unknown, std::move(a), nullptr);
+    }
+
+    std::shared_ptr<const Node> makeNext(std::shared_ptr<const Node> a)
+    {
+        if (a && a->op == Node::Op::Const && a->truth == TemporalTruth::False)
+            return falseNode;
+        return raw(Node::Op::Next, 0, 1, TemporalTruth::Unknown, std::move(a), nullptr);
+    }
+
+    std::shared_ptr<const Node> makeUntil(std::shared_ptr<const Node> a,
+                                          std::shared_ptr<const Node> b)
+    {
+        if (!a || !b)
+            return unknownNode;
+        // False U b is b on every nonempty suffix; on the empty suffix the
+        // Until is false, so the substitution is only exact when b is also
+        // false at the end. True U b is F b, and a U False is always false.
+        if (a->op == Node::Op::Const && a->truth == TemporalTruth::False) {
+            if (evalEnd(b) == TemporalTruth::False)
+                return b;
+            return raw(Node::Op::Until, 0, 1, TemporalTruth::Unknown, std::move(a), std::move(b));
+        }
+        if (a->op == Node::Op::Const && a->truth == TemporalTruth::True)
+            return makeEventually(b);
+        if (b->op == Node::Op::Const && b->truth == TemporalTruth::False)
+            return falseNode;
+        return raw(Node::Op::Until, 0, 1, TemporalTruth::Unknown, std::move(a), std::move(b));
+    }
+
+    std::shared_ptr<const Node> importNode(const TemporalFormula &formula, std::uint32_t index,
+                                           std::vector<std::shared_ptr<const Node>> &memo)
+    {
+        if (index >= formula.nodes.size())
+            return unknownNode;
+        if (memo[index])
+            return memo[index];
+        const TemporalNode &n = formula.nodes[index];
+        std::shared_ptr<const Node> result;
+        switch (n.op) {
+        case TemporalOp::Atom:
+            result = raw(Node::Op::Atom, n.place, n.threshold, TemporalTruth::Unknown, nullptr, nullptr);
+            break;
+        case TemporalOp::Not:
+            result = makeNot(importNode(formula, n.left, memo));
+            break;
+        case TemporalOp::And:
+            result = makeAnd(importNode(formula, n.left, memo), importNode(formula, n.right, memo));
+            break;
+        case TemporalOp::Or:
+            result = makeOr(importNode(formula, n.left, memo), importNode(formula, n.right, memo));
+            break;
+        case TemporalOp::Implies:
+            result = makeOr(makeNot(importNode(formula, n.left, memo)),
+                            importNode(formula, n.right, memo));
+            break;
+        case TemporalOp::Always:
+            result = makeAlways(importNode(formula, n.left, memo));
+            break;
+        case TemporalOp::Eventually:
+            result = makeEventually(importNode(formula, n.left, memo));
+            break;
+        case TemporalOp::Next:
+            result = makeNext(importNode(formula, n.left, memo));
+            break;
+        case TemporalOp::Until:
+            result = makeUntil(importNode(formula, n.left, memo), importNode(formula, n.right, memo));
+            break;
+        }
+        memo[index] = result;
+        return result;
+    }
+
+    TemporalTruth atomTruth(const Node &n, const TemporalValuation &v) const
+    {
+        if (v.empty)
+            return TemporalTruth::Unknown;
+        if (n.place >= v.minTokens.size() || n.place >= v.maxTokens.size())
+            return TemporalTruth::Unknown;
+        if (v.minTokens[n.place] >= n.threshold)
+            return TemporalTruth::True;
+        if (v.maxTokens[n.place] < n.threshold)
+            return TemporalTruth::False;
+        return TemporalTruth::Unknown;
+    }
+
+    std::shared_ptr<const Node> derive(
+        const std::shared_ptr<const Node> &node, const TemporalValuation &v,
+        std::unordered_map<const Node *, std::shared_ptr<const Node>> &memo)
+    {
+        if (!node)
+            return unknownNode;
+        const auto found = memo.find(node.get());
+        if (found != memo.end())
+            return found->second;
+        std::shared_ptr<const Node> result;
+        switch (node->op) {
+        case Node::Op::Atom:
+            result = constant(atomTruth(*node, v));
+            break;
+        case Node::Op::Const:
+            result = node;
+            break;
+        case Node::Op::Not:
+            result = makeNot(derive(node->left, v, memo));
+            break;
+        case Node::Op::And:
+            result = makeAnd(derive(node->left, v, memo), derive(node->right, v, memo));
+            break;
+        case Node::Op::Or:
+            result = makeOr(derive(node->left, v, memo), derive(node->right, v, memo));
+            break;
+        case Node::Op::Always:
+            result = makeAnd(derive(node->left, v, memo), makeAlways(node->left));
+            break;
+        case Node::Op::Eventually:
+            result = makeOr(derive(node->left, v, memo), makeEventually(node->left));
+            break;
+        case Node::Op::Next:
+            result = node->left ? node->left : unknownNode;
+            break;
+        case Node::Op::Until:
+            result = makeOr(derive(node->right, v, memo),
+                            makeAnd(derive(node->left, v, memo), makeUntil(node->left, node->right)));
+            break;
+        }
+        memo.emplace(node.get(), result);
+        return result;
+    }
+
+    TemporalTruth openTruth(const std::shared_ptr<const Node> &node) const
+    {
+        if (!node || node->op != Node::Op::Const)
+            return TemporalTruth::Unknown;
+        if (node->truth == TemporalTruth::True)
+            return TemporalTruth::True;
+        if (node->truth == TemporalTruth::False)
+            return TemporalTruth::False;
+        return TemporalTruth::Unknown;
+    }
+
+    TemporalTruth evalEnd(const std::shared_ptr<const Node> &node) const
+    {
+        if (!node)
+            return TemporalTruth::Unknown;
+        switch (node->op) {
+        case Node::Op::Atom:
+            return TemporalTruth::False;
+        case Node::Op::Const:
+            return node->truth;
+        case Node::Op::Not:
+            return evalNot(evalEnd(node->left));
+        case Node::Op::And:
+            return evalAnd(evalEnd(node->left), evalEnd(node->right));
+        case Node::Op::Or:
+            return evalOr(evalEnd(node->left), evalEnd(node->right));
+        case Node::Op::Always:
+            return TemporalTruth::True;  // an empty suffix satisfies G vacuously
+        case Node::Op::Eventually:
+            return TemporalTruth::False;
+        case Node::Op::Next:
+            return TemporalTruth::False;  // X at the last position is false
+        case Node::Op::Until:
+            return TemporalTruth::False;  // no future witness remains
+        }
+        return TemporalTruth::Unknown;
+    }
+
+    bool same(const std::shared_ptr<const Node> &a, const std::shared_ptr<const Node> &b) const
+    {
+        if (a.get() == b.get())
+            return true;
+        if (!a || !b)
+            return false;
+        if (a->op != b->op || a->place != b->place || a->threshold != b->threshold
+            || a->truth != b->truth)
+            return false;
+        return same(a->left, b->left) && same(a->right, b->right);
+    }
+
+    int precedence(Node::Op op) const
+    {
+        switch (op) {
+        case Node::Op::Or:         return 2;
+        case Node::Op::And:        return 3;
+        case Node::Op::Until:      return 4;
+        case Node::Op::Not:
+        case Node::Op::Always:
+        case Node::Op::Eventually:
+        case Node::Op::Next:       return 5;
+        case Node::Op::Atom:
+        case Node::Op::Const:      return 6;
+        }
+        return 0;
+    }
+
+    bool rightAssoc(Node::Op op) const { return op == Node::Op::Until; }
+
+    void print(const Net &net, const std::shared_ptr<const Node> &node, int parentPrec,
+               bool parentRightAssoc, bool rightChild, std::string &out) const
+    {
+        if (!node) {
+            out += "UNKNOWN";
+            return;
+        }
+        const int prec = precedence(node->op);
+        bool paren = prec < parentPrec;
+        if (!paren && prec == parentPrec && parentPrec != 0) {
+            if (parentRightAssoc)
+                paren = !rightChild;
+            else
+                paren = rightChild;
+        }
+        if (paren)
+            out += '(';
+        switch (node->op) {
+        case Node::Op::Atom:
+            out += net.places[node->place].id;
+            if (node->threshold != 1)
+                out += " >= " + std::to_string(node->threshold);
+            break;
+        case Node::Op::Const:
+            out += node->truth == TemporalTruth::True
+                       ? "TRUE"
+                       : (node->truth == TemporalTruth::False ? "FALSE" : "UNKNOWN");
+            break;
+        case Node::Op::Not:
+            out += "NOT ";
+            print(net, node->left, prec, true, true, out);
+            break;
+        case Node::Op::Always:
+            out += "G ";
+            print(net, node->left, prec, true, true, out);
+            break;
+        case Node::Op::Eventually:
+            out += "F ";
+            print(net, node->left, prec, true, true, out);
+            break;
+        case Node::Op::Next:
+            out += "X ";
+            print(net, node->left, prec, true, true, out);
+            break;
+        case Node::Op::And:
+        case Node::Op::Or:
+        case Node::Op::Until:
+            print(net, node->left, prec, rightAssoc(node->op), false, out);
+            out += node->op == Node::Op::And ? " AND " : (node->op == Node::Op::Or ? " OR " : " U ");
+            print(net, node->right, prec, rightAssoc(node->op), true, out);
+            break;
+        }
+        if (paren)
+            out += ')';
+    }
+};
+
+TemporalResidual::TemporalResidual() = default;
+
+TemporalResidual::TemporalResidual(const TemporalFormula &formula)
+{
+    if (formula.nodes.empty() || formula.root >= formula.nodes.size())
+        return;
+    pool_ = std::make_shared<Pool>();
+    std::vector<std::shared_ptr<const Node>> memo(formula.nodes.size());
+    root_ = pool_->importNode(formula, formula.root, memo);
+    if (root_)
+        nodeLimit_ = std::min(kResidualHardCap,
+                              std::max(kResidualNodeCap, root_->treeSize * 2));
+}
+
+TemporalResidual::TemporalResidual(const TemporalResidual &other) = default;
+TemporalResidual &TemporalResidual::operator=(const TemporalResidual &other) = default;
+TemporalResidual::TemporalResidual(TemporalResidual &&other) noexcept = default;
+TemporalResidual &TemporalResidual::operator=(TemporalResidual &&other) noexcept = default;
+TemporalResidual::~TemporalResidual() = default;
+
+bool TemporalResidual::valid() const
+{
+    return pool_ != nullptr && root_ != nullptr;
+}
+
+TemporalTruth TemporalResidual::observe(const TemporalValuation &valuation)
+{
+    if (!valid() || capped_)
+        return TemporalTruth::Unknown;
+    std::unordered_map<const Node *, std::shared_ptr<const Node>> memo;
+    std::shared_ptr<const Node> next = pool_->derive(root_, valuation, memo);
+    if (!next || next->treeSize > nodeLimit_) {
+        capped_ = true;
+        root_ = pool_->constant(TemporalTruth::Unknown);
+        return TemporalTruth::Unknown;
+    }
+    root_ = std::move(next);
+    return pool_->openTruth(root_);
+}
+
+TemporalTruth TemporalResidual::atEnd() const
+{
+    if (!valid())
+        return TemporalTruth::Unknown;
+    return pool_->evalEnd(root_);
+}
+
+std::uint64_t TemporalResidual::key() const
+{
+    if (!root_)
+        return 0;
+    return root_->hash;
+}
+
+std::string TemporalResidual::text(const Net &net) const
+{
+    if (!root_)
+        return "UNKNOWN";
+    std::string out;
+    pool_->print(net, root_, 0, false, false, out);
+    return out;
+}
+
+bool TemporalResidual::operator==(const TemporalResidual &other) const
+{
+    if (root_.get() == other.root_.get())
+        return true;
+    if (!pool_ || !other.pool_)
+        return root_.get() == other.root_.get();
+    if (root_ && other.root_ && root_->hash != other.root_->hash)
+        return false;
+    return pool_->same(root_, other.root_);
 }
 
 }  // namespace pn

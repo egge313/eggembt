@@ -457,6 +457,258 @@ struct TstTemporal {
                   TemporalTruth::False);
     }
 
+
+    void residualAgreesWithEvaluatorOverTraces()
+    {
+        const Net net = formulaNet({"p", "q", "r"});
+        const std::vector<std::string> formulas = {
+            "p", "NOT p", "p AND q", "p OR q", "p IMPLIES q",
+            "G p", "F p", "X p", "G NOT p", "F (p AND q)",
+            "p U q", "p U (q OR r)", "NOT (p U q)",
+            "G (p IMPLIES q)", "G (p IMPLIES X q)", "G (p IMPLIES F q)",
+            "F (G p)", "G (F p)", "(p U q) U r", "p U (q U r)",
+            "G (p OR F q)", "F (p AND X q)", "p >= 2",
+        };
+        auto truthVal = [](int a, int b, int c) {
+            TemporalValuation v;
+            const auto set = [&](int mode) {
+                if (mode == 0) {
+                    v.minTokens.push_back(0);
+                    v.maxTokens.push_back(0);
+                } else if (mode == 1) {
+                    v.minTokens.push_back(1);
+                    v.maxTokens.push_back(1);
+                } else if (mode == 2) {
+                    v.minTokens.push_back(2);
+                    v.maxTokens.push_back(2);
+                } else if (mode == 3) {
+                    v.minTokens.push_back(0);
+                    v.maxTokens.push_back(1);
+                } else {
+                    v.minTokens.push_back(1);
+                    v.maxTokens.push_back(2);
+                }
+            };
+            set(a);
+            set(b);
+            set(c);
+            v.empty = false;
+            return v;
+        };
+        std::vector<TemporalValuation> alphabet;
+        for (int a = 0; a < 5; ++a)
+            for (int b = 0; b < 3; ++b)
+                for (int c = 0; c < 3; ++c)
+                    alphabet.push_back(truthVal(a, b, c));
+        TemporalValuation empty;
+        alphabet.push_back(empty);
+
+        std::uint64_t state = 0x9e3779b97f4a7c15ull;
+        const auto next = [&]() {
+            state = state * 6364136223846793005ull + 1442695040888963407ull;
+            return state >> 33;
+        };
+        for (const std::string &text : formulas) {
+            TemporalFormula formula;
+            std::string canon;
+            std::string error;
+            const bool parsed = parseTemporalFormula(net, text, formula, canon, error);
+            T_VERIFY2(parsed, (text + ": " + error).c_str());
+            if (!parsed)
+                continue;
+            TemporalResidual initial(formula);
+            T_VERIFY(initial.valid());
+            for (int round = 0; round < 60; ++round) {
+                const std::size_t len = 1 + static_cast<std::size_t>(next() % 6);
+                TemporalResidual res(formula);
+                TemporalResidual twin(formula);
+                std::vector<TemporalValuation> trace;
+                for (std::size_t i = 0; i < len; ++i) {
+                    const TemporalValuation &v = alphabet[next() % alphabet.size()];
+                    trace.push_back(v);
+                    const TemporalTruth got = res.observe(v);
+                    const TemporalTruth twinTruth = twin.observe(v);
+                    const TemporalTruth wantOpen = evaluateTemporal(formula, trace, 0, false);
+                    if (got != wantOpen) {
+                        const std::string msg = text + ": observe disagreed at step "
+                                                + std::to_string(i);
+                        minitest::fail(__FILE__, __LINE__, msg.c_str(), "");
+                    }
+                    T_COMPARE(twinTruth, got);
+                    T_VERIFY(res == twin);
+                    T_COMPARE(res.key(), twin.key());
+                    T_COMPARE(res.text(net), twin.text(net));
+                    T_COMPARE(res.atEnd(), evaluateTemporal(formula, trace, 0, true));
+                }
+            }
+        }
+    }
+
+    void residualDecidesOpenPrefixesAndEnd()
+    {
+        const Net net = formulaNet({"p", "q"});
+        const auto make = [&](const std::string &text) {
+            TemporalFormula formula;
+            std::string canon;
+            std::string error;
+            const bool ok = parseTemporalFormula(net, text, formula, canon, error);
+            T_VERIFY2(ok, (text + ": " + error).c_str());
+            return TemporalResidual(formula);
+        };
+        const TemporalValuation neither = val({0, 0});
+        const TemporalValuation pOnly = val({1, 0});
+        const TemporalValuation qOnly = val({0, 1});
+        const TemporalValuation both = val({1, 1});
+        const TemporalValuation qMaybe = range({0, 0}, {0, 1});
+
+        {
+            TemporalResidual res = make("F q");
+            const std::uint64_t startKey = res.key();
+            T_COMPARE(res.text(net), std::string("F q"));
+            T_COMPARE(res.observe(neither), TemporalTruth::Unknown);
+            T_COMPARE(res.atEnd(), TemporalTruth::False);
+            T_COMPARE(res.key(), startKey);  // a false position leaves F q owed
+            T_COMPARE(res.observe(both), TemporalTruth::True);
+            T_COMPARE(res.atEnd(), TemporalTruth::True);
+            T_COMPARE(res.text(net), std::string("TRUE"));
+            T_VERIFY(res.key() != startKey);
+        }
+        {
+            TemporalResidual res = make("G p");
+            T_COMPARE(res.observe(pOnly), TemporalTruth::Unknown);
+            T_COMPARE(res.atEnd(), TemporalTruth::True);
+            T_COMPARE(res.text(net), std::string("G p"));
+            T_COMPARE(res.observe(neither), TemporalTruth::False);
+            T_COMPARE(res.atEnd(), TemporalTruth::False);
+            T_COMPARE(res.text(net), std::string("FALSE"));
+        }
+        {
+            TemporalResidual res = make("X q");
+            T_COMPARE(res.observe(pOnly), TemporalTruth::Unknown);
+            T_COMPARE(res.atEnd(), TemporalTruth::False);
+            T_COMPARE(res.text(net), std::string("q"));
+            T_COMPARE(res.observe(qOnly), TemporalTruth::True);
+            T_COMPARE(res.atEnd(), TemporalTruth::True);
+        }
+        {
+            TemporalResidual res = make("p U q");
+            T_COMPARE(res.observe(pOnly), TemporalTruth::Unknown);
+            T_COMPARE(res.atEnd(), TemporalTruth::False);
+            T_COMPARE(res.observe(qOnly), TemporalTruth::True);
+
+            TemporalResidual broke = make("p U q");
+            T_COMPARE(broke.observe(pOnly), TemporalTruth::Unknown);
+            T_COMPARE(broke.observe(neither), TemporalTruth::False);
+            T_COMPARE(broke.atEnd(), TemporalTruth::False);
+        }
+        {
+            TemporalResidual res = make("G (p IMPLIES X q)");
+            T_COMPARE(res.observe(pOnly), TemporalTruth::Unknown);
+            T_COMPARE(res.observe(neither), TemporalTruth::False);
+            T_COMPARE(res.atEnd(), TemporalTruth::False);
+        }
+        {
+            TemporalResidual res = make("q");
+            T_COMPARE(res.observe(qMaybe), TemporalTruth::Unknown);
+            T_COMPARE(res.atEnd(), TemporalTruth::Unknown);
+            T_COMPARE(res.text(net), std::string("UNKNOWN"));
+            T_VERIFY(!res.capped());
+        }
+    }
+
+    void residualKeysAreCanonicalAndIndependentOfSyntax()
+    {
+        const Net net = formulaNet({"p", "q"});
+        const auto make = [&](const std::string &text) {
+            TemporalFormula formula;
+            std::string canon;
+            std::string error;
+            const bool ok = parseTemporalFormula(net, text, formula, canon, error);
+            T_VERIFY2(ok, (text + ": " + error).c_str());
+            return TemporalResidual(formula);
+        };
+        const TemporalValuation neither = val({0, 0});
+        const TemporalValuation both = val({1, 1});
+
+        TemporalResidual a = make("p OR q");
+        TemporalResidual b = make("q OR p");
+        T_VERIFY(a == b);
+        T_COMPARE(a.key(), b.key());
+        T_COMPARE(a.text(net), b.text(net));
+
+        TemporalResidual c = make("p IMPLIES q");
+        TemporalResidual d = make("NOT p OR q");
+        T_VERIFY(c == d);
+        T_COMPARE(c.key(), d.key());
+        T_COMPARE(c.text(net), d.text(net));
+        T_COMPARE(c.observe(both), TemporalTruth::True);
+        T_COMPARE(d.observe(both), TemporalTruth::True);
+        T_VERIFY(c == d);
+
+        TemporalResidual e = make("F (p OR q)");
+        TemporalResidual f = make("F (q OR p)");
+        T_VERIFY(e == f);
+        T_COMPARE(e.key(), f.key());
+        T_COMPARE(e.observe(neither), TemporalTruth::Unknown);
+        T_COMPARE(f.observe(neither), TemporalTruth::Unknown);
+        T_VERIFY(e == f);
+        T_COMPARE(e.key(), f.key());
+        T_COMPARE(e.observe(both), TemporalTruth::True);
+        T_COMPARE(f.observe(both), TemporalTruth::True);
+        T_VERIFY(e == f);
+        T_COMPARE(e.text(net), std::string("TRUE"));
+    }
+
+    void residualCapsGrowthConservatively()
+    {
+        {
+            NetBuilder b("large-residual");
+            std::vector<PlaceIndex> places;
+            for (int i = 0; i < 260; ++i)
+                places.push_back(b.place("p" + std::to_string(i)));
+            const Net net = b.build();
+            std::string text = "X (p0";
+            for (int i = 1; i < 260; ++i)
+                text += " AND p" + std::to_string(i);
+            text += ")";
+            TemporalFormula formula;
+            std::string canon;
+            std::string error;
+            const bool ok = parseTemporalFormula(net, text, formula, canon, error);
+            T_VERIFY2(ok, error.c_str());
+            TemporalValuation all;
+            all.minTokens.assign(260, 1);
+            all.maxTokens.assign(260, 1);
+            all.empty = false;
+            TemporalResidual res(formula);
+            T_VERIFY(!res.capped());
+            T_COMPARE(res.observe(all), TemporalTruth::Unknown);  // the X shifts the big AND
+            T_VERIFY(!res.capped());  // the initial formula size raises the cap
+            T_COMPARE(res.observe(all), TemporalTruth::True);
+            T_VERIFY(!res.capped());
+        }
+        {
+            const Net net = formulaNet({"p", "q"});
+            std::string text = "p U q";
+            for (int i = 1; i < 25; ++i)
+                text = "(" + text + ") U q";
+            TemporalFormula formula;
+            std::string canon;
+            std::string error;
+            const bool ok = parseTemporalFormula(net, text, formula, canon, error);
+            T_VERIFY2(ok, error.c_str());
+            TemporalResidual res(formula);
+            T_VERIFY(!res.capped());
+            const TemporalValuation pOnly = val({1, 0});
+            T_COMPARE(res.observe(pOnly), TemporalTruth::Unknown);
+            T_VERIFY(res.capped());
+            T_COMPARE(res.text(net), std::string("UNKNOWN"));
+            T_COMPARE(res.atEnd(), TemporalTruth::Unknown);
+            T_COMPARE(res.observe(pOnly), TemporalTruth::Unknown);
+            T_COMPARE(res.atEnd(), TemporalTruth::Unknown);
+        }
+    }
+
     void monitorLatchesVerdictsAtTheCreditedStep()
     {
         const Net net = monitorNet({
@@ -739,6 +991,10 @@ int main()
     T_RUN(TstTemporal, rejectsMalformedFormulas);
     T_RUN(TstTemporal, evaluatesBooleanAndTemporalOperators);
     T_RUN(TstTemporal, evaluatesThreeValuedBeliefs);
+    T_RUN(TstTemporal, residualAgreesWithEvaluatorOverTraces);
+    T_RUN(TstTemporal, residualDecidesOpenPrefixesAndEnd);
+    T_RUN(TstTemporal, residualKeysAreCanonicalAndIndependentOfSyntax);
+    T_RUN(TstTemporal, residualCapsGrowthConservatively);
     T_RUN(TstTemporal, monitorLatchesVerdictsAtTheCreditedStep);
     T_RUN(TstTemporal, monitorDecidesForbidAndFinishesUnresolvedAtEnd);
     T_RUN(TstTemporal, sessionViolationOnRequireEndsPropertyViolated);

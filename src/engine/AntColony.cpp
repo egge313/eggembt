@@ -10,6 +10,27 @@ AntColony::AntColony(ReachabilityGraph &rg, const CoverageDb &db, AntConfig conf
 {
     cfg_.backpropDepth = std::max(cfg_.backpropDepth, kMinBackpropDepth);
 
+    // DeepSeek V4.1 Flash (T19, v0.3.8): parse the model's temporal
+    // properties once. A formula the loader would have refused simply has no
+    // residual here; the loaders reject invalid formulas before a Session.
+    if (cfg_.temporalMonitor) {
+        for (const TemporalProperty &p : rg_.net().properties) {
+            TemporalFormula formula;
+            std::string canonical;
+            std::string error;
+            if (!parseTemporalFormula(rg_.net(), p.formula, formula, canonical, error))
+                continue;
+            TemporalResidual initial(formula);
+            if (!initial.valid())
+                continue;
+            TemporalPropertyResidual watch;
+            watch.name = p.name;
+            watch.kind = p.kind;
+            watch.initial = std::move(initial);
+            temporalProps_.push_back(std::move(watch));
+        }
+    }
+
     // CoPilot: allocate the channels now so an already explored graph gets
     // MMAS's optimistic tauMax start before the first walk.
     ensure();
@@ -830,7 +851,82 @@ void AntColony::runAnt(StateId start)
     double score = 0.0;
     bool ended = false;
     StateId cur = start;
-    for (std::size_t step = 0; step < cfg_.maxSteps; ++step) {
+
+    // DeepSeek V4.1 Flash (T19, v0.3.8): the ant's temporal monitor. It
+    // carries one residual per property, advances each residual with the
+    // exact marking of every visited graph state, and deposits only definite
+    // verdicts. A definite violation ends the ant like a catastrophe; a
+    // definite satisfaction continues the walk. A walk that runs out of
+    // steps leaves its pending residuals unfinished and deposits nothing.
+    struct AntTemporalState {
+        TemporalResidual residual;
+        TemporalStatus status = TemporalStatus::Pending;
+        bool capCounted = false;
+    };
+    std::vector<AntTemporalState> temporal;
+    if (!temporalProps_.empty()) {
+        temporal.reserve(temporalProps_.size());
+        for (const TemporalPropertyResidual &prop : temporalProps_)
+            temporal.push_back({prop.initial, TemporalStatus::Pending, false});
+    }
+    const double temporalOmega = adaptiveOmega();
+    const auto observeTemporal = [&](StateId s) -> bool {
+        if (temporal.empty())
+            return false;
+        TemporalValuation valuation;
+        const PlaceIndex places = static_cast<PlaceIndex>(rg_.net().places.size());
+        const TokenCount *tokens = rg_.tokens(s);
+        valuation.minTokens.assign(tokens, tokens + places);
+        valuation.maxTokens = valuation.minTokens;
+        valuation.empty = false;
+        bool violated = false;
+        for (std::size_t i = 0; i < temporal.size(); ++i) {
+            AntTemporalState &state = temporal[i];
+            if (state.status != TemporalStatus::Pending)
+                continue;
+            const TemporalTruth truth = state.residual.observe(valuation);
+            if (state.residual.capped() && !state.capCounted) {
+                state.capCounted = true;
+                ++stats_.temporalResidualCaps;
+            }
+            const TemporalPropertyResidual &prop = temporalProps_[i];
+            bool satisfied = false;
+            bool bad = false;
+            switch (prop.kind) {
+            case TemporalKind::Require:
+                satisfied = truth == TemporalTruth::True;
+                bad = truth == TemporalTruth::False;
+                break;
+            case TemporalKind::Forbid:
+                satisfied = truth == TemporalTruth::False;
+                bad = truth == TemporalTruth::True;
+                break;
+            case TemporalKind::Seek:
+                satisfied = truth == TemporalTruth::True;
+                break;
+            }
+            if (bad) {
+                state.status = TemporalStatus::Violated;
+                depositRepel(s, cfg_.depositCatastrophe * temporalOmega);
+                ++stats_.temporalViolated;
+                violated = true;
+            } else if (satisfied) {
+                state.status = TemporalStatus::Satisfied;
+                depositAttract(s, cfg_.depositTarget * temporalOmega);
+                ++stats_.temporalSatisfied;
+            }
+        }
+        return violated;
+    };
+
+    if (observeTemporal(start)) {
+        // A violation already at the start is a definite (if unavoidable)
+        // prediction; the ant does not need to walk on.
+        score -= 2.0;
+        iterationScore_ -= 2.0;
+        ended = true;
+    }
+    for (std::size_t step = 0; step < cfg_.maxSteps && !ended; ++step) {
         if (!rg_.isExpanded(cur)) {
             if (expansionsLeft_ == 0)
                 break;
@@ -861,6 +957,15 @@ void AntColony::runAnt(StateId start)
         // pheromone history (doku section 45).
         if (pheromoneEdge(chosen))
             trace.push(edgeStepHash(chosen));  // GLM-5.3-Flash: the arrival step
+        // DeepSeek V4.1 Flash (T19): a definite temporal verdict at this
+        // exact marking deposits with back-propagation before the ordinary
+        // arrival logic. A violation ends the ant; a satisfaction continues.
+        if (observeTemporal(cur)) {
+            score -= 2.0;
+            iterationScore_ -= 2.0;
+            ended = true;
+            break;
+        }
         double reward = 0.0;
         if (arrive(cur, &reward)) {
             score += reward;

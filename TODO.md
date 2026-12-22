@@ -79,13 +79,8 @@ transition as an error to begin with. Understandably, this would ruin
 the test run wall-clockwise, but this is a necessity to cover the
 semantical ground.
 
-T17. [New, former F2] Feature: We need to introduce temporal logic to
-the specification. A satisfied TL equation matches the bonus of a
-target. A failed TL equation matches the effect of an error. Report
-unfinished equations as well.
-
-T18. [New] Publication: Check the sanity of the changes proposed by
-Claude regarding tabu search. Possibly remove your own editing.
+T19. [New] Temporal logic and ACO: Implement Claude's suggestion "Ants
+as predictors". Cf. docs/temporal-logic-and-aco.md.
 
 ## A longterm tasks
 

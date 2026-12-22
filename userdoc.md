@@ -1138,6 +1138,31 @@ so a violation decided there overrides any earlier outcome. An unfinished
 formula is reported in the run notes and the temporal table but does not
 fail the run.
 
+**Ants as predictors.** When the colony is on and the temporal monitor is
+enabled (the default; `--no-ant-monitor` switches it off), every ant carries
+one residual formula per property along its virtual walk over the exact
+model markings (§7.1). A residual is what the formula still owes after the
+markings consumed so far; it is built by the derivative of the formula with
+constant and Boolean simplification, not by replaying the trace. The ant
+observes the start marking and every arrival. Only a definite verdict (True
+or False, not unknown) deposits anything: a satisfied `require`, `forbid`,
+or `seek` deposits the target amount of attract pheromone with
+back-propagation and the walk continues; a violated `require` or `forbid`
+deposits the catastrophe amount of repel pheromone with back-propagation,
+latches that property, ends that ant with the catastrophe score, and counts
+in `ant_temporal_violations`. A walk that runs out of steps leaves its
+residuals pending and deposits nothing: ants never apply the end-of-trace
+check, so a finite-prefix verdict that would need the end is not invented.
+Residual trees are capped (512 nodes, raised for a large initial formula up
+to the hard limit 16384); over the cap the residual becomes the conservative
+unknown and never deposits. The console guidance line adds
+`(temporal monitor: V violated, S satisfied)` when the model has properties
+and the monitor is on (with `, caps C` when a cap was hit); the campaign
+JSON always carries `ant_temporal_monitor`, `ant_temporal_violations`,
+`ant_temporal_satisfactions`, and `ant_temporal_caps`, and the pheromone
+dump carries `ant_temporal_monitor`. The residual is not yet a pheromone
+memory key; that is the next step of the suggestion.
+
 **Where to see it.** The run line shows `property_violated` in the outcome
 slot; the console report prints a **Temporal properties** table of counts
 and a **Temporal property reports** list of every non-satisfied verdict
@@ -1232,6 +1257,9 @@ What the ants find changes the landscape the next real run is steered by:
 - **milestones** deposit 1.5 × rank (§2.3), once per definitely credited
   step — a success on the way, not an end;
 - **catastrophes** repel, priced by the way in (§6.10);
+- **predicted property verdicts** deposit the same target or catastrophe
+  amount as a satisfied or violated temporal property when an ant meets a
+  definite verdict along its walk, with the same back-propagation (§6.13);
 - the **off-target region** is set to 1.0 on every edge into it (§5);
 - **back-propagation** marks the way *in* to any of these — at least the
   previous 5 nodes, fading by 0.7 per step of distance — so the approach to
@@ -1365,7 +1393,11 @@ population, candidate list, smoothing events, Scratch/Persistent knobs and
 local updates, Tabu tenure, penalty, penalties and aspirations, or
 look-ahead checks that apply), the campaign JSON carries `ant_algorithm` and
 the variant's knobs, and the pheromone dump carries `algorithm`, `tau_min`,
-the Scratch/Persistent knobs, and the Tabu knobs.
+the Scratch/Persistent knobs, the Tabu knobs, and `ant_temporal_monitor`.
+When the model declares temporal properties and the monitor is on, the
+colony line also ends with `(temporal monitor: V violated, S satisfied)`
+(and `, caps C` if a residual hit its growth cap); `--no-ant-monitor` leaves
+that monitor off for the ants-without-monitor control.
 
 The measurement is the reason the variants stay opt-in. On the 1000-state
 fork benchmark behind §7.4 classic, MMAS, PACS, and GACS produce exactly
@@ -1737,7 +1769,7 @@ install it — prerequisites, `cmake --install`, platform notes, troubleshooting
 ### 8.1 The commands
 
 ```
-eggembt v0.3.7 - model-based testing with Petri-net specifications
+eggembt v0.3.8 - model-based testing with Petri-net specifications
 
 Usage: eggembt <command> [options]
 
@@ -1949,6 +1981,7 @@ Guidance (the ant colony, §7):
 | option | default | meaning |
 |--------|---------|---------|
 | `--no-ants` | off | switch the colony off |
+| `--no-ant-monitor` | off | let the ants ignore temporal properties; the default carries the residuals and deposits definite predictions (§6.13) |
 | `--ant-seed N` | 1 | seed of the colony's walks |
 | `--ant-algorithm A` | classic | `classic` \| `mmas` \| `pacs` \| `gacs` \| `scratch` \| `persistent` \| `tabu`; MMAS starts the attractive channel at `tauMax` and keeps it above the floor, PACS adds a population of elite walks, GACS adds a candidate list, adaptive deposits and stagnation smoothing, Scratch/Persistent use count-based novelty and a local update, Tabu adds a recent-edge memory and aspiration to input choices (§7.1) |
 | `--mmas-tau-min-ratio R` | 0.05 | the MMAS/GACS floor as a fraction of `tauMax`, 0–1 (§7.1) |
@@ -2890,6 +2923,9 @@ Time  campaign 25.5 ms, mean run 25.4 ms (longest 25.4 ms), 313.7 events/s
   `channels: good and bad`, `good only (--merge-good-only)` or
   `bad only (--merge-bad-only)` (§7.3, §8.9). With the T-suffix, carry-over
   and merge switches on, the `--json` report carries them too (§10.2).
+  With temporal properties and the ant monitor on, the colony line ends with
+  `(temporal monitor: V violated, S satisfied)` and `, caps C` when a
+  residual hit its growth cap (§6.13).
 - **Rare transitions** — when the model marks any, a `rare:` line follows
   the other guidance lines: how many there are, how many have been seen, how
   many attempts the dwells have used, and whether `--hunt-rare` is on. It is
@@ -2934,7 +2970,9 @@ Time  campaign 25.5 ms, mean run 25.4 ms (longest 25.4 ms), 313.7 events/s
 `gacs_stagnation`, `gacs_smoothing`, `lookahead`, `xi`, `a0`, `q0`, `kappa`,
 `eta`, `tabu_tenure`, `tabu_penalty`, `population_replacements`,
 `smoothing_events`, `lookahead_checks`, `local_updates`, `tabu_penalties`,
-`tabu_aspirations`, `new_markings`, `max_markings`,
+`tabu_aspirations`, `ant_temporal_monitor`, `ant_temporal_violations`,
+`ant_temporal_satisfactions`, `ant_temporal_caps`, `new_markings`,
+`max_markings`,
 `catastrophe_time_pricing`, `coverage_threshold`, `deadlock_policy`,
 `livelock_policy`, `satisfied_target_policy`, `dump_on_deviation`, `dump_on_quiescence`,
 `dump_on_livelock`, `tsuffix`, `unexplored_attraction`, `restored_pheromones`,
@@ -2971,8 +3009,11 @@ keeps its `outcome` (normally `completed`) (§8.5). `new_markings` and
 `tabu_tenure`, `tabu_penalty`, and `lookahead` keys name the rule and its
 knobs (§7.1), and `population_replacements`, `smoothing_events`,
 `lookahead_checks`, `local_updates`, `tabu_penalties`, and
-`tabu_aspirations` say how often the chosen mechanism actually ran. The
-`time` object carries `wall_ms`, `mean_run_ms`, `events_per_s`, and
+`tabu_aspirations` say how often the chosen mechanism actually ran.
+`ant_temporal_monitor` is the boolean switch of the ants' temporal predictor
+and `ant_temporal_violations`, `ant_temporal_satisfactions`, and
+`ant_temporal_caps` count its definite verdicts and residual caps (§6.13).
+The `time` object carries `wall_ms`, `mean_run_ms`, `events_per_s`, and
 `cpu_ms`, the process's user plus system CPU time (§14.3). `hunt_rare` is
 the boolean campaign switch and
 `rare_transitions` is always present (possibly empty), one object per marked
@@ -3179,7 +3220,8 @@ with the key in full (§7.2), empty when the layer is off. Names replace ids on
 purpose: edge ids only mean something inside the session that made them.
 `algorithm` and `tau_min` name the trail rule; `tau_min` is 0 under the
 classic rule and the MMAS floor otherwise (§7.1). The dump also carries the
-Scratch/Persistent knobs and `tabu_tenure` and `tabu_penalty`.
+Scratch/Persistent knobs, `tabu_tenure` and `tabu_penalty`, and
+`ant_temporal_monitor` (§6.13).
 
 `report` rebuilds the colony from the log, which records steps but not its
 settings — so give it the campaign's `--tsuffix N`, or the pair store comes out
@@ -3435,6 +3477,7 @@ any time; a campaign-log entry cannot, because the diary also carries
 | **prelude / interlude** | a transition marked as setup before the actual work / as a passage inside it; it still covers, but it teaches no pheromone and does not price a catastrophe's way in (§2.3, §13.7) |
 | **crash prediction** | a nondeterministic SUT crash declared in the model with its probable class; the campaign reproduces it until it is certain (§6.11) |
 | **temporal property** | a finite-trace LTL formula over places with kind `require`, `forbid`, or `seek`; a satisfied property is a target bonus, a violated obligation ends the run `property_violated`, and an undecided formula is reported `unfinished` (§6.13) |
+| **temporal residual** | what a temporal formula still owes after the markings observed so far; each ant carries one per property and deposits only definite verdicts (§6.13) |
 | **fixed claim** | the model's `"fixed"` annotation that a known bug at a transition is repaired, optionally with bug-tracker references; metadata, not a target (§2.3) |
 | **fixed disproved** | a spontaneous crash attributed to a transition whose `"fixed"` claim it refutes; reported per run and per report (§6.7) |
 | **crash/fixed swap** | a transition that had `"crash"` in OLD and `"fixed"` in NEW (or the reverse); `diff` reports it and `--reuse-log` refuses the merge (§8.9, §13.6) |

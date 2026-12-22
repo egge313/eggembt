@@ -32,6 +32,7 @@
 #include "model/Net.h"
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -105,5 +106,54 @@ bool parseTemporalFormula(const Net &net, const std::string &text, TemporalFormu
 TemporalTruth evaluateTemporal(const TemporalFormula &formula,
                                const std::vector<TemporalValuation> &trace,
                                std::size_t pos, bool atEnd);
+
+// DeepSeek V4.1 Flash (T19, v0.3.8): the residual formula monitor. A
+// residual is what a formula still owes after the positions consumed so far:
+// the derivative of the formula under the observed valuations, reduced to a
+// canonical formula (a formula, not a replay of the trace). Each call to
+// observe() consumes one position and returns the definite truth on the open
+// prefix; atEnd() evaluates the residual on the empty suffix (LTLf). A
+// constant True or False residual is a definite verdict, and Unknown or any
+// non-constant residual stays pending. Residual trees are capped so nested
+// formulas cannot grow without bound; over the cap, the residual becomes the
+// conservative Unknown and never reports an invented verdict.
+class TemporalResidual {
+public:
+    TemporalResidual();
+    explicit TemporalResidual(const TemporalFormula &formula);
+    TemporalResidual(const TemporalResidual &other);
+    TemporalResidual &operator=(const TemporalResidual &other);
+    TemporalResidual(TemporalResidual &&other) noexcept;
+    TemporalResidual &operator=(TemporalResidual &&other) noexcept;
+    ~TemporalResidual();
+
+    bool valid() const;
+    bool capped() const { return capped_; }
+
+    // Consumes one trace position and returns the definite truth of the
+    // original formula over the prefix seen so far. Unknown means pending.
+    TemporalTruth observe(const TemporalValuation &valuation);
+
+    // The LTLf truth if the trace ends after the consumed positions.
+    TemporalTruth atEnd() const;
+
+    // A deterministic structural fingerprint of what is still owed. Item 1 of
+    // the temporal-ACO suggestion can later key product channels on it.
+    std::uint64_t key() const;
+
+    // The residual as a canonical formula text (for diagnostics and tests).
+    std::string text(const Net &net) const;
+
+    bool operator==(const TemporalResidual &other) const;
+    bool operator!=(const TemporalResidual &other) const { return !(*this == other); }
+
+private:
+    struct Node;
+    struct Pool;
+    std::shared_ptr<Pool> pool_;
+    std::shared_ptr<const Node> root_;
+    bool capped_ = false;
+    std::size_t nodeLimit_ = 512;
+};
 
 }  // namespace pn
