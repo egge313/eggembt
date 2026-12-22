@@ -293,6 +293,20 @@ std::string toJsonModel(const Net &net)
         root.set("strategy", std::move(strategy));
     }
 
+    // DeepSeek V4.1 Flash: temporal properties survive a write/reload (v0.3.7,
+    // TODO.md item T17); the stored formula is already the canonical form.
+    if (!net.properties.empty()) {
+        JsonValue properties = JsonValue::array();
+        for (const TemporalProperty &p : net.properties) {
+            JsonValue o = JsonValue::object();
+            o.set("name", JsonValue::string(p.name));
+            o.set("kind", JsonValue::string(toString(p.kind)));
+            o.set("formula", JsonValue::string(p.formula));
+            properties.push(std::move(o));
+        }
+        root.set("properties", std::move(properties));
+    }
+
     std::string out;
     prettyTo(root, out, 0);
     out += '\n';

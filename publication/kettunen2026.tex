@@ -80,12 +80,14 @@
 
 \title{\textbf{Ant Colony Optimization for Coverage in Model-Based Testing}}
 \author{Esa Kettunen \\
-        The \texttt{eggembt} Project \\
-        Version v0.3.6 \\
-        \texttt{esa.kettunen@gmx.com}
+        Egge Collective \\
+        Hausjärvi, Finland \\
+        \texttt{esa.kettunen@gmx.com} \\
+        \ \\
+                Version v0.3.7
        }
   
-\date{Draft of 20 December 2026}
+\date{Draft of 21 December 2026}
 
 \begin{document}
 
@@ -95,32 +97,35 @@
 
 We give a mathematical account of the modelling language and
 exploration heuristic used by Egge's Model-Based Tester
-(abbr.~\texttt{eggembt}), a Petri net based tool
-optimized for model coverage.  We define the class of nets the tool
-accepts (basically places with bounds, weighted arcs, inhibitor arcs),
-augmented with types and labels for transitions, several named initial
-markings, as well as target and error markings with exact, covering,
-and incomplete match modes, milestones, rare transitions, crash
-predictions, fixed claims, and the per-element change declarations of
-a new specification version. We also define the lazy reachability
-graph---the state space of the net---which the tool builds during
-testing, the coverage and target machinery that turns the graph into a
-testing plan, and the ant-colony optimization (ACO) that steers the
-plan.  The heuristic is a randomised search over walks of the graph,
-not a single stochastic process ``on the graph'' in the loose sense:
-its probability model is stated explicitly below, and the object that
-carries the randomness is the ant colony's pheromone field together with the walk
-it modulates.  The field has two learned channels, one static
-\emph{off-target} channel, novelty weighting, back-propagating
-deposits, evaporation, and an optional finer store indexed by a
-marking together with a hash of the recent trace (a \emph{T-suffix}).
-In another section we relates the suggester's score to the colony.  The
+(abbr.~\texttt{eggembt}), a Petri net based tool, which can be best
+characterised as performing swarm-guided, crash-tolerant exploratory
+testing. The tool is optimised to pursue model coverage.  We define
+the class of nets the tool accepts (basically places with bounds,
+weighted arcs, inhibitor arcs), augmented with types and labels for
+transitions, several named initial markings, as well as target and
+error markings with exact, covering, and incomplete match modes,
+milestones, rare transitions, crash predictions, fixed claims, and the
+per-element change declarations of a new specification version. We
+also define the lazy reachability graph---the state space of the
+net---which the tool builds during testing, the coverage and target
+machinery that turns the graph into a testing plan, and the ant-colony
+optimization (ACO) that steers the plan.  The heuristic is a
+randomised search over walks of the graph, not a single stochastic
+process ``on the graph'' in the loose sense: its probability model is
+stated explicitly below, and the object that carries the randomness is
+the ACO pheromone field together with the walk it modulates.  The
+field has two learned channels, one static \emph{off-target} channel,
+novelty weighting, back-propagating deposits, evaporation, and an
+optional finer store indexed by a marking together with a hash of the
+recent trace (a \emph{T-suffix}).  In another section we relate the
+suggester's, i.e.~the test event selector's, score to the colony.  The
 definitions are complemented by pseudo-code for graph generation, ant
 movement, pheromone updates, and event selection.  Every definition is
 taken from the implementation, not invented for the paper; the default
 parameters quoted here are the ones in the current implementation.
 
-We describe our effort to find an improved ACO variant.
+We also describe our effort to find and further develop an improved ACO
+variant for this particular problem domain.
 
 The tool is intended as a proof of concept, but it also has some
 characteristics that show how model-based testing can be integrated into
@@ -496,6 +501,74 @@ currently occupy.  Second, deposits from real runs are anchored at definitely
 credited steps: a milestone or an error transition deposits only when the
 belief pins the step down.
 
+\subsection{Temporal properties}\label{sec:temporal}
+
+The temporal layer is a finite-trace linear temporal logic over the model's
+places.  A model declares a root-level \texttt{properties} array; each entry
+has a unique \texttt{name}, a \texttt{kind}, and a \texttt{formula}:
+\begin{verbatim}
+"properties": [{"name": "safe", "kind": "require", "formula": "G NOT q"},
+               {"name": "goal", "kind": "seek", "formula": "F s1"}]
+\end{verbatim}
+
+An atom is a place id $p$, true when the place holds at least one token, or
+$p \ge n$ for a whole-number threshold $n\ge1$.  The connectives are
+\texttt{NOT} (\texttt{!}), \texttt{AND} (\texttt{\&\&}), \texttt{OR}
+(\texttt{||}), and \texttt{IMPLIES} (\texttt{->}); the temporal operators are
+\texttt{G} (\texttt{ALWAYS}), \texttt{F} (\texttt{EVENTUALLY}), \texttt{X}
+(\texttt{NEXT}), and \texttt{U} (\texttt{UNTIL}).  Precedence, lowest first,
+is implication (right-associative), disjunction, conjunction, until
+(right-associative), the unary operators \texttt{NOT}, \texttt{G},
+\texttt{F}, and \texttt{X}, and atoms.  A real place id wins over an operator
+word of the same spelling.  The loader stores a canonical form: uppercase
+Boolean words, the short temporal operators, minimal parentheses, and $p$ for
+$p\ge1$; an operator whose word collides with a place id takes its alternate
+spelling.
+
+The formula is evaluated on the finite trace from the start of the run.  The
+marking is not observed directly, so the valuation at a trace position uses
+the belief set of Section~\ref{sec:belief}: an atom is true when it holds in
+every possible marking, false when it holds in none, and unknown otherwise.
+While the run is open, an unresolved future is unknown; at the end of the
+finite trace, \texttt{X} is false at the last position and \texttt{G},
+\texttt{F}, and \texttt{U} take their finite-trace meanings.  A definite
+verdict latches at the credited step where it becomes certain.
+
+The \texttt{kind} states what a definite truth means:
+
+\begin{center}
+\small
+\begin{tabular}{@{}lccc@{}}
+\hline
+kind & definite true & definite false & still unresolved at end \\
+\hline
+\texttt{require} & satisfied & violated & unfinished \\
+\texttt{forbid} & violated & satisfied & unfinished \\
+\texttt{seek} & satisfied & unfinished & unfinished \\
+\hline
+\end{tabular}
+\end{center}
+
+A satisfied \texttt{require} or \texttt{seek} is the bonus of a target: the
+run continues, a note records the property, and, when the ants are on, the
+campaign deposits the target amount of attract pheromone on every believed
+state.  A violated \texttt{require} or \texttt{forbid} has the effect of an
+error: the run ends as \texttt{property\_violated}, its detail names the
+property and formula, and the campaign counts it as a fault (a fail verdict,
+failure exit code).  A \texttt{seek} property is never an error; an
+unresolved or false one at the end is reported as unfinished, as is an
+unresolved \texttt{require} or \texttt{forbid}.  The closed finite trace is
+checked once more after the final settle, so a property that becomes
+definitely violated there overrides an earlier outcome.
+
+Every run carries the verdicts in its JSON as \texttt{properties} entries
+\texttt{\{name, kind, formula, status, step\}}, with \texttt{status} one of
+\texttt{satisfied}, \texttt{violated}, \texttt{unfinished}, or
+\texttt{pending}; the campaign and replayed reports add the aggregate
+\texttt{temporal\_properties} and the console prints a \emph{Temporal
+properties} table.  The verdicts travel in the run log and the campaign log,
+so \texttt{report} rebuilds them after the model has run.
+
 \section{Reachability graph (state space), coverage, and targets}\label{sec:rg}
 
 \subsection{The full reachability graph}
@@ -821,13 +894,15 @@ The cap is $\Tau=10$ by default.  The channels are not persisted: edge
 identifiers belong to one session's graph, and the colony re-learns quickly
 from the coverage that the run log restores.
 
-The default colony is the \emph{classic} rule: only deposits raise $a$
+\subsection{The classic ACO rule and MMAS}\label{sec:mmas}
+
+The default colony is the \emph{classic} rule. It only deposits raise $a$
 and $r$.  The optional \emph{MMAS} rule
 (\texttt{-{}-ant-algorithm mmas}) applies the optimistic start and the
 bounds of the Max-Min Ant System \cite{stutzle2000maxmin} to the attractive
 channel: $a(e)=\Tau$ initially, and evaporation and saturation keep
 $\tau_{\min}\le a(e)\le\Tau$ with
-$\tau_{\min}=\rho_{\min}\Tau$, where $\rho_{\min}$ is
+$\tau_{\min}=\rho_{\min}\Tau$, where $\rho_{\min}$ can be set with
 \texttt{-{}-mmas-tau-min-ratio} (0.05 by default).  A saturated edge falls
 to $\tau_{\min}$ instead of zero.  The repellent channel keeps its
 $[0,\Tau]$ range, because zero is its meaning: no catastrophe was taught
@@ -845,7 +920,9 @@ $(0+0.1)^{\alpha}(0.01)^{\beta}$ at $\alpha=\beta=1$.  The two minima
 multiply; neither replaces the other.  Scratch and Persistent replace the
 $0.01$ novelty and do not use it.
 
-The optional \emph{PACS} rule (\texttt{-{}-ant-algorithm pacs}) adds a small
+\subsection{PACS}
+
+The optional \emph{PACS} rule (Parallel Ant Colony System, \texttt{-{}-ant-algorithm pacs}) adds a small
 population of elite walks.  A walk is scored by the rewards its arrivals
 earned: a still-sought target is worth 3, a fresh frontier 2, a
 catastrophe $-2$, and an expansion 1.  The best $P$ walks
@@ -864,7 +941,9 @@ points to defines its update over tours \cite{guntsch2002population}; a
 coverage run is not a tour, so the population here supplies an edge bonus
 rather than replacing the pheromone matrix.
 
-The optional \emph{GACS} rule (\texttt{-{}-ant-algorithm gacs}) follows
+\subsection{GACS}
+
+The optional \emph{GACS} rule (Globally Adaptive Ant Colony System, \texttt{-{}-ant-algorithm gacs}) follows
 \cite{wang2026gacs}.  It keeps the MMAS bounds and the elite population and
 adds the paper's three mechanisms.  At a branching marking the candidate
 list keeps the $K$ strongest input edges under the current weight
@@ -887,7 +966,10 @@ attractive channel is smoothed toward $\Tau$:
 candidate list prunes only the tester's input edges; the SUT's own moves
 are offered, not chosen.
 
-The optional \emph{Scratch} and \emph{Persistent} rules, selected by
+\subsection{Scratch and Persistent}
+
+The optional \emph{Scratch} and \emph{Persistent} rules
+\cite{dorigo2004aco}, selected by
 \texttt{-{}-ant-algorithm} with value \texttt{scratch} or
 \texttt{persistent}, follow the count-based novelty and local update
 suggested for this problem.  For an input edge they replace the saturating
@@ -922,26 +1004,92 @@ default $0.3$) the ant takes the heaviest candidate input edge; otherwise it
 samples proportionally as before.  A value of $q_0=0$ is pure sampling.
 Environment moves keep their own rule and do not consult $q_0$.
 
+\subsection{The soft tabu}\label{sec:softtabu}
+
 The optional \emph{Tabu} rule (\texttt{-{}-ant-algorithm tabu}) borrows the
 short-term memory and aspiration criterion of tabu search
 \cite{1240327}, not its local search.  A coverage campaign has no tour or
 candidate solution to perturb, so the transferable part is a within-walk
-anti-cycling memory.  Each ant keeps its own ring of the last
-$k_{\mathrm{tabu}}$ edge ids it traversed (the SUT's moves occupy slots in
-the ring but are never penalized); $k_{\mathrm{tabu}}$ is
-\texttt{-{}-tabu-tenure} (default $5$; $0$ disables the memory).
-When a candidate input edge $e$ is in that ring, its weight is multiplied by
-$\phi$ (\texttt{-{}-tabu-penalty}, default $0.15$, $0\le\phi\le1$):
-$\phi=1$ switches the penalty off, and $\phi=0$ makes a non-aspiring tabu
-edge a hard ban while leaving the proportional fallback when every candidate
-is banned.  An edge in the ring is excused by aspiration when it is itself
-uncovered, when its target is an unexpanded marking or a still-sought target,
-or when the target has an uncovered outgoing edge into a non-forbidden
-marking.  A forbidden target is never excused.  The penalty touches input
-edges only: environment moves keep their own weight, the SUT's moves cannot
-be forbidden, and the suggester never consults the ant's ring.  The soft
-factor is the default because a uniform penalty on an all-tabu pool would
-leave the relative probabilities unchanged rather than kill the ant.
+anti-cycling memory.  A walk is not a tour: to reach a frontier behind an
+already covered hub it may have to cross covered markings, and sometimes
+the same marking twice.  A classical tabu list, which forbids revisiting,
+would block exactly the routes the colony is meant to find.  The
+\emph{soft tabu} is the weakened form that fits a coverage walk: it does
+not forbid anything, but instead it lowers the weight of an input edge that the ant
+has taken very recently unless that edge is a way to something worth
+reaching.
+
+\paragraph{Definition.}
+Each ant keeps its own ring buffer $\mathcal{R}$ of the last
+$k_{\mathrm{tabu}}$ edge ids it traversed (the SUT's environment moves
+occupy slots in the ring but are never penalized); $k_{\mathrm{tabu}}$ is
+\texttt{-{}-tabu-tenure} (default $5$; $0$ disables the memory).  Let
+$\varphi\in[0,1]$ be the tabu factor (\texttt{-{}-tabu-penalty}, default
+$0.15$).  For an input edge $e\in E_C(s)$ the weight of
+Equation~\eqref{eq:weight} is replaced by
+\[
+  w'(e) \;=\;
+  \begin{cases}
+    w(e) & e\notin\mathcal{R}\ \text{or}\ \mathrm{aspires}(e),\\[2pt]
+    \varphi\,w(e) & e\in\mathcal{R}\ \text{and}\ \lnot\mathrm{aspires}(e),
+  \end{cases}
+\]
+where $\mathrm{aspires}(e)$ is the aspiration criterion: the marking $e$
+enters is not forbidden and either $e$ itself is uncovered, its target is
+unexpanded or a still-sought target, or its target has an uncovered
+outgoing edge into a non-forbidden marking.  A forbidden target is never
+excused.  Selection then proceeds as in Section~\ref{sec:choice}, with
+$w'$ in place of $w$.  The penalty touches input edges only: environment
+moves keep their own weight, the SUT's moves cannot be forbidden, and the
+suggester never consults the ring.
+
+The default is soft because a uniform penalty on an all-tabu pool would
+leave the relative probabilities unchanged rather than kill the ant.  A
+factor $\varphi=1$ switches the penalty off.  A factor $\varphi=0$ turns
+a non-aspiring remembered input edge into a hard ban; the existing
+uniform fallback when every candidate has zero weight remains, so even
+then the ant has a move.
+
+\paragraph{What it does and does not do.}
+The rule shortens loops inside one walk.  Without it, an ant at a
+two-marking cycle with equal weights may spend many of its 40 steps
+alternating between them and deposit nothing.  With it, the weight of a
+remembered edge is multiplied by $\varphi=0.15$; with two otherwise equal
+input candidates its choice probability is about
+$1/\varphi\approx6.7$ times smaller.  That is a weight ratio for that
+pair, not a measured coverage rate.  The ant therefore leaves the cycle
+sooner while remaining free to return when the aspiration condition
+holds.
+
+The soft tabu has no memory across walks: it is cleared at the start of
+every walk, never written to the pheromone channels, and never persisted,
+so it cannot learn that a way in is fatal or that a frontier is rich.
+That remains the task of the channels $a$, $r$ and, where enabled, the
+pair store of Section~\ref{sec:tsuffix}.  It acts only on the tester's
+input edges $E_C(s)$; the SUT's own moves are offered, not chosen, and
+are never penalised.  The suggester of Section~\ref{sec:suggester} ranks
+inputs from the learned channels and does not consult the per-walk ring.
+
+\paragraph{Relation to the other mechanisms.}
+The soft tabu overlaps with the visit-count novelty term and the local
+update in that all three discourage repetition.  They differ in scope:
+the novelty term uses coverage accumulated over the campaign, the local
+update acts on the trail during one colony iteration, and the soft tabu
+acts on the last $k$ steps of one ant.  It is therefore a cheap,
+short-range modifier of the choice weight, not a replacement for the
+trail channels or the novelty term.  Its lookup costs $O(k)$ per
+candidate edge.  In the current implementation it is an opt-in rule of
+its own: selecting \texttt{tabu} does not enable the MMAS bounds, the
+elite population, or the Scratch/Persistent local update.
+
+\paragraph{Status.}
+The defaults $k=5$ and $\varphi=0.15$ are starting values.  The rule is
+opt-in; whether it pays for itself on a coverage campaign is to be
+decided by an equal-CPU comparison against classic and the other trail
+rules, reporting new markings and edges per CPU-second as well as per
+run.
+
+\subsection{Lookahead}
 
 The optional forward view (\texttt{-{}-lookahead} $N$) extends the choice
 rule.  From the marking an edge would enter, the ant searches the explored
@@ -1062,7 +1210,7 @@ it arrives at a marking that teaches it something.  The arrival rule is:
   \item Otherwise the ant walks on.
 \end{enumerate}
 
-The unexplored amount is $1.0$ by default.  \texttt{-{}-unexplored-attraction
+The unexplored amount is $1.0$ by default, and  \texttt{-{}-unexplored-attraction
 N} scales it from $0$ to $1000$ without touching the other deposits: raising
 it makes the unresolved frontier compete more strongly with still-sought
 targets and milestones, and the deposit is capped by $\Tau$ like every other
@@ -1110,7 +1258,7 @@ After an iteration, when evaporation is on,
 \]
 with default values $\varepsilon_a=0.10$ and $\varepsilon_r=0.02$.  These
 are command-line parameters, \texttt{-{}-evaporation-attract R} and
-\texttt{-{}-evaporation-repel R}, each a fraction in $[0,1]$; the same pair
+\texttt{-{}-evaporation-repel R}, respectively, each a fraction in $[0,1]$; the same pair
 applies whether the aging happens per iteration or at the run boundary
 (Section~\ref{sec:tuning}).  Repellent memory therefore outlives attractive
 memory, which is deliberate: the lesson of a costly mistake should last
@@ -1327,6 +1475,9 @@ colony fail to track the new one.  Their survey closes with adaptive
 ACO algorithms and pheromone strategies that balance exploration and
 exploitation as conditions change, which is similar to our
 understanding, what a growing coverage graph presents to the colony.
+Eyckelhof and Snoek's ants caught in a traffic jam \cite{eyckelhof2002ant}
+show the same concern earlier: their trails adapt when the problem changes
+during the search.
 
 The model-based-testing literature has also used ACO, usually with the
 fixed-model side of the problem in view.  Kaur, Kaur, and Budwal's
@@ -1354,38 +1505,85 @@ pay off.  The paper's results section also names PACS as the medium-scale
 winner, although PACS is not among the four algorithms it defines; that
 claim is a pointer to the family, not a reproduced result.
 
-Those results are about constructing a tour with a scalar cost, so they
-transfer as mechanisms rather than as a complete recipe.  Three
-consequences follow.
+Those results are about constructing a tour with a scalar cost, so the
+variants transfer as mechanisms rather than as recipes.
+Table~\ref{tab:variants} lists what each trail rule keeps from its source and
+what it leaves behind.
 
-First, the part of MMAS that transfers is the \emph{trail arithmetic}: the
-optimistic start at $\Tau$ and the $[\tau_{\min},\Tau]$ bounds keep a
-covered edge from disappearing and a single catastrophe from erasing a
-region.  Both are implemented (Section~\ref{sec:aco}) and both are
-measurable on the fork benchmark; they do not change its outcome, because
-the event deposits dominate the initial values.
+\begin{table}[ht]
+\centering
+\small
+\begin{tabular}{p{2.8cm}p{5.2cm}p{4.6cm}}
+\hline
+Rule & Kept & Left behind \\
+\hline
+Classic (default) & deposits raise $a$ and $r$; evaporation; saturation wipe
+  & --- \\
+\addlinespace
+MMAS & optimistic start at $\tau_{\max}$; bounds $[\tau_{\min},\tau_{\max}]$
+  on $a$ & best-ant-only deposit \\
+\addlinespace
+PACS & elite population as a transient edge bonus $b(e)$
+  & update over tours \\
+\addlinespace
+GACS & MMAS bounds, elite population, candidate list, growing deposit weight,
+  stagnation smoothing & fixed iteration horizon (replaced by 500) \\
+\addlinespace
+Scratch, Persistent & ACS pseudo-random-proportional choice ($q_0$);
+  count-based novelty; local update (Persistent only)
+  & global-best update \\
+\addlinespace
+Tabu & short-term memory and aspiration criterion
+  & local search, hard prohibition \\
+\addlinespace
+Forward view & (no TSP analogue) bounded breadth-first hint
+  & --- \\
+\hline
+\end{tabular}
+\caption{The trail rules and layers of Section~\ref{sec:aco}.  The
+T-suffix, the P-tail and the forward view compose with every trail rule.}
+\label{tab:variants}
+\end{table}
 
-Second, the part that does not transfer directly is \emph{best-ant-only
-selection}.  MMAS lets only the iteration-best or global-best ant deposit.
-A coverage campaign has no global best tour to rank ants by: the ants are
-local scouts, each walk ends at an arrival that is itself the lesson, and
-the useful deposit is the target, milestone, or catastrophe the walk found.
-Ranking walks by length or by new edges would bias the colony toward one
-kind of lesson.  Our MMAS option is therefore deliberately the bounded
-variant, and this document says so rather than claiming a full MMAS.
+\paragraph{MMAS.}
+The part that transfers is the trail arithmetic: the optimistic start at
+$\tau_{\max}$ and the bounds $[\tau_{\min},\tau_{\max}]$ keep a covered
+edge from disappearing and a single catastrophe from erasing a region
+(Section~\ref{sec:mmas}).  The part that does not transfer is best-ant-only
+selection.  A coverage campaign has no global best tour to rank ants by:
+the ants are local scouts, each walk ends at an arrival that is itself the
+lesson, and ranking walks by length or by new edges would bias the colony
+toward one kind of lesson.  Our MMAS option is therefore deliberately the
+bounded variant, and this document does not claim a full MMAS.
 
-Third, PACS and GACS transfer as \emph{mechanisms}, not as recipes.  The
-population bonus is the part of PACS that survives the change of problem:
-it answers ``which edges do the walks that keep paying use?'' without
-pretending that a walk is a tour.  The candidate list, the adaptive deposit
-weight, and the stagnation smoothing are the parts of GACS that survive:
-they control how sharply the colony exploits, how strongly it reinforces,
-and when it deliberately blurs its own differences.  All three are
-implemented as options (Section~\ref{sec:aco}), and all three are
-measurable.  The forward view is a fourth mechanism of a different kind:
-it lets an ant play the token game a few turns ahead, which the TSP
-formulations have no direct analogue for, and which a Petri-net model
-supports naturally.
+\paragraph{PACS and GACS.}
+These transfer as mechanisms.  The population bonus is the part of PACS
+that survives the change of problem: it answers ``which edges do the walks
+that keep paying use?'' without pretending that a walk is a tour.  From
+GACS survive the candidate list, the adaptive deposit weight, and the
+stagnation smoothing, which control how sharply the colony exploits, how
+strongly it reinforces, and when it deliberately blurs its own differences.
+
+\paragraph{ACS: Scratch and Persistent.}
+The Ant Colony System contributes two mechanisms that fit an open-ended
+walk better than a tour: the pseudo-random-proportional choice, in which
+with probability $q_0$ the ant takes the heaviest candidate, and the local
+update, which pulls a trail toward a baseline each time an ant crosses it
+so that successive ants diversify.  Both address the fact that a coverage
+reward loses its value once the element is covered.  Persistent applies the
+local update to the attractive channel; Scratch leaves the learned channels
+untouched and relies on the count-based novelty $\nu_{\mathrm{c}}(e)$,
+which discounts an edge smoothly by its real coverage and by the virtual
+visits of the current colony iteration.  The repel channel is never touched,
+so a catastrophe lesson is not weakened by the walk.
+
+\paragraph{Soft tabu.}
+The Tabu rule borrows the short-term memory and the aspiration criterion
+of tabu search, not its local search: a coverage campaign has no candidate
+solution to perturb.  A hard tabu list would block the routes through
+covered hubs that the colony needs, so the penalty is soft and is lifted
+when the edge leads to something sought.  It shortens loops inside one walk
+and has no memory across walks (Section~\ref{sec:softtabu}).
 
 \paragraph{What the experiments say.}
 The fork benchmark of Section~\ref{sec:fork} is too small to separate the
@@ -1476,10 +1674,12 @@ orthogonal experiment.  Scratch and Persistent remain experiments: pure
 sampling ($q_0=0$) was the better measured setting on this seed, while the
 default greedy draw $q_0=0.3$ lost 1.2--2.1\% at equal runs, the persistent
 pull added no consistent gain over Scratch, and the T-suffix was not
-exercised in those short rows.  The Tabu rule is likewise opt-in: its
-within-walk memory and aspiration are implemented as a soft penalty, but the
-equal-CPU benchmark that would decide whether it beats classic or Scratch is
-still to run.  No combination is shipped as the default before the factorial
+exercised in those short rows.  The Tabu rule is likewise opt-in: in the
+restarted L3 day 1 it reached 5{,}009 markings and 5{,}542 edges in 179 runs
+and 74.8--75.5 CPU seconds, against classic's 77.0 seconds for the same
+counts, but every campaign stopped on the marking cap, so the equal-CPU
+benchmark that would decide whether it beats classic or Scratch is still to
+run.  No combination is shipped as the default before the factorial
 experiment supports it.
 
 \section{The suggester}\label{sec:suggester}
@@ -2865,7 +3065,7 @@ is the candidate for a new feature: an \emph{expansionist} mode that
 spends the first part of a day's effort on the unresolved frontier and
 only then returns to the normal order.
 
-The series now has five days, all with the same model, agent, priority,
+The series now has six days, all with the same model, agent, priority,
 quiescence, and 300-second budget.  Day 2 raised the run cap to 240 and
 added \texttt{-{}-max-markings 5000}.  It added 240 runs, 3{,}864
 markings, and 4{,}584 edges in 111.9 seconds (103.5 seconds of CPU),
@@ -2886,41 +3086,57 @@ command and its own note; campaign 37 is timestamped
 \texttt{03:20:26Z}, and the note date matches.  Day 5 added 240 runs,
 1{,}859 markings, and 2{,}339 edges in 65.1 seconds (56.3 seconds of
 CPU), reaching 15{,}738 of 32{,}252 markings (49\%) and 18{,}527 of
-43{,}002 edges (43\%).  Every day covered all 138 transitions and 137
+43{,}002 edges (43\%).  Day 6 ran on 21 December 2026 with the same
+command and its own note; campaign 38 is timestamped
+\texttt{2026-12-21T04:59:42Z} with runs from \texttt{04:58:20Z} to
+\texttt{04:59:42Z}, and the note date matches.  Day 6 added 240 runs,
+1{,}578 markings, and 2{,}058 edges in 82.5 seconds (73.2 seconds of
+CPU), reaching 17{,}316 of 32{,}252 markings (54\%) and 20{,}585 of
+43{,}002 edges (48\%).  Every day covered all 138 transitions and 137
 places and stopped on the run limit---180 runs on day 1 and 240 on
-days 2--5---not on the 5{,}000-marking cap added on day 2 or the
+days 2--6---not on the 5{,}000-marking cap added on day 2 or the
 300-second budget.  The daily yield fell from 5{,}032 to 3{,}864 to
-2{,}718 to 2{,}265 to 1{,}859 markings, and per run from 28.0 to 16.1
-to 11.3 to 9.4 to 7.7, which is the slow-down the hypothesis predicted;
-the cap is still headroom rather than the control.  After day 5 the
-series totals 1{,}140 runs and 15{,}738 markings; the daily record in
-\texttt{journal.md} reports the actual numbers and the continuation
-command.
+2{,}718 to 2{,}265 to 1{,}859 to 1{,}578 markings, and per run from
+28.0 to 16.1 to 11.3 to 9.4 to 7.7 to 6.6, which is the slow-down the
+hypothesis predicted; the cap is still headroom rather than the control.
+After day 6 the series totals 1{,}380 runs and 17{,}316 markings; the
+daily record in \texttt{journal.md} reports the actual numbers and the
+continuation command.
 
-A second daily series (L3) runs beside it for all five alternative trail
-rules plus Tabu: \texttt{-{}-ant-algorithm} \texttt{mmas},
-\texttt{pacs}, \texttt{gacs}, \texttt{scratch}, \texttt{persistent},
-and \texttt{tabu}, each crossed with the two pair layers
-\texttt{-{}-ptail 3} and \texttt{-{}-tsuffix 4}.  The wrapper is
+A second daily series (L3) runs beside it.  It was restarted on
+21 December 2026 for all five alternative trail rules plus Tabu
+(\texttt{-{}-ant-algorithm} \texttt{mmas}, \texttt{pacs}, \texttt{gacs},
+\texttt{scratch}, \texttt{persistent}, and \texttt{tabu}), each with
+\texttt{-{}-ptail 3}, with \texttt{-{}-tsuffix 4}, and without a pair
+layer, plus the classic rule (\texttt{-{}-ant-algorithm classic}) and a
+no-ants control (\texttt{-{}-no-ants}).  The wrapper is
 \begin{verbatim}
-./contrib/long-running-l3.sh 1 "20 December 2026" 4
+./contrib/long-running-l3.sh 1 "21 December 2026" 4
 \end{verbatim}
 where the arguments are the day number, the date text used in
 \texttt{-{}-log-note}, and the number of concurrent campaigns.  Each of
-the twelve variants keeps its own campaign diary and replay run log
+the twenty variants keeps its own campaign diary and replay run log
 under \texttt{contrib/\allowbreak long-running-l3/} and uses the same
 model, agent, quiescence, priority, 300-second budget, 240-run limit,
-and 5{,}000-marking cap as L1.  On day 1, 20 December 2026, all twelve
-stopped on the marking cap in 179--236 runs and 68.1--95.4 CPU seconds,
-and all covered all 138 transitions and 137 places.  Tabu used the
-least CPU (68.1--68.5 seconds) and tied MMAS and PACS at 179 runs; GACS
-used the most runs (236) and found the most edges (5{,}704--5{,}715
-against 5{,}539--5{,}576 for the other rules).  P-tail 3 and T-suffix 4
-gave identical counts for MMAS, PACS, Scratch, and Tabu on day 1,
-differed by one run and three edges for Persistent, and by 11 markings
-and 11 edges for GACS.  The day-by-day tables and short analysis of
-both series are kept in
-\texttt{docs/\allowbreak long-running-history.md}.
+and 5{,}000-marking cap as L1.  On the restarted day 1, 21 December
+2026, all twenty finished cleanly and covered all 138 transitions and
+137 places.  The nineteen ant-running campaigns
+stopped on the marking cap in 179--236 runs; the no-ants control stopped
+on the run limit after 240 runs with 4{,}415 markings and 5{,}131 edges
+(89.6 CPU seconds).  Classic recorded 179 runs, 5{,}009 markings,
+5{,}542 edges, and 77.0 CPU seconds.  Tabu used 74.8--75.5 CPU seconds
+and PACS 74.3--75.1 in 179 runs with the same 5{,}009/5{,}542;
+MMAS used 77.2--78.3, Scratch 78.0--78.2, and Persistent 78.8--79.4 CPU
+seconds in 179--188 runs.  GACS needed 236 runs and 99.3--100.6 CPU
+seconds but found the most edges, 5{,}704--5{,}715.  The pair layers
+often changed nothing on day 1; MMAS without a pair layer used four more
+runs and found 12 more markings, Persistent without a pair layer or with
+T-suffix 4 one more run and three more edges than with P-tail 3, and
+GACS with P-tail 3 11 more markings and 11 edges than without a pair
+layer.  An earlier twelve-campaign L3 pilot on 20 December 2026 was
+superseded by this restart and is recorded in
+\texttt{docs/\allowbreak long-running-history.md}, together with the
+day-by-day tables and short analysis of both series.
 
 \subsection{Rare transitions and the hunt}
 

@@ -183,6 +183,22 @@ std::string runLine(const PersistedRun &r, unsigned long long attempt,
         o.set("hooks", hooks);
     }
 
+    // DeepSeek V4.1 Flash: temporal property verdicts (v0.3.7, TODO.md item
+    // T17). Older logs have no such key and still load.
+    if (!r.temporal.empty()) {
+        JsonValue properties = JsonValue::array();
+        for (const TemporalResult &p : r.temporal) {
+            JsonValue pobj = JsonValue::object();
+            pobj.set("name", JsonValue::string(p.name));
+            pobj.set("kind", JsonValue::string(toString(p.kind)));
+            pobj.set("formula", JsonValue::string(p.formula));
+            pobj.set("status", JsonValue::string(toString(p.status)));
+            pobj.set("step", JsonValue::number(static_cast<double>(p.step)));
+            properties.push(std::move(pobj));
+        }
+        o.set("properties", properties);
+    }
+
     if (!r.dumps.empty()) {
         JsonValue dumps = JsonValue::array();
         for (const DumpRecord &d : r.dumps) {
@@ -308,6 +324,28 @@ bool runFromJson(const JsonValue &o, PersistedRun &r, std::string *err)
                 rec.exit = static_cast<int>(ex->asNumber());
             rec.output = stringOf(hv, "output");
             r.hooks.push_back(std::move(rec));
+        }
+    }
+
+    // DeepSeek V4.1 Flash: temporal property verdicts (v0.3.7, TODO.md item
+    // T17). An unknown kind or status is an error: a report must not drop a
+    // violation or invent a verdict.
+    if (const JsonValue *properties = o.find("properties")) {
+        for (const JsonValue &pv : properties->items()) {
+            TemporalResult rec;
+            rec.name = stringOf(pv, "name");
+            if (!parseTemporalKind(stringOf(pv, "kind"), rec.kind)) {
+                *err = "unknown property \"kind\"";
+                return false;
+            }
+            rec.formula = stringOf(pv, "formula");
+            if (!parseTemporalStatus(stringOf(pv, "status"), rec.status)) {
+                *err = "unknown property \"status\"";
+                return false;
+            }
+            if (const JsonValue *step = pv.find("step"))
+                rec.step = static_cast<std::uint32_t>(step->asNumber());
+            r.temporal.push_back(std::move(rec));
         }
     }
 

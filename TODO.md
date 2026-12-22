@@ -39,10 +39,10 @@ comment them out with an explanation.
 
 ## Today's tasks
 
-T6. [New] In temp/copsandrobbers, there is a PNML definition of the Heawood
+T6. [New] Has this been done? In temp/copsandrobbers, there is a PNML definition of the Heawood
 (14, 2) problem, described in the pdf file.  An agent is needed. Include  in our tests. 
 
-T8. [New] The work of Klima, Bures, and Blaha is on generating test
+T8. [New] Has this been done? The work of Klima, Bures, and Blaha is on generating test
 paths in the presence of negative constraints. They also claim to have
 some coverage results. Compare their ACO aproach to that of ours, may
 have an impact on improving our approach. We also need a new section
@@ -54,7 +54,7 @@ test runs. They do not try to reach for coverage beyond "node visited
 once". This makes me more and more attached to using temporal logic in
 our tool as well.
 
-T10. [New] There are other research papers for "Similar research" in
+T10. [New] Has this been done? There are other research papers for "Similar research" in
 the directory docs. -- The thing is they seem to be more about test
 sequences more than an exploratory run against the SUT. Our approach
 does have goals ("targets") and a means to get to the target
@@ -67,7 +67,7 @@ can be avoided. Later the event (transition) can be relabelled as
 "fixed", with a similar process of verification. (The above is a
 defensive statement, perhaps can be used at some point.)
 
-T15. [New] Second, the frontier signal itself is the candidate for a
+T15. [Postponed] Second, the frontier signal itself is the candidate for a
 new feature: an expansionist mode that spends the first part of a
 day’s effort on the unresolved frontier and only then returns to the
 normal order.
@@ -79,8 +79,13 @@ transition as an error to begin with. Understandably, this would ruin
 the test run wall-clockwise, but this is a necessity to cover the
 semantical ground.
 
-T17. [New] The minimum level for novelty is 0.01, and the minimum
-value for channels in MMAS is 0.05. Do they have a mutual impact ?
+T17. [New, former F2] Feature: We need to introduce temporal logic to
+the specification. A satisfied TL equation matches the bonus of a
+target. A failed TL equation matches the effect of an error. Report
+unfinished equations as well.
+
+T18. [New] Publication: Check the sanity of the changes proposed by
+Claude regarding tabu search. Possibly remove your own editing.
 
 ## A longterm tasks
 
@@ -101,9 +106,9 @@ setup verbatim. Report daily about the findings and progress.
 L2. A similar long-running test for --ptail/--tsuffix. Can't use
 long-running; need to create a good test for this.
 
-L3. [Modified] Start an additional long-running test for all the
-alternative ACOs plus tabu search with P-tail and T-suffix. Keep up
-with the original one.
+L3. [Modified, Restart] Start anew an additional long-running test for all the
+ACOs plus tabu search with P-tail/T-suffix/without plus classic plus no-ants. Keep it up
+alongside with the original long-running.
 
 L4. Just run the long tests once daily. Do not overanalyse. Do
 not worry about other load on the machine, except in obvious situation
@@ -122,7 +127,7 @@ F1. [New] In the longterm suite, start storing the timing of the
 transition into the database. This information should be
 obtainable and viewable. (Or is it already?)
 
-F2. [New] We need to introduce temporal logic to the specification.
+
 
 
 

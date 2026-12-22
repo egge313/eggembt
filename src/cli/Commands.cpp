@@ -2246,6 +2246,10 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
         // the questions a live campaign does.
         j.set("crash_kinds", crashKindsJson(session.coverage()));
         j.set("coverage_curve", coverageCurveJson(session.coverage()));
+        // DeepSeek V4.1 Flash: temporal property verdicts (v0.3.7, TODO.md
+        // item T17), including unfinished equations.
+        j.set("temporal_properties", temporalPropertiesJson(session.coverage()));
+        j.set("temporal_runs", temporalRunsJson(session.coverage()));
         // DeepSeek V4.1 Flash: the fixed claims the recorded crashes disproved
         // (doku section 46), re-derived from the run log's attributions.
         j.set("fixed_disproved", fixedDisproofsJson(*net, session.coverage()));

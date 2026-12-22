@@ -29,6 +29,8 @@ add_library(mbt_engine STATIC
     src/model/Fingerprint.cpp
     src/model/NetDiff.h
     src/model/NetDiff.cpp
+    src/model/Temporal.h
+    src/model/Temporal.cpp
     src/engine/Events.h
     src/engine/Events.cpp
     src/engine/Semantics.h
@@ -60,6 +62,8 @@ add_library(mbt_engine STATIC
     src/engine/SutPlugin.h
     src/engine/Session.h
     src/engine/Session.cpp
+    src/engine/TemporalMonitor.h
+    src/engine/TemporalMonitor.cpp
     src/engine/Json.h
     src/engine/Json.cpp
     src/engine/Protocol.h
@@ -254,6 +258,15 @@ add_executable(tst_runlogio tests/tst_runlogio.cpp)
 target_include_directories(tst_runlogio PRIVATE tests)
 target_link_libraries(tst_runlogio PRIVATE mbt_core)
 add_test(NAME tst_runlogio COMMAND tst_runlogio)
+
+# DeepSeek V4.1 Flash: temporal properties (v0.3.7, TODO.md item T17): the
+# LTLf parser, canonical printer, three-valued evaluator, the run-time
+# monitor, and the Session's bonus/violation/unfinished behaviour against the
+# simulated SUT.
+add_executable(tst_temporal tests/tst_temporal.cpp)
+target_include_directories(tst_temporal PRIVATE tests)
+target_link_libraries(tst_temporal PRIVATE mbt_agent)
+add_test(NAME tst_temporal COMMAND tst_temporal)
 
 # DeepSeek V4.1 Flash: the specification comparison (doku section 43).
 add_executable(tst_netdiff tests/tst_netdiff.cpp)

@@ -49,6 +49,7 @@
 #include "engine/SutPlugin.h"
 #include "engine/TSuffix.h"
 #include "engine/TargetBoard.h"
+#include "engine/TemporalMonitor.h"  // DeepSeek V4.1 Flash: v0.3.7 temporal properties
 
 #include <atomic>
 #include <chrono>
@@ -256,6 +257,10 @@ struct RunReport {
     // (doku section 46). Empty for every ordinary run.
     std::vector<FixedDisproof> fixedDisproved;
 
+    // DeepSeek V4.1 Flash: the temporal properties' verdicts (v0.3.7, TODO.md
+    // item T17). Empty for a model without properties.
+    std::vector<TemporalResult> temporal;
+
     // GLM-5.3-Flash: labels of milestone transitions the SUT certainly stepped
     // in this run (mirror of errorsReached; a milestone is a success, so the
     // reaction is positive pheromone instead of ending the run).
@@ -406,6 +411,7 @@ private:
     // when that call returns.
     std::optional<std::chrono::steady_clock::time_point> deadline_;
     ReachabilityGraph rg_;
+    TemporalMonitor temporal_;
     CoverageDb db_;
     BeliefTracker tracker_;
     Suggester suggester_;

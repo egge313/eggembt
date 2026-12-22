@@ -118,6 +118,12 @@ pn::JsonValue campaignJson(const pn::Net &net, const pn::Session &session, const
                            const std::optional<pn::SessionConfig::ReuseInfo> &reuse = std::nullopt,
                            const std::vector<std::string> &notes = {});
 
+// DeepSeek V4.1 Flash: temporal property verdicts (v0.3.7, TODO.md item T17).
+// The per-property summary counts satisfied, violated and unfinished runs;
+// the per-run list carries each verdict with the step where it latched.
+pn::JsonValue temporalPropertiesJson(const pn::CoverageDb &db);
+pn::JsonValue temporalRunsJson(const pn::CoverageDb &db);
+
 // DeepSeek V4.1 Flash (T2, v0.3.1): what the edge channels named by
 // --edge-channel-saturation-detection did. The console block is silent when
 // nothing was watched; the JSON array is always emitted (possibly empty) so

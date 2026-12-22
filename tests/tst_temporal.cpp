@@ -1,0 +1,749 @@
+// Tests for temporal properties: the finite-trace LTL parser, canonical
+// printer, three-valued evaluator, the run-time monitor from journal section
+// 35, and the Session's bonus/violation/unfinished behaviour (v0.3.7, TODO.md
+// item T17).
+#include "FakeSut.h"
+#include "MiniTest.h"
+#include "engine/CoverageDb.h"
+#include "engine/ReachabilityGraph.h"
+#include "engine/Session.h"
+#include "engine/TemporalMonitor.h"
+#include "model/NetBuilder.h"
+#include "model/Temporal.h"
+
+#include <chrono>
+#include <string>
+#include <vector>
+
+using namespace pn;
+using testsut::FakeSut;
+
+namespace {
+
+Net formulaNet(std::initializer_list<const char *> names)
+{
+    NetBuilder b("temporal-formula");
+    for (const char *name : names)
+        b.place(name);
+    return b.build();
+}
+
+bool canonical(const Net &net, const std::string &text, std::string &out, std::string &error)
+{
+    TemporalFormula formula;
+    out.clear();
+    error.clear();
+    return parseTemporalFormula(net, text, formula, out, error);
+}
+
+void expectCanonical(const Net &net, const std::string &text, const std::string &want)
+{
+    TemporalFormula formula;
+    std::string got;
+    std::string error;
+    const bool ok = parseTemporalFormula(net, text, formula, got, error);
+    const std::string msg = text + " -> " + (ok ? got : error);
+    T_VERIFY2(ok, minitest::cstr(msg));
+    if (!ok)
+        return;
+    T_COMPARE(got, want);
+    // The canonical form is a fixed point: parsing it back prints the same
+    // text, so a load/write/reload cycle cannot drift.
+    TemporalFormula again;
+    std::string twice;
+    std::string error2;
+    const bool ok2 = parseTemporalFormula(net, got, again, twice, error2);
+    const std::string msg2 = got + " -> " + (ok2 ? twice : error2);
+    T_VERIFY2(ok2, minitest::cstr(msg2));
+    if (ok2)
+        T_COMPARE(twice, got);
+}
+
+TemporalValuation val(std::initializer_list<TokenCount> counts)
+{
+    TemporalValuation v;
+    v.minTokens = counts;
+    v.maxTokens = counts;
+    v.empty = false;
+    return v;
+}
+
+TemporalValuation range(std::initializer_list<TokenCount> mins,
+                        std::initializer_list<TokenCount> maxs)
+{
+    TemporalValuation v;
+    v.minTokens = mins;
+    v.maxTokens = maxs;
+    v.empty = false;
+    return v;
+}
+
+TemporalTruth eval(const Net &net, const std::string &text,
+                   const std::vector<TemporalValuation> &trace, std::size_t pos, bool atEnd)
+{
+    TemporalFormula formula;
+    std::string canon;
+    std::string error;
+    if (!parseTemporalFormula(net, text, formula, canon, error)) {
+        minitest::fail(__FILE__, __LINE__, text.c_str(), error.c_str());
+        return TemporalTruth::Unknown;
+    }
+    return evaluateTemporal(formula, trace, pos, atEnd);
+}
+
+Net monitorNet(std::vector<TemporalProperty> props)
+{
+    NetBuilder b("temporal-monitor");
+    const auto p = b.place("p");
+    const auto q = b.place("q");
+    const auto go = b.transition("go", TransitionKind::Controllable, "go");
+    const auto back = b.transition("back", TransitionKind::Observable, "back");
+    b.input(p, go).output(go, q);
+    b.input(q, back).output(back, p);
+    b.initial("start", {{p, 1}});
+    b.targetMarking("done", {{q, 1}});
+    Net net = b.build();
+    net.properties = std::move(props);
+    return net;
+}
+
+// The net used by the Session tests: one controllable step p -> q, with an
+// intentional target at q so a completed run ends there.
+Net goNet(std::vector<TemporalProperty> props)
+{
+    NetBuilder b("temporal-go");
+    const auto p = b.place("p");
+    const auto q = b.place("q");
+    const auto go = b.transition("go", TransitionKind::Controllable, "go");
+    b.input(p, go).output(go, q);
+    b.initial("start", {{p, 1}});
+    b.targetMarking("reached", {{q, 1}}, MatchMode::Exact, /*intentional=*/true);
+    Net net = b.build();
+    net.properties = std::move(props);
+    return net;
+}
+
+// A self-loop on p with q never marked: the run completes at the intentional
+// target after one "stay" step, so every pending property must be decided at
+// the end of the finite trace.
+Net stayNet(std::vector<TemporalProperty> props)
+{
+    NetBuilder b("temporal-stay");
+    const auto p = b.place("p");
+    b.place("q");
+    const auto stay = b.transition("stay", TransitionKind::Controllable, "stay");
+    b.input(p, stay).output(stay, p);
+    b.initial("start", {{p, 1}});
+    b.targetMarking("idle", {{p, 1}}, MatchMode::Exact, /*intentional=*/true);
+    Net net = b.build();
+    net.properties = std::move(props);
+    return net;
+}
+
+SessionConfig temporalConfig()
+{
+    SessionConfig cfg;
+    cfg.poll = std::chrono::milliseconds(2);
+    cfg.plugin.quiescenceTimeoutMs = 30;
+    cfg.idleTimeout = std::chrono::milliseconds(3000);
+    cfg.stimulusAckTimeout = std::chrono::milliseconds(3000);
+    cfg.maxRuns = 1;
+    cfg.maxEventsPerRun = 20;
+    return cfg;
+}
+
+bool contains(const std::string &text, const char *part)
+{
+    return text.find(part) != std::string::npos;
+}
+
+bool notesContain(const std::vector<std::string> &notes, const std::string &part)
+{
+    for (const std::string &n : notes)
+        if (contains(n, part.c_str()))
+            return true;
+    return false;
+}
+
+EdgeId edgeOfTransition(const Session &session, const Net &net, const char *id)
+{
+    const auto t = net.findTransition(id);
+    if (!t)
+        return kNoEdge;
+    for (EdgeId e = 0; e < session.graph().numEdges(); ++e)
+        if (session.graph().edge(e).transition == *t)
+            return e;
+    return kNoEdge;
+}
+
+}  // namespace
+
+struct TstTemporal {
+    void parsesAndCanonicalizesForms()
+    {
+        const Net net = formulaNet({"p", "q", "r", "p1", "p2", "p3", "done", "bad",
+                                    "request", "grant", "pending", "tick"});
+        // Atoms, thresholds and Boolean operators in every accepted spelling.
+        expectCanonical(net, "p", "p");
+        expectCanonical(net, "p >= 1", "p");
+        expectCanonical(net, "p>=2", "p >= 2");
+        expectCanonical(net, "p >= 4294967295", "p >= 4294967295");
+        expectCanonical(net, "NOT p", "NOT p");
+        expectCanonical(net, "!p", "NOT p");
+        expectCanonical(net, "p AND q", "p AND q");
+        expectCanonical(net, "p && q", "p AND q");
+        expectCanonical(net, "p OR q", "p OR q");
+        expectCanonical(net, "p || q", "p OR q");
+        expectCanonical(net, "p IMPLIES q", "p IMPLIES q");
+        expectCanonical(net, "p -> q", "p IMPLIES q");
+        expectCanonical(net, "ALWAYS p", "G p");
+        expectCanonical(net, "G p", "G p");
+        expectCanonical(net, "EVENTUALLY p", "F p");
+        expectCanonical(net, "F p", "F p");
+        expectCanonical(net, "NEXT p", "X p");
+        expectCanonical(net, "X p", "X p");
+        expectCanonical(net, "p UNTIL q", "p U q");
+        expectCanonical(net, "p U q", "p U q");
+
+        // Precedence and minimal parentheses: IMPLIES < OR < AND < U < unary.
+        expectCanonical(net, "p1 IMPLIES EVENTUALLY p2 AND ALWAYS p3",
+                        "p1 IMPLIES F p2 AND G p3");
+        expectCanonical(net, "(p1 -> F p2) AND G p3", "(p1 IMPLIES F p2) AND G p3");
+        expectCanonical(net, "NOT (p AND q)", "NOT (p AND q)");
+        expectCanonical(net, "p AND q OR r", "p AND q OR r");
+        expectCanonical(net, "p AND (q OR r)", "p AND (q OR r)");
+        expectCanonical(net, "NOT p AND q", "NOT p AND q");
+        expectCanonical(net, "NOT (p AND q) OR r", "NOT (p AND q) OR r");
+        expectCanonical(net, "NOT NOT p", "NOT NOT p");
+        expectCanonical(net, "(NOT p)", "NOT p");
+        expectCanonical(net, "NOT p U q", "NOT p U q");
+        expectCanonical(net, "NOT (p U q)", "NOT (p U q)");
+        expectCanonical(net, "p U q U r", "p U q U r");
+        expectCanonical(net, "(p U q) U r", "(p U q) U r");
+        expectCanonical(net, "p U (q U r)", "p U q U r");
+        expectCanonical(net, "p U q AND r", "p U q AND r");
+        expectCanonical(net, "p AND q U r", "p AND q U r");
+        expectCanonical(net, "p -> q -> r", "p IMPLIES q IMPLIES r");
+        expectCanonical(net, "(p -> q) -> r", "(p IMPLIES q) IMPLIES r");
+        expectCanonical(net, "G (request -> F grant)", "G (request IMPLIES F grant)");
+        expectCanonical(net, "pending U done", "pending U done");
+        expectCanonical(net, "G (F tick)", "G F tick");
+        expectCanonical(net, "F (G tick)", "F G tick");
+        expectCanonical(net, "G NOT bad", "G NOT bad");
+        expectCanonical(net, "(p >= 2) AND (q >= 3)", "p >= 2 AND q >= 3");
+    }
+
+    void printerAvoidsOperatorWordCollisions()
+    {
+        // A real place id always wins in the parser, so a canonical spelling
+        // of an operator whose word collides uses its alternative.
+        {
+            const Net net = formulaNet({"G", "AND", "p"});
+            expectCanonical(net, "ALWAYS G && AND", "ALWAYS G && AND");
+            expectCanonical(net, "G", "G");
+            expectCanonical(net, "AND", "AND");
+        }
+        {
+            const Net net = formulaNet({"ALWAYS", "AND", "p"});
+            expectCanonical(net, "ALWAYS", "ALWAYS");
+            expectCanonical(net, "G ALWAYS && AND", "G ALWAYS && AND");
+        }
+        {
+            const Net net = formulaNet({"NOT", "OR", "IMPLIES", "p"});
+            expectCanonical(net, "! NOT", "! NOT");
+            expectCanonical(net, "p || OR", "p || OR");
+            expectCanonical(net, "p -> IMPLIES", "p -> IMPLIES");
+        }
+        {
+            // Places named with the short temporal letters force the printer
+            // to spell those operators out as words.
+            const Net net = formulaNet({"U", "F", "X", "p"});
+            expectCanonical(net, "p UNTIL U", "p UNTIL U");
+            expectCanonical(net, "EVENTUALLY F", "EVENTUALLY F");
+            expectCanonical(net, "NEXT X", "NEXT X");
+            expectCanonical(net, "U", "U");
+            expectCanonical(net, "F", "F");
+            expectCanonical(net, "X", "X");
+        }
+        {
+            // Places named with the long words force the short spellings.
+            const Net net = formulaNet({"UNTIL", "EVENTUALLY", "NEXT", "p"});
+            expectCanonical(net, "p U UNTIL", "p U UNTIL");
+            expectCanonical(net, "F EVENTUALLY", "F EVENTUALLY");
+            expectCanonical(net, "X NEXT", "X NEXT");
+            expectCanonical(net, "UNTIL", "UNTIL");
+            expectCanonical(net, "EVENTUALLY", "EVENTUALLY");
+            expectCanonical(net, "NEXT", "NEXT");
+        }
+    }
+
+    void rejectsMalformedFormulas()
+    {
+        const Net net = formulaNet({"p", "q"});
+        const auto rejects = [&](const std::string &text, const char *part) {
+            std::string out;
+            std::string error;
+            const bool ok = canonical(net, text, out, error);
+            T_VERIFY2(!ok, (text + " unexpectedly parsed as " + out).c_str());
+            if (!ok)
+                T_VERIFY2(contains(error, part),
+                          (text + " gave \"" + error + "\" not containing " + part).c_str());
+        };
+        rejects("", "empty");
+        rejects(std::string(4097, ' '), "longer than 4096");
+        rejects("z", "unknown place");
+        rejects("p AND", "expected a place");
+        rejects("p & q", "expected &&");
+        rejects("p | q", "expected ||");
+        rejects("p > q", "expected >=");
+        rejects("p >= ", "expected a token count");
+        rejects("p >= 0", "at least 1");
+        rejects("p >= 2x", "whole number");
+        rejects("p >= 4294967296", "does not fit in 32 bits");
+        rejects("(p", "expected ')'");
+        rejects("p)", "unexpected");
+        rejects("()", "expected a place");
+        rejects("p q", "unexpected");
+        rejects("NOT", "expected a place");
+        rejects("#", "unexpected character");
+        rejects("p -> ", "expected a place");
+
+        std::string deep;
+        for (int i = 0; i < 140; ++i)
+            deep += "NOT ";
+        deep += "p";
+        rejects(deep, "nested too deeply");
+
+        // More than 2048 AST nodes: 1025 atoms and 1024 conjunctions fit in the
+        // 4096-character limit but not in the node budget.
+        std::string huge = "p";
+        for (int i = 0; i < 1024; ++i)
+            huge += "&&p";
+        rejects(huge, "too many nodes");
+    }
+
+    void evaluatesBooleanAndTemporalOperators()
+    {
+        const Net net = formulaNet({"p", "q", "r"});
+        // A trace element is one valuation of all places (p, q, r).
+        const std::vector<TemporalValuation> both = {val({1, 1, 0}), val({1, 1, 0})};
+        const std::vector<TemporalValuation> pOnly = {val({1, 0, 0}), val({1, 0, 0})};
+        const std::vector<TemporalValuation> qOnly = {val({0, 1, 0}), val({0, 1, 0})};
+        const std::vector<TemporalValuation> neither = {val({0, 0, 0}), val({0, 0, 0})};
+        const std::vector<TemporalValuation> pThenBoth = {val({1, 0, 0}), val({1, 1, 0})};
+        const std::vector<TemporalValuation> bothThenP = {val({1, 1, 0}), val({1, 0, 0})};
+        const std::vector<TemporalValuation> pThenNone = {val({1, 0, 0}), val({0, 0, 0})};
+        const std::vector<TemporalValuation> noneThenP = {val({0, 0, 0}), val({1, 0, 0})};
+
+        // Boolean connectives.
+        T_COMPARE(eval(net, "p AND q", both, 0, true), TemporalTruth::True);
+        T_COMPARE(eval(net, "p AND q", pThenBoth, 0, true), TemporalTruth::False);
+        T_COMPARE(eval(net, "p OR q", neither, 0, true), TemporalTruth::False);
+        T_COMPARE(eval(net, "p OR q", qOnly, 0, true), TemporalTruth::True);
+        T_COMPARE(eval(net, "NOT p", qOnly, 0, true), TemporalTruth::True);
+        T_COMPARE(eval(net, "p IMPLIES q", pThenBoth, 0, true), TemporalTruth::False);
+        T_COMPARE(eval(net, "p IMPLIES q", qOnly, 0, true), TemporalTruth::True);
+        T_COMPARE(eval(net, "NOT p IMPLIES q", neither, 0, true), TemporalTruth::False);
+        T_COMPARE(eval(net, "NOT p IMPLIES q", qOnly, 0, true), TemporalTruth::True);
+        T_COMPARE(eval(net, "p >= 2", both, 0, true), TemporalTruth::False);
+
+        // G is True only on a closed trace, False as soon as any position is.
+        T_COMPARE(eval(net, "G p", pOnly, 0, false), TemporalTruth::Unknown);
+        T_COMPARE(eval(net, "G p", pOnly, 0, true), TemporalTruth::True);
+        T_COMPARE(eval(net, "G p", pThenNone, 0, false), TemporalTruth::False);
+        T_COMPARE(eval(net, "G p", pThenNone, 0, true), TemporalTruth::False);
+
+        // F becomes True as soon as a position witnesses it, False only at end.
+        T_COMPARE(eval(net, "F q", pThenBoth, 0, false), TemporalTruth::True);
+        T_COMPARE(eval(net, "F q", pThenBoth, 0, true), TemporalTruth::True);
+        T_COMPARE(eval(net, "F q", pOnly, 0, false), TemporalTruth::Unknown);
+        T_COMPARE(eval(net, "F q", pOnly, 0, true), TemporalTruth::False);
+
+        // X reads the next position; past the end it is False (LTLf).
+        T_COMPARE(eval(net, "X q", pThenBoth, 0, false), TemporalTruth::True);
+        T_COMPARE(eval(net, "X q", pThenBoth, 0, true), TemporalTruth::True);
+        T_COMPARE(eval(net, "X q", bothThenP, 0, true), TemporalTruth::False);
+        T_COMPARE(eval(net, "X p", pThenNone, 1, false), TemporalTruth::Unknown);
+        T_COMPARE(eval(net, "X p", pThenNone, 1, true), TemporalTruth::False);
+
+        // Until: q must hold eventually while p holds before it.
+        const std::vector<TemporalValuation> untilHit = {
+            val({1, 0, 0}), val({1, 0, 0}), val({1, 1, 0})};
+        const std::vector<TemporalValuation> untilMiss = {
+            val({1, 0, 0}), val({1, 0, 0})};
+        const std::vector<TemporalValuation> brokeEarly = {
+            val({0, 0, 0}), val({1, 0, 0}), val({1, 1, 0})};
+        T_COMPARE(eval(net, "p U q", untilHit, 0, true), TemporalTruth::True);
+        T_COMPARE(eval(net, "p U q", untilHit, 0, false), TemporalTruth::True);
+        T_COMPARE(eval(net, "p U q", untilMiss, 0, false), TemporalTruth::Unknown);
+        T_COMPARE(eval(net, "p U q", untilMiss, 0, true), TemporalTruth::False);
+        // p breaks before q is seen: False even before the trace ends and even
+        // when q arrives later. q at the current position satisfies the until
+        // at once, even when p is false.
+        T_COMPARE(eval(net, "p U q", brokeEarly, 0, false), TemporalTruth::False);
+        T_COMPARE(eval(net, "p U q", brokeEarly, 0, true), TemporalTruth::False);
+        T_COMPARE(eval(net, "p U q", qOnly, 0, true), TemporalTruth::True);
+
+        // Nested temporal operators.
+        const std::vector<TemporalValuation> response = {
+            val({1, 1, 0}), val({0, 1, 0}), val({1, 1, 0})};
+        const std::vector<TemporalValuation> noResponse = {
+            val({1, 0, 0}), val({1, 0, 0})};
+        const std::vector<TemporalValuation> responseQ = {
+            val({1, 0, 0}), val({0, 0, 0}), val({0, 1, 0})};
+        T_COMPARE(eval(net, "G (p IMPLIES F q)", response, 0, true), TemporalTruth::True);
+        T_COMPARE(eval(net, "G (p IMPLIES F q)", noResponse, 0, true), TemporalTruth::False);
+        T_COMPARE(eval(net, "G (p IMPLIES F q)", responseQ, 0, true), TemporalTruth::True);
+        // LTLf: G F p holds exactly when p holds at the last position, and
+        // F G p holds when some suffix is all p.
+        T_COMPARE(eval(net, "G F p", pThenNone, 0, true), TemporalTruth::False);
+        T_COMPARE(eval(net, "G F p", noneThenP, 0, true), TemporalTruth::True);
+        T_COMPARE(eval(net, "F G q", bothThenP, 0, true), TemporalTruth::False);
+        T_COMPARE(eval(net, "F G p", {val({0, 0, 0}), val({1, 0, 0}), val({1, 0, 0})}, 0, true),
+                  TemporalTruth::True);
+    }
+
+    void evaluatesThreeValuedBeliefs()
+    {
+        const Net net = formulaNet({"p", "q"});
+        // One position where p is in [1, 2] and q is certainly false.
+        const TemporalValuation straddle = range({1, 0}, {2, 0});
+        const TemporalValuation certain = val({2, 0});
+        const TemporalValuation absent = val({0, 0});
+
+        // Atom truth depends on the threshold against the belief range.
+        T_COMPARE(eval(net, "p >= 2", {straddle}, 0, true), TemporalTruth::Unknown);
+        T_COMPARE(eval(net, "p >= 2", {certain}, 0, true), TemporalTruth::True);
+        T_COMPARE(eval(net, "p >= 2", {absent}, 0, true), TemporalTruth::False);
+        T_COMPARE(eval(net, "p", {straddle}, 0, true), TemporalTruth::True);
+        T_COMPARE(eval(net, "p", {val({0, 0})}, 0, false), TemporalTruth::False);
+
+        // An empty belief leaves every atom unknown.
+        TemporalValuation empty;
+        T_COMPARE(eval(net, "p", {empty}, 0, true), TemporalTruth::Unknown);
+        T_COMPARE(eval(net, "NOT p", {empty}, 0, true), TemporalTruth::Unknown);
+
+        // Kleene connectives: a definite answer wins over an unknown one.
+        T_COMPARE(eval(net, "NOT (p >= 2)", {straddle}, 0, true), TemporalTruth::Unknown);
+        T_COMPARE(eval(net, "(p >= 2) OR q", {range({1, 1}, {2, 1})}, 0, true), TemporalTruth::True);
+        T_COMPARE(eval(net, "(p >= 2) AND q", {range({1, 0}, {2, 0})}, 0, true),
+                  TemporalTruth::False);
+        T_COMPARE(eval(net, "(p >= 2) AND q", {range({1, 1}, {2, 1})}, 0, true),
+                  TemporalTruth::Unknown);
+        T_COMPARE(eval(net, "(p >= 2) IMPLIES q", {range({1, 1}, {2, 1})}, 0, true),
+                  TemporalTruth::True);
+        T_COMPARE(eval(net, "(p >= 2) IMPLIES q", {range({1, 0}, {2, 0})}, 0, true),
+                  TemporalTruth::Unknown);
+        T_COMPARE(eval(net, "q IMPLIES (p >= 2)", {range({1, 0}, {2, 0})}, 0, true),
+                  TemporalTruth::True);
+        T_COMPARE(eval(net, "(p >= 2) OR q", {val({1, 0})}, 0, true), TemporalTruth::False);
+
+        // Temporal operators over beliefs: one unknown position keeps G and F
+        // undecided; a definite witness/falsification still decides them.
+        const std::vector<TemporalValuation> mixed = {val({1, 1}), range({0, 0}, {1, 0})};
+        T_COMPARE(eval(net, "G p", mixed, 0, true), TemporalTruth::Unknown);
+        T_COMPARE(eval(net, "F p", mixed, 0, true), TemporalTruth::True);
+        T_COMPARE(eval(net, "G p", {val({1, 1}), val({0, 0})}, 0, true), TemporalTruth::False);
+        T_COMPARE(eval(net, "F p", {val({0, 0}), range({0, 0}, {1, 0})}, 0, true),
+                  TemporalTruth::Unknown);
+        T_COMPARE(eval(net, "F p", {range({0, 0}, {1, 0})}, 0, false), TemporalTruth::Unknown);
+        // Until with an unknown q at the last position is unresolved; a later
+        // certain q decides it true, and a broken p decides it false.
+        T_COMPARE(eval(net, "p U q", {range({1, 0}, {1, 1}), val({1, 1})}, 0, true),
+                  TemporalTruth::True);
+        T_COMPARE(eval(net, "p U q", {range({1, 0}, {1, 1})}, 0, true),
+                  TemporalTruth::Unknown);
+        T_COMPARE(eval(net, "p U q", {val({1, 0}), val({0, 0})}, 0, true),
+                  TemporalTruth::False);
+    }
+
+    void monitorLatchesVerdictsAtTheCreditedStep()
+    {
+        const Net net = monitorNet({
+            {"never-q", TemporalKind::Require, "G NOT q"},
+            {"find-q", TemporalKind::Seek, "F q"},
+        });
+        ReachabilityGraph rg(net);
+        const StateId s0 = rg.addInitial(0);
+        rg.expand(s0);
+        const auto go = net.findTransition("go");
+        T_VERIFY(go.has_value());
+        const auto goEdge = rg.findEdge(s0, *go);
+        T_VERIFY(goEdge.has_value());
+        const StateId s1 = rg.edge(*goEdge).target;
+
+        TemporalMonitor monitor(net, rg);
+        T_VERIFY(monitor.active());
+        monitor.beginRun({s0});
+        TemporalMonitor::Update u = monitor.check(false);
+        T_VERIFY(!u.violated);
+        T_VERIFY(u.satisfied.empty());
+        T_VERIFY(u.results.size() == 2);
+        for (const TemporalResult &r : u.results)
+            T_COMPARE(r.status, TemporalStatus::Pending);
+
+        // After the single credited step p -> q, G NOT q is violated and F q is
+        // satisfied, both at step 1.
+        RunStep step;
+        step.target = s1;
+        monitor.observe({step}, {s1});
+        u = monitor.check(false);
+        T_VERIFY(u.violated);
+        T_COMPARE(u.violatedName, std::string("never-q"));
+        T_COMPARE(u.violatedFormula, std::string("G NOT q"));
+        T_COMPARE(u.satisfied.size(), std::size_t(1));
+        if (!u.satisfied.empty())
+            T_COMPARE(u.satisfied[0], std::string("find-q"));
+        T_COMPARE(u.results[0].status, TemporalStatus::Violated);
+        T_COMPARE(u.results[0].step, std::uint32_t(1));
+        T_COMPARE(u.results[1].status, TemporalStatus::Satisfied);
+        T_COMPARE(u.results[1].step, std::uint32_t(1));
+
+        // Verdicts latch: a second check reports neither again.
+        u = monitor.check(false);
+        T_VERIFY(!u.violated);
+        T_VERIFY(u.satisfied.empty());
+        T_COMPARE(u.results[0].status, TemporalStatus::Violated);
+        T_COMPARE(u.results[1].status, TemporalStatus::Satisfied);
+    }
+
+    void monitorDecidesForbidAndFinishesUnresolvedAtEnd()
+    {
+        // A closed trace with q never marked: G NOT q holds, F q is false,
+        // so require G NOT q and forbid F q are satisfied, seek F q is
+        // unfinished, and require F q is violated.
+        {
+            const Net net = monitorNet({
+                {"always-safe", TemporalKind::Require, "G NOT q"},
+                {"never-q", TemporalKind::Forbid, "F q"},
+                {"seek-q", TemporalKind::Seek, "F q"},
+                {"must-see-q", TemporalKind::Require, "F q"},
+            });
+            ReachabilityGraph rg(net);
+            const StateId s0 = rg.addInitial(0);
+            TemporalMonitor monitor(net, rg);
+            monitor.beginRun({s0});
+            TemporalMonitor::Update u = monitor.check(false);
+            for (const TemporalResult &r : u.results)
+                T_COMPARE(r.status, TemporalStatus::Pending);
+            u = monitor.check(true);
+            T_VERIFY(u.violated);
+            T_COMPARE(u.violatedName, std::string("must-see-q"));
+            T_COMPARE(u.satisfied.size(), std::size_t(2));
+            T_COMPARE(u.results[0].status, TemporalStatus::Satisfied);
+            T_COMPARE(u.results[0].step, std::uint32_t(0));
+            T_COMPARE(u.results[1].status, TemporalStatus::Satisfied);
+            T_COMPARE(u.results[2].status, TemporalStatus::Unfinished);
+            T_COMPARE(u.results[2].step, std::uint32_t(0));
+            T_COMPARE(u.results[3].status, TemporalStatus::Violated);
+            T_COMPARE(u.results[3].step, std::uint32_t(0));
+        }
+
+        // A belief that straddles q (one state with q, one without) keeps
+        // every atom about q unknown even at the end: no invented verdict.
+        {
+            const Net net = monitorNet({
+                {"need-q", TemporalKind::Require, "q"},
+                {"forbid-q", TemporalKind::Forbid, "q"},
+                {"seek-q", TemporalKind::Seek, "q"},
+            });
+            ReachabilityGraph rg(net);
+            const StateId s0 = rg.addInitial(0);
+            rg.expand(s0);
+            const auto go = net.findTransition("go");
+            const StateId s1 = rg.edge(*rg.findEdge(s0, *go)).target;
+            TemporalMonitor monitor(net, rg);
+            monitor.beginRun({s0, s1});
+            TemporalMonitor::Update u = monitor.check(false);
+            for (const TemporalResult &r : u.results)
+                T_COMPARE(r.status, TemporalStatus::Pending);
+            u = monitor.check(true);
+            T_VERIFY(!u.violated);
+            T_VERIFY(u.satisfied.empty());
+            for (const TemporalResult &r : u.results)
+                T_COMPARE(r.status, TemporalStatus::Unfinished);
+        }
+    }
+
+    void sessionViolationOnRequireEndsPropertyViolated()
+    {
+        const Net net = goNet({{"never-q", TemporalKind::Require, "G NOT q"}});
+        FakeSut sut(net);
+        SessionConfig cfg = temporalConfig();
+        Session session(net, cfg);
+        const RunReport rep = session.runOnce(sut);
+        T_COMPARE(rep.outcome, RunOutcome::PropertyViolated);
+        T_VERIFY(contains(rep.detail, "never-q"));
+        T_VERIFY(contains(rep.detail, "G NOT q"));
+        T_VERIFY(!rep.usageCap);
+        T_COMPARE(rep.temporal.size(), std::size_t(1));
+        if (!rep.temporal.empty()) {
+            T_COMPARE(rep.temporal[0].name, std::string("never-q"));
+            T_COMPARE(rep.temporal[0].kind, TemporalKind::Require);
+            T_COMPARE(rep.temporal[0].formula, std::string("G NOT q"));
+            T_COMPARE(rep.temporal[0].status, TemporalStatus::Violated);
+            T_COMPARE(rep.temporal[0].step, std::uint32_t(1));
+        }
+        T_VERIFY(notesContain(rep.notes, "temporal property 'never-q' violated"));
+        const RunRecord &rec = session.coverage().run(rep.id);
+        T_COMPARE(rec.outcome, RunOutcome::PropertyViolated);
+        T_COMPARE(rec.temporal.size(), std::size_t(1));
+        if (!rec.temporal.empty())
+            T_COMPARE(rec.temporal[0].status, TemporalStatus::Violated);
+    }
+
+    void sessionForbidIsTheDualAndFiresAtTheStart()
+    {
+        // forbid F q: reaching q makes the forbidden formula true.
+        {
+            const Net net = goNet({{"forbid-q", TemporalKind::Forbid, "F q"}});
+            FakeSut sut(net);
+            Session session(net, temporalConfig());
+            const RunReport rep = session.runOnce(sut);
+            T_COMPARE(rep.outcome, RunOutcome::PropertyViolated);
+            T_VERIFY(contains(rep.detail, "forbid-q"));
+            T_COMPARE(rep.temporal.size(), std::size_t(1));
+            if (!rep.temporal.empty()) {
+                T_COMPARE(rep.temporal[0].status, TemporalStatus::Violated);
+                T_COMPARE(rep.temporal[0].step, std::uint32_t(1));
+            }
+        }
+        // forbid NOT q holds initially (q is not marked), so the very first
+        // check at step 0 violates it and the run ends before any event.
+        {
+            const Net net = goNet({{"forbid-not-q", TemporalKind::Forbid, "NOT q"}});
+            FakeSut sut(net);
+            Session session(net, temporalConfig());
+            const RunReport rep = session.runOnce(sut);
+            T_COMPARE(rep.outcome, RunOutcome::PropertyViolated);
+            T_VERIFY(contains(rep.detail, "forbid-not-q"));
+            T_COMPARE(rep.events, std::size_t(0));
+            T_COMPARE(rep.temporal.size(), std::size_t(1));
+            if (!rep.temporal.empty()) {
+                T_COMPARE(rep.temporal[0].status, TemporalStatus::Violated);
+                T_COMPARE(rep.temporal[0].step, std::uint32_t(0));
+            }
+            T_VERIFY(session.coverage().run(rep.id).outcome == RunOutcome::PropertyViolated);
+            T_VERIFY(!session.coverage().run(rep.id).usageCap);
+        }
+    }
+
+    void sessionSatisfiesSeekAndDepositsTheTargetBonus()
+    {
+        // seek F q: fulfilled when go reaches q, then the intentional target
+        // completes the run normally.
+        {
+            const Net net = goNet({{"find-q", TemporalKind::Seek, "F q"}});
+            FakeSut sut(net);
+            Session session(net, temporalConfig());
+            const RunReport rep = session.runOnce(sut);
+            T_COMPARE(rep.outcome, RunOutcome::Completed);
+            T_VERIFY(contains(rep.goodTarget, "reached"));
+            T_COMPARE(rep.temporal.size(), std::size_t(1));
+            if (!rep.temporal.empty()) {
+                T_COMPARE(rep.temporal[0].status, TemporalStatus::Satisfied);
+                T_COMPARE(rep.temporal[0].step, std::uint32_t(1));
+            }
+            T_VERIFY(notesContain(rep.notes, "temporal property 'find-q' satisfied"));
+        }
+
+        // A satisfied equation deposits cfg.ants.depositTarget on the belief's
+        // states, like a target bonus. Ant iterations are switched off so the
+        // only possible attract deposit on the self-loop edge is the bonus.
+        const std::vector<TemporalProperty> props = {
+            {"never-q", TemporalKind::Require, "G NOT q"},
+            {"no-q", TemporalKind::Forbid, "F q"},
+            {"find-q", TemporalKind::Seek, "F q"},
+        };
+        const Net baselineNet = stayNet({});
+        SessionConfig cfg = temporalConfig();
+        cfg.antIterationsPerSuggestion = 0;
+        cfg.coverage.threshold = 1000;
+        {
+            FakeSut sut(baselineNet);
+            Session baseline(baselineNet, cfg);
+            const RunReport rep = baseline.runOnce(sut);
+            T_COMPARE(rep.outcome, RunOutcome::Completed);
+            const EdgeId stay = edgeOfTransition(baseline, baselineNet, "stay");
+            T_VERIFY(stay != kNoEdge);
+            if (stay != kNoEdge)
+                T_VERIFY(baseline.ants().attract(stay) == 0.0);
+        }
+        const Net net = stayNet(props);
+        FakeSut sut(net);
+        Session session(net, cfg);
+        const RunReport rep = session.runOnce(sut);
+        T_COMPARE(rep.outcome, RunOutcome::Completed);
+        T_COMPARE(rep.temporal.size(), std::size_t(3));
+        if (rep.temporal.size() == 3) {
+            T_COMPARE(rep.temporal[0].status, TemporalStatus::Satisfied);
+            T_COMPARE(rep.temporal[0].step, std::uint32_t(0));
+            T_COMPARE(rep.temporal[1].status, TemporalStatus::Satisfied);
+            T_COMPARE(rep.temporal[1].step, std::uint32_t(0));
+            T_COMPARE(rep.temporal[2].status, TemporalStatus::Unfinished);
+            T_COMPARE(rep.temporal[2].step, std::uint32_t(0));
+        }
+        T_VERIFY(notesContain(rep.notes, "temporal property 'never-q' satisfied"));
+        T_VERIFY(notesContain(rep.notes, "temporal property 'no-q' satisfied"));
+        T_VERIFY(notesContain(rep.notes, "temporal property 'find-q' unfinished"));
+        const EdgeId stay = edgeOfTransition(session, net, "stay");
+        T_VERIFY(stay != kNoEdge);
+        if (stay != kNoEdge)
+            T_VERIFY(session.ants().attract(stay) > 0.0);
+    }
+
+    void sessionRestoreKeepsTemporalVerdictsAndRunLogKeepsThem()
+    {
+        const Net net = goNet({{"never-q", TemporalKind::Require, "G NOT q"},
+                               {"find-q", TemporalKind::Seek, "F q"}});
+        FakeSut sut(net);
+        SessionConfig cfg = temporalConfig();
+        std::vector<PersistedRun> saved;
+        cfg.runSink = [&saved](const PersistedRun &r) { saved.push_back(r); };
+        Session session(net, cfg);
+        const RunReport rep = session.runOnce(sut);
+        T_COMPARE(rep.outcome, RunOutcome::PropertyViolated);
+        T_COMPARE(saved.size(), std::size_t(1));
+        if (saved.size() == 1) {
+            T_COMPARE(saved[0].temporal.size(), std::size_t(2));
+            if (saved[0].temporal.size() == 2) {
+                T_COMPARE(saved[0].temporal[0].status, TemporalStatus::Violated);
+                T_COMPARE(saved[0].temporal[0].step, std::uint32_t(1));
+                T_COMPARE(saved[0].temporal[1].status, TemporalStatus::Satisfied);
+                T_COMPARE(saved[0].temporal[1].step, std::uint32_t(1));
+            }
+            Session restored(net, temporalConfig());
+            const ReplayResult rr = restored.restore(saved[0]);
+            T_VERIFY(rr.ok);
+            if (rr.ok) {
+                const RunRecord &rec = restored.coverage().run(0);
+                T_COMPARE(rec.outcome, RunOutcome::PropertyViolated);
+                T_COMPARE(rec.temporal.size(), std::size_t(2));
+                if (rec.temporal.size() == 2) {
+                    T_COMPARE(rec.temporal[0].name, std::string("never-q"));
+                    T_COMPARE(rec.temporal[0].kind, TemporalKind::Require);
+                    T_COMPARE(rec.temporal[0].formula, std::string("G NOT q"));
+                    T_COMPARE(rec.temporal[0].status, TemporalStatus::Violated);
+                    T_COMPARE(rec.temporal[0].step, std::uint32_t(1));
+                    T_COMPARE(rec.temporal[1].status, TemporalStatus::Satisfied);
+                }
+            }
+        }
+    }
+};
+
+int main()
+{
+    T_RUN(TstTemporal, parsesAndCanonicalizesForms);
+    T_RUN(TstTemporal, printerAvoidsOperatorWordCollisions);
+    T_RUN(TstTemporal, rejectsMalformedFormulas);
+    T_RUN(TstTemporal, evaluatesBooleanAndTemporalOperators);
+    T_RUN(TstTemporal, evaluatesThreeValuedBeliefs);
+    T_RUN(TstTemporal, monitorLatchesVerdictsAtTheCreditedStep);
+    T_RUN(TstTemporal, monitorDecidesForbidAndFinishesUnresolvedAtEnd);
+    T_RUN(TstTemporal, sessionViolationOnRequireEndsPropertyViolated);
+    T_RUN(TstTemporal, sessionForbidIsTheDualAndFiresAtTheStart);
+    T_RUN(TstTemporal, sessionSatisfiesSeekAndDepositsTheTargetBonus);
+    T_RUN(TstTemporal, sessionRestoreKeepsTemporalVerdictsAndRunLogKeepsThem);
+    return T_SUMMARY();
+}

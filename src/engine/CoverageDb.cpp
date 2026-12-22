@@ -146,6 +146,29 @@ void CoverageDb::adoptFirstError(RunId id, FirstError error)
         runs_[id].firstError = std::move(error);
 }
 
+void CoverageDb::setTemporalResults(RunId id, std::vector<TemporalResult> results)
+{
+    if (id < runs_.size())
+        runs_[id].temporal = std::move(results);
+}
+
+void CoverageDb::adoptTemporalResults(RunId id, std::vector<TemporalResult> results)
+{
+    setTemporalResults(id, std::move(results));
+}
+
+void CoverageDb::overrideOutcome(RunId id, RunOutcome outcome, std::string detail)
+{
+    if (id < runs_.size()) {
+        runs_[id].outcome = outcome;
+        runs_[id].detail = std::move(detail);
+        // A late property violation supersedes a usage-cap termination; only
+        // a Completed run keeps its cap flag (v0.3.7, TODO.md item T17).
+        if (outcome != RunOutcome::Completed)
+            runs_[id].usageCap = false;
+    }
+}
+
 void CoverageDb::endRun(RunOutcome outcome, std::string detail, std::string crashKind,
                         bool usageCap)
 {

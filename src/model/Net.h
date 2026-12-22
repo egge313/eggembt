@@ -134,6 +134,48 @@ inline const char *toString(ChangeMark mark)
 // toward the way-in price of a catastrophe. The step still counts as coverage
 // and the ants still walk it, so the exploration is unchanged; only the
 // teaching is kept off the boilerplate.
+// DeepSeek V4.1 Flash: the reading of a temporal property (v0.3.7, TODO.md
+// item T17; journal.md section 35). `require` wants the formula to hold: a
+// definite true verdict is a satisfaction, a definite false verdict a
+// violation. `forbid` is the dual: a definite true verdict of the formula is a
+// violation, a false verdict a satisfaction. `seek` is a test goal: a true
+// verdict is a satisfaction, an unresolved or false verdict at the end is
+// unfinished.
+enum class TemporalKind {
+    Require,
+    Forbid,
+    Seek
+};
+
+inline const char *toString(TemporalKind kind)
+{
+    switch (kind) {
+    case TemporalKind::Require: return "require";
+    case TemporalKind::Forbid:  return "forbid";
+    case TemporalKind::Seek:    return "seek";
+    }
+    return "require";
+}
+
+inline bool parseTemporalKind(const std::string &text, TemporalKind &out)
+{
+    for (TemporalKind k : {TemporalKind::Require, TemporalKind::Forbid, TemporalKind::Seek}) {
+        if (text == toString(k)) {
+            out = k;
+            return true;
+        }
+    }
+    return false;
+}
+
+// One temporal property of the specification. `formula` is the canonical
+// parsed form; the loader refuses a formula that does not parse.
+struct TemporalProperty {
+    std::string name;
+    TemporalKind kind = TemporalKind::Require;
+    std::string formula;
+};
+
 enum class PheromoneRole {
     Normal,
     Prelude,
@@ -579,6 +621,11 @@ struct Net {
     std::vector<Place> places;
     std::vector<Transition> transitions;
     Strategy strategy;  // DeepSeek V4.1 Flash: the model's testing advice
+
+    // DeepSeek V4.1 Flash: temporal properties over the places (v0.3.7,
+    // TODO.md item T17; journal.md section 35). Empty when the model declares
+    // none, which keeps every older model unchanged.
+    std::vector<TemporalProperty> properties;
 
     std::vector<NamedMarking> initialMarkings;  // at least one
     std::vector<NamedMarking> targetMarkings;    // legitimate end states

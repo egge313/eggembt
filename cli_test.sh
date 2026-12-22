@@ -58,7 +58,7 @@ hasnt() { ! grep -q -- "$1" "$TMP/out" || fail "output unexpectedly has \"$1\"";
 
 begin version
 # DeepSeek V4.1 Flash: the version follows the git branch (doku section 20).
-run 0 "$EGGEMBT" version && has "^eggembt v0[.]3[.]6$"
+run 0 "$EGGEMBT" version && has "^eggembt v0[.]3[.]7$"
 
 # GLM-5.3-Flash: the credits, byte for byte as Egge asked for them.
 begin credits
@@ -974,11 +974,11 @@ run 0 "$EGGEMBT" compare "$ELEVATOR" "$TMP/cmp-a.jsonl" "$TMP/cmp-b.jsonl" --no-
     --json "$TMP/cmp.json" \
     && has "Overlap" && has "run against run" && has "transition overlap" \
     && has "Timing split" && has "in-out" && has "e2e" \
-    && has "tool v0.3.6" && has "command eggembt campaign"
+    && has "tool v0.3.7" && has "command eggembt campaign"
 grep -q '^group,i,j,transitions,states,edges' "$TMP/ov.csv" || fail "csv lacks its header"
 grep -q '^cross,0,0,' "$TMP/ov.csv" || fail "csv lacks cross rows"
 grep -q '^within-a,0,1,' "$TMP/ov.csv" || fail "csv lacks within rows"
-grep -q '"tool":"v0.3.6","command":"eggembt campaign' "$TMP/cmp.json" \
+grep -q '"tool":"v0.3.7","command":"eggembt campaign' "$TMP/cmp.json" \
     || fail "compare json lacks the session metadata"
 grep -q '"timing":{"upper":{"measured":[1-9]' "$TMP/cmp.json" \
     || fail "compare json lacks the timing split"
@@ -2051,6 +2051,102 @@ grep -qF '"annotations_consistent":false' "$TMP/specs/arc-bad.json.out" \
     || fail "the diff JSON says the declarations are consistent"
 grep -qF '"element":"arc go -> s1 (post)"' "$TMP/specs/arc-bad.json.out" \
     || fail "the diff JSON lacks the arc issue"
+
+begin temporal-properties
+# DeepSeek V4.1 Flash: TODO.md item T17 -- temporal properties in a model are
+# checked over each finite run trace. A satisfied equation is a bonus, a
+# violated one fails the run as property_violated, an undecided seek is
+# reported as unfinished. The verdicts reach the JSON report, the campaign
+# log and a report rebuilt from the run log.
+cat >"$TMP/specs/temporal-ok.json" <<'EOF'
+{"version":1,"name":"temporal-ok","spec_version":"1.0","sut_version":"sut-t",
+ "places":[{"id":"s0"},{"id":"s1"},{"id":"q"}],
+ "transitions":[{"id":"go","kind":"controllable","label":"go"}],
+ "arcs":[{"from":"s0","to":"go"},{"from":"go","to":"s1"}],
+ "markings":{"initial":[{"name":"start","tokens":{"s0":1}}],
+             "target":[{"name":"done","tokens":{"s1":1},"intentional":true}]},
+ "properties":[{"name":"safe","kind":"require","formula":"G NOT q"},
+               {"name":"goal","kind":"seek","formula":"F s1"},
+               {"name":"unfinished-idle","kind":"seek","formula":"F q"}]}
+EOF
+cat >"$TMP/specs/temporal-bad.json" <<'EOF'
+{"version":1,"name":"temporal-bad","spec_version":"1.0","sut_version":"sut-t",
+ "places":[{"id":"s0"},{"id":"s1"},{"id":"q"}],
+ "transitions":[{"id":"go","kind":"controllable","label":"go"}],
+ "arcs":[{"from":"s0","to":"go"},{"from":"go","to":"s1"}],
+ "markings":{"initial":[{"name":"start","tokens":{"s0":1}}],
+             "target":[{"name":"done","tokens":{"s1":1},"intentional":true}]},
+ "properties":[{"name":"must-visit","kind":"require","formula":"F q"},
+               {"name":"goal","kind":"seek","formula":"F s1"}]}
+EOF
+rm -f "$TMP/specs/temporal-ok.log" "$TMP/specs/temporal-ok.campaign.jsonl" \
+    "$TMP/specs/temporal-bad.log" "$TMP/specs/temporal-bad.campaign.jsonl" \
+    "$TMP/specs/temporal-campaign.jsonl"
+run 0 "$EGGEMBT" run "$TMP/specs/temporal-ok.json" --simulate --quiescence 40 --no-color \
+    --log "$TMP/specs/temporal-ok.log" \
+    --log-file "$TMP/specs/temporal-ok.campaign.jsonl" \
+    --json "$TMP/specs/temporal-ok.report.json" \
+    && has "Temporal properties" && has "G NOT q" && has "unfinished-idle" \
+    && has "Temporal property reports  (non-satisfied verdicts)" \
+    && has "unfinished unfinished-idle at step 1: F q"
+grep -qF '"properties":[{"name":"safe","kind":"require","formula":"G NOT q","status":"satisfied","step":1},{"name":"goal","kind":"seek","formula":"F s1","status":"satisfied","step":1},{"name":"unfinished-idle","kind":"seek","formula":"F q","status":"unfinished","step":1}]' \
+    "$TMP/specs/temporal-ok.report.json" || fail "the run JSON lacks the temporal verdicts"
+grep -qF '"temporal_properties":[{"name":"safe","kind":"require","formula":"G NOT q","satisfied":1,"violated":0,"unfinished":0,"pending":0},{"name":"goal","kind":"seek","formula":"F s1","satisfied":1,"violated":0,"unfinished":0,"pending":0},{"name":"unfinished-idle","kind":"seek","formula":"F q","satisfied":0,"violated":0,"unfinished":1,"pending":0}]' \
+    "$TMP/specs/temporal-ok.report.json" || fail "the run JSON lacks the temporal summary"
+grep -qF '"verdict":"pass"' "$TMP/specs/temporal-ok.campaign.jsonl" \
+    || fail "the campaign log does not say pass"
+grep -qF '"status":"unfinished"' "$TMP/specs/temporal-ok.campaign.jsonl" \
+    || fail "the campaign log lacks the unfinished verdict"
+
+run 1 "$EGGEMBT" run "$TMP/specs/temporal-bad.json" --simulate --quiescence 40 --no-color \
+    --log "$TMP/specs/temporal-bad.log" \
+    --log-file "$TMP/specs/temporal-bad.campaign.jsonl" \
+    --json "$TMP/specs/temporal-bad.report.json" \
+    && has "property_violated" && has "Findings" \
+    && has "temporal property 'must-visit' violated: F q" \
+    && has "violated   must-visit at step 1: F q"
+grep -qF '"outcome":"property_violated"' "$TMP/specs/temporal-bad.report.json" \
+    || fail "the run JSON lacks the property_violated outcome"
+grep -qF '"temporal_properties":[{"name":"must-visit","kind":"require","formula":"F q","satisfied":0,"violated":1,"unfinished":0,"pending":0}' \
+    "$TMP/specs/temporal-bad.report.json" || fail "the run JSON lacks the violated count"
+grep -qF '"outcome":"property_violated"' "$TMP/specs/temporal-bad.campaign.jsonl" \
+    || fail "the campaign log lacks the property_violated outcome"
+grep -qF '"verdict":"fail"' "$TMP/specs/temporal-bad.campaign.jsonl" \
+    || fail "the campaign log does not call a violation a fail"
+grep -qF '"faults":1' "$TMP/specs/temporal-bad.campaign.jsonl" \
+    || fail "the campaign log does not count the violation as a fault"
+
+# A report rebuilt from the run log carries the same verdicts and findings.
+run 0 "$EGGEMBT" report "$TMP/specs/temporal-bad.json" \
+    --log "$TMP/specs/temporal-bad.log" --no-color \
+    --json "$TMP/specs/temporal-bad.replay.json" \
+    && has "property_violated" && has "Temporal properties" \
+    && has "violated   must-visit at step 1: F q"
+grep -qF '"temporal_runs":[{"run":1,"properties":[{"name":"must-visit","kind":"require","formula":"F q","status":"violated","step":1}' \
+    "$TMP/specs/temporal-bad.replay.json" \
+    || fail "the replayed report JSON lacks the temporal run verdicts"
+grep -qF '"temporal_properties":[{"name":"must-visit","kind":"require","formula":"F q","satisfied":0,"violated":1,"unfinished":0,"pending":0}' \
+    "$TMP/specs/temporal-bad.replay.json" \
+    || fail "the replayed report JSON lacks the temporal summary"
+
+run 0 "$EGGEMBT" campaign-log "$TMP/specs/temporal-bad.campaign.jsonl" --runs \
+    --json "$TMP/specs/temporal-bad.campaign.json" --no-color \
+    && has "c1 run 1" && has "property_violated"
+grep -qF '"verdict":"fail"' "$TMP/specs/temporal-bad.campaign.json" \
+    || fail "the campaign-log JSON lacks the fail verdict"
+
+# The campaign command applies the same failure rule to its exit code.
+run 1 "$EGGEMBT" campaign "$TMP/specs/temporal-bad.json" --simulate --quiescence 40 \
+    --max-runs 1 --no-color --log "$TMP/specs/temporal-bad-campaign.log" \
+    --log-file "$TMP/specs/temporal-campaign.jsonl" \
+    --json "$TMP/specs/temporal-campaign.json" \
+    && has "property_violated" && has "Temporal properties"
+grep -qF '"properties":[{"name":"must-visit","kind":"require","formula":"F q","status":"violated","step":1}' \
+    "$TMP/specs/temporal-campaign.json" \
+    || fail "the campaign JSON lacks the temporal run verdicts"
+grep -qF '"temporal_properties":[{"name":"must-visit","kind":"require","formula":"F q","satisfied":0,"violated":1,"unfinished":0,"pending":0}' \
+    "$TMP/specs/temporal-campaign.json" \
+    || fail "the campaign JSON lacks the temporal summary"
 
 begin livelock-detection-at-run-time
 # the SUT can only tick and tock; with a short livelock timeout the run must end as a livelock

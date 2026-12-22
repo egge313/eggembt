@@ -18,6 +18,7 @@
 #include "engine/BeliefTracker.h"
 #include "engine/CoverageDb.h"
 #include "engine/Events.h"
+#include "model/Temporal.h"  // DeepSeek V4.1 Flash: v0.3.7 temporal properties
 
 #include <cstdint>
 #include <string>
@@ -88,6 +89,10 @@ struct PersistedRun {
     // data check after a restore; the commands are NOT re-executed when the
     // recording is restored or replayed.
     std::vector<HookRecord> hooks;
+
+    // DeepSeek V4.1 Flash: the temporal properties' verdicts (v0.3.7, TODO.md
+    // item T17). An older log has no such key and replays without verdicts.
+    std::vector<TemporalResult> temporal;
 };
 
 const char *toString(RunOutcome o);

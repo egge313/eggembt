@@ -163,6 +163,14 @@ void checkWriterRoundTrip(const LoadResult &first)
     T_VERIFY(sameList(a.initialMarkings, b.initialMarkings));
     T_VERIFY(sameList(a.targetMarkings, b.targetMarkings));
     T_VERIFY(sameList(a.errorMarkings, b.errorMarkings));
+    // DeepSeek V4.1 Flash: temporal properties survive write/reload in their
+    // canonical form (v0.3.7, TODO.md item T17).
+    T_COMPARE(b.properties.size(), a.properties.size());
+    for (std::size_t i = 0; i < a.properties.size() && i < b.properties.size(); ++i) {
+        T_COMPARE(b.properties[i].name, a.properties[i].name);
+        T_COMPARE(b.properties[i].kind, a.properties[i].kind);
+        T_COMPARE(b.properties[i].formula, a.properties[i].formula);
+    }
 }
 
 }  // namespace
@@ -1335,6 +1343,95 @@ struct TstJsonNetLoader {
         checkWriterRoundTrip(JsonNetLoader::loadJson(doc));
     }
 
+    // DeepSeek V4.1 Flash: temporal properties (v0.3.7, TODO.md item T17):
+    // parsed against the places, kept in canonical form, refused when bad.
+    void temporalPropertiesAreParsed()
+    {
+        const char *props =
+            R"j("properties":[)j"
+            R"j({"name":"mutex","formula":"NOT (p AND q)"},)j"
+            R"j({"name":"goal","kind":"seek","formula":"EVENTUALLY q"},)j"
+            R"j({"name":"safe","kind":"forbid","formula":"!p || F q"},)j"
+            R"j({"name":"count","kind":"require","formula":"p>=2 && q"}])j";
+        std::string doc = makeDoc();
+        doc.insert(1, std::string(props) + ",");
+        const LoadResult r = JsonNetLoader::loadJson(doc);
+        T_VERIFY2(r.ok(), minitest::cstr(r.report()));
+        if (r.ok()) {
+            T_COMPARE(r.net->properties.size(), std::size_t(4));
+            if (r.net->properties.size() == 4) {
+                T_COMPARE(r.net->properties[0].name, std::string("mutex"));
+                T_COMPARE(r.net->properties[0].kind, pn::TemporalKind::Require);
+                T_COMPARE(r.net->properties[0].formula, std::string("NOT (p AND q)"));
+                T_COMPARE(r.net->properties[1].kind, pn::TemporalKind::Seek);
+                T_COMPARE(r.net->properties[1].formula, std::string("F q"));
+                T_COMPARE(r.net->properties[2].kind, pn::TemporalKind::Forbid);
+                T_COMPARE(r.net->properties[2].formula, std::string("NOT p OR F q"));
+                T_COMPARE(r.net->properties[3].formula, std::string("p >= 2 AND q"));
+            }
+        }
+        checkWriterRoundTrip(r);
+    }
+
+    void temporalPropertiesAreValidated()
+    {
+        auto withProperties = [](const char *properties) {
+            std::string doc = makeDoc();
+            doc.insert(1, std::string("\"properties\":") + properties + ",");
+            return JsonNetLoader::loadJson(doc);
+        };
+        {
+            const LoadResult r = withProperties(R"({"name":"x","formula":"p"})");
+            T_VERIFY(!r.ok());
+            T_VERIFY(hasIssue(r, LoadIssue::Severity::Error, "$.properties", "must be an array"));
+        }
+        {
+            const LoadResult r = withProperties(R"([3])");
+            T_VERIFY(!r.ok());
+            T_VERIFY(hasIssue(r, LoadIssue::Severity::Error, "$.properties[0]", "must be an object"));
+        }
+        {
+            const LoadResult r = withProperties(R"([{"kind":"seek","formula":"p"}])");
+            T_VERIFY(!r.ok());
+            T_VERIFY(hasIssue(r, LoadIssue::Severity::Error, "$.properties[0]", "missing required key \"name\""));
+        }
+        {
+            const LoadResult r = withProperties(R"([{"name":"","formula":"p"}])");
+            T_VERIFY(!r.ok());
+            T_VERIFY(hasIssue(r, LoadIssue::Severity::Error, "$.properties[0].name", "empty"));
+        }
+        {
+            const LoadResult r = withProperties(
+                R"([{"name":"x","formula":"p"},{"name":"x","formula":"q"}])");
+            T_VERIFY(!r.ok());
+            T_VERIFY(hasIssue(r, LoadIssue::Severity::Error, "$.properties[1].name", "duplicate"));
+        }
+        {
+            const LoadResult r = withProperties(R"([{"name":"x","kind":"want","formula":"p"}])");
+            T_VERIFY(!r.ok());
+            T_VERIFY(hasIssue(r, LoadIssue::Severity::Error, "$.properties[0].kind",
+                              "must be \"require\", \"forbid\" or \"seek\""));
+        }
+        {
+            const LoadResult r = withProperties(R"([{"name":"x","kind":"seek","formula":"z"}])");
+            T_VERIFY(!r.ok());
+            T_VERIFY(hasIssue(r, LoadIssue::Severity::Error, "$.properties[0].formula",
+                              "unknown place"));
+        }
+        {
+            const LoadResult r = withProperties(R"([{"name":"x","formula":7}])");
+            T_VERIFY(!r.ok());
+            T_VERIFY(hasIssue(r, LoadIssue::Severity::Error, "$.properties[0].formula",
+                              "must be a string"));
+        }
+        {
+            const LoadResult r = withProperties(
+                R"([{"name":"x","kind":"seek","formula":"p","extra":1}])");
+            T_VERIFY2(r.ok(), minitest::cstr(r.report()));
+            T_VERIFY(hasIssue(r, LoadIssue::Severity::Warning, "$.properties[0].extra", "unknown key"));
+        }
+    }
+
     // DeepSeek V4.1 Flash: the specification/SUT metadata and the model's
     // campaign-log location (doku section 42). Absent keys stay empty; an
     // explicitly empty value is refused.
@@ -1483,6 +1580,8 @@ int main()
     T_RUN(TstJsonNetLoader, fixedClaimIsValidated);  // DeepSeek V4.1 Flash
     T_RUN(TstJsonNetLoader, writerRoundTripsTheShippedModels);  // DeepSeek V4.1 Flash
     T_RUN(TstJsonNetLoader, writerRoundTripsEveryAnnotation);  // DeepSeek V4.1 Flash
+    T_RUN(TstJsonNetLoader, temporalPropertiesAreParsed);  // DeepSeek V4.1 Flash
+    T_RUN(TstJsonNetLoader, temporalPropertiesAreValidated);  // DeepSeek V4.1 Flash
     T_RUN(TstJsonNetLoader, specificationMetadataIsParsed);  // DeepSeek V4.1 Flash
     T_RUN(TstJsonNetLoader, preludeAndInterludeAreParsed);  // DeepSeek V4.1 Flash
     T_RUN(TstJsonNetLoader, preludeAndInterludeAreValidated);  // DeepSeek V4.1 Flash

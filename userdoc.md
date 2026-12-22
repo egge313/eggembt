@@ -197,6 +197,22 @@ what is worth noting:
   one transition. When a specification evolves from a crash prediction to a
   fixed claim (or back), `diff` reports a crash/fixed swap and
   `--reuse-log` refuses the merge (§8.9, §13.6).
+- **Temporal properties** — a root-level `"properties"` array declares
+  finite-trace linear temporal logic formulas over the model's places:
+
+  ```json
+  {"properties": [{"name": "safe", "kind": "require", "formula": "G NOT q"},
+                  {"name": "goal", "kind": "seek", "formula": "F done"}]}
+  ```
+
+  `name` must be unique, `kind` is `"require"` (default), `"forbid"`, or
+  `"seek"`, and `formula` uses place atoms (`p`, or `p >= n` for a whole
+  number n ≥ 1), Boolean connectives (`NOT`/`!`, `AND`/`&&`, `OR`/`||`,
+  `IMPLIES`/`->`) and temporal operators (`G`/`ALWAYS`, `F`/`EVENTUALLY`,
+  `X`/`NEXT`, `U`/`UNTIL`). The loader validates the formula and stores its
+  canonical spelling. A satisfied property is the bonus of a target; a
+  violated obligation ends the run as `property_violated`; unresolved
+  formulas are reported as unfinished (§6.13).
 - **The testing strategy** — a root-level `"strategy"` object says what the
   campaign should weigh more, without changing the SUT: `{"goals":
   "balanced" | "targets" | "coverage", "errors": "balanced" | "seek" |
@@ -486,7 +502,7 @@ of §7 hash.
 **Run.** A **run** is one encounter with the SUT: start in an initial
 marking, interact — send inputs, watch outputs — and end. Every end has a
 name (§6, §10): `completed`, `deviation`, `quiescence`, `livelock`,
-`error_reached`, `sut_crashed`, `aborted`.
+`error_reached`, `sut_crashed`, `aborted`, `property_violated`.
 
 **Campaign.** A **campaign** is everything one `eggembt campaign` invocation
 does: a sequence of runs (by default up to `--max-runs 20`) until the coverage
@@ -1068,6 +1084,70 @@ test still counts internal edges like any other edge.
 - Run ends `livelock`: the SUT kept talking without progress long enough.
   Check the timeout first — it is a heuristic. A static terminal cycle is a
   likely place for it, but neither necessary nor sufficient.
+
+---
+
+### 6.13 Temporal properties — `property_violated` and unfinished equations
+
+A model can state finite-trace linear temporal logic (LTLf) properties over
+its places, in a root-level `"properties"` array (§2.3). Each entry has a
+unique `name`, a `kind`, and a `formula`; the `kind` describes what a
+definite truth means.
+
+**Syntax.** An atom is a place id `p` (true when the place has at least one
+token) or `p >= n` (at least n tokens; n ≥ 1). The connectives are `NOT`
+(`!`), `AND` (`&&`), `OR` (`||`), and `IMPLIES` (`->`); temporal operators
+are `G` (`ALWAYS`), `F` (`EVENTUALLY`), `X` (`NEXT`), and `U` (`UNTIL`).
+Precedence from lowest to highest: `IMPLIES` (right-associative), `OR`,
+`AND`, `U` (right-associative), unary `NOT`/`G`/`F`/`X`, atoms. A place id
+wins over an operator word with the same spelling. The loader stores a
+canonical form: uppercase Boolean words, short temporal operators, minimal
+parentheses, and `p` for `p >= 1`; an operator whose word collides with a
+place id takes its alternate spelling.
+
+**Evaluation.** The formula is evaluated from the start of each run's trace
+over the belief sets (§4), not over one guessed marking. An atom is true
+when it holds in every possible marking of the belief, false when it holds in
+none, and unknown otherwise. While the run is open, unresolved future
+positions are unknown. At the end of the finite trace, `X` is false at the
+last position and `G`, `F`, and `U` have their finite-trace meanings. A
+definite verdict latches at the credited step where it first became certain;
+the reported `step` is that step.
+
+The three kinds and their verdicts:
+
+| kind | definite true | definite false | undecided at the end |
+|------|---------------|----------------|----------------------|
+| `require` | satisfied | violated | unfinished |
+| `forbid` | violated | satisfied | unfinished |
+| `seek` | satisfied | unfinished | unfinished |
+
+A `seek` property is a test goal: it is never an error, and a definite false
+on an open prefix stays pending until the end can rule it out. A `require`
+is a checked obligation; `forbid` is its dual.
+
+**Effects.** A satisfied property is the bonus of a target (§5): the run
+continues and carries a note, and when the ants are on the campaign deposits
+the target amount of attract pheromone (2.0 by default) on every marking the
+belief still considers possible. A violated `require` or `forbid` has the
+effect of an error (§6.2): the run ends as `property_violated`, the detail
+names the property and its canonical formula, the campaign verdict is
+`fail`, the campaign counts it in `faults`, and the process exit code is 1
+(§8.1). A final check after the last settle runs on the closed finite trace,
+so a violation decided there overrides any earlier outcome. An unfinished
+formula is reported in the run notes and the temporal table but does not
+fail the run.
+
+**Where to see it.** The run line shows `property_violated` in the outcome
+slot; the console report prints a **Temporal properties** table of counts
+and a **Temporal property reports** list of every non-satisfied verdict
+(§10.1). Every run in the JSON report carries `properties` entries
+`{name, kind, formula, status, step}` with `status` one of `satisfied`,
+`violated`, `unfinished`, or `pending`, and the top level carries the
+aggregate `temporal_properties` (§10.2). The verdicts travel in the run log
+and the campaign log, so `report` rebuilds them after the model has run
+and the campaign diary retains them (§10.5, §10.7). A violated property
+is a fault, not an infrastructure error; `unfinished` is not a fault.
 
 ---
 
@@ -1657,7 +1737,7 @@ install it — prerequisites, `cmake --install`, platform notes, troubleshooting
 ### 8.1 The commands
 
 ```
-eggembt v0.2.9 - model-based testing with Petri-net specifications
+eggembt v0.3.7 - model-based testing with Petri-net specifications
 
 Usage: eggembt <command> [options]
 
@@ -1687,7 +1767,8 @@ Commands:
   credits          print the credits
   help [COMMAND]   this text, or help for one command
 
-Exit codes: 0 ok, 1 faults found (deviation, quiescence, livelock), 2 usage or
+Exit codes: 0 ok, 1 faults found (deviation, quiescence, livelock,
+property_violated), 2 usage or
 model error, 3 infrastructure problems (agent, connection), 4 coverage
 incomplete (--require-complete).
 ```
@@ -1703,7 +1784,7 @@ Exit codes (the help states them; they are exact):
 | code | meaning |
 |------|---------|
 | 0 | ok |
-| 1 | faults found — a run ended `deviation`, `quiescence`, or `livelock` |
+| 1 | faults found — a run ended `deviation`, `quiescence`, `livelock`, or `property_violated` |
 | 2 | usage or model error (bad arguments, a model that does not load) |
 | 3 | infrastructure problems (agent, connection) |
 | 4 | coverage incomplete, with `--require-complete` |
@@ -1711,7 +1792,8 @@ Exit codes (the help states them; they are exact):
 Note the split: `error_reached` and `sut_crashed` do **not** exit 1 by
 themselves — those are situations the campaign *seeks* (declared errors,
 post-mortems). The faults that fail the process are the ones where the SUT
-contradicted the model or hung.
+contradicted the model or hung, or where it violated a temporal property
+(§6.13).
 
 ### 8.2 Choosing the SUT
 
@@ -2817,6 +2899,12 @@ Time  campaign 25.5 ms, mean run 25.4 ms (longest 25.4 ms), 313.7 events/s
   death was attributed to an implicit entry), this table follows the run
   lines: per crash site its prediction, the status of its experiment, its
   attempts, crashes, and dumps (§6.11).
+- **Temporal properties** — when the model declares temporal properties
+  (§6.13), a **Temporal properties** table lists each property's name,
+  kind, canonical formula, and counts of satisfied, violated, unfinished,
+  and pending verdicts; a **Temporal property reports** block then lists
+  every non-satisfied verdict with its run, status, property, step, and
+  formula.
 - **Fixed claims disproved** — when a spontaneous crash refuted a transition's
   `"fixed"` claim, this table names the run, the transition, the claim and
   the attribution; a run line repeats the shorter `fixed disproved` note
@@ -2851,7 +2939,8 @@ Time  campaign 25.5 ms, mean run 25.4 ms (longest 25.4 ms), 313.7 events/s
 `livelock_policy`, `satisfied_target_policy`, `dump_on_deviation`, `dump_on_quiescence`,
 `dump_on_livelock`, `tsuffix`, `unexplored_attraction`, `restored_pheromones`,
 `merge_channels`, `crash_level`, `crash_attempts`, `crash_predictions`,
-`crash_kinds`, `coverage_curve`, `specification_findings`, `hook_timeout`,
+`crash_kinds`, `coverage_curve`, `temporal_properties`,
+`specification_findings`, `hook_timeout`,
 `hook_runs`, `strategy`, `evaporate_between_runs`, `evaporation_attract`,
 `evaporation_repel`, `evaporate_restored_pheromones`, `time_budget_ms`, `hunt_rare`,
 `rare_transitions`, `transition_quiescence`, `overlap`, `time`, `notes`, and,
@@ -2922,7 +3011,14 @@ marking}` (§6.1, §6.12). Every run object in a run or campaign JSON carries
 or `transition`. A run-log line omits the key when there was none. The
 `report --json` view of a replayed log additionally has a top-level
 `first_errors` array of the same objects with a 1-based `run` field, so a
-script can select the trace to cut (§6.2, §10.5).
+script can select the trace to cut (§6.2, §10.5). Every run also carries
+`properties`, always present (possibly empty), an array of
+`{name, kind, formula, status, step}` temporal verdicts with `status` one of
+`satisfied`, `violated`, `unfinished`, or `pending`; the top-level
+`temporal_properties` aggregates them per property as
+`{name, kind, formula, satisfied, violated, unfinished, pending}` (§6.13).
+A `report --json` view of a replayed log carries `temporal_runs` instead of
+a live run array, one `{run, properties[]}` object per run with verdicts.
 
 ### 10.3 Backtraces — the textual report
 
@@ -2960,6 +3056,7 @@ certain (§4) — renders as `...` with a legend, instead of guessing a chain.
 | `error_reached` | a declared error marking / error transition (§6.2, §6.3) | — (sought) |
 | `sut_crashed` | the SUT died or was crashed for a post-mortem (§6.7) | — (a catastrophe to learn from) |
 | `aborted` | infrastructure: timeouts, overflow, agent faults (§6.8) | 3 if the campaign stops for it |
+| `property_violated` | a violated `require` or `forbid` temporal property (§6.13) | 1 |
 | `open` | the run is still being written (internal/log state) | — |
 
 ### 10.5 Inspecting a campaign afterwards
@@ -3009,11 +3106,13 @@ same bounded form.
 
 `report --json FILE` writes `runs_replayed`, `attempt`, `attempts`,
 `quiescence_checks`, `coverage`, `crash_kinds`, `coverage_curve`,
-`first_errors`, `specification_findings` and `fixed_disproved`: the fixed
-claims the recorded spontaneous crashes refuted, with each run, transition,
-claim, and attribution (§6.7). The console report rebuilt from a log prints
-the same crash-kind, equal-run, first-error, and specification-finding
-views as a live campaign.
+`first_errors`, `specification_findings`, `fixed_disproved`,
+`temporal_properties` and `temporal_runs`: the fixed claims the recorded
+spontaneous crashes refuted, with each run, transition, claim, and
+attribution (§6.7), and the temporal property summary and per-run verdicts
+(§6.13). The console report rebuilt from a log prints the same crash-kind,
+equal-run, first-error, specification-finding, and temporal views as a
+live campaign.
 
 **Coverage per element.** `run --coverage-elements --json FILE` or
 `report --coverage-elements --json FILE` add two arrays to the report:
@@ -3197,7 +3296,8 @@ inside a recorded command line is replaced by `***` on writing and on
 reading, so neither an old nor a new log can leak one. A run is one entry with
 its initial marking, outcome, detail, crash attribution and kind, timestamp,
 event and input counts, the ordered steps and events, the per-visit timing,
-and `first_error` when the run reached an error. Because the steps are there,
+`first_error` when the run reached an error, and `properties` when the model
+declares temporal properties (§6.13). Because the steps are there,
 the log can be replayed and the colony rebuilt. From it:
 
 - `report MODEL --log FILE` prints the coverage, outcomes, crash
@@ -3229,7 +3329,8 @@ the log can be replayed and the colony rebuilt. From it:
 **The campaign log** is the management diary. It carries the header, one
 entry per finished run, and one per campaign, each with the campaign id, the
 command line, the specification and SUT versions, a verdict, and the
-coverage. It has no steps, so it cannot be replayed and no pheromone can be
+coverage; a run entry also carries its temporal `properties` verdicts when
+the model declares any (§6.13). It has no steps, so it cannot be replayed and no pheromone can be
 rebuilt from it; its value is the audit trail and the quick answer "how did
 the campaign go?". From it:
 
@@ -3333,6 +3434,7 @@ any time; a campaign-log entry cannot, because the diary also carries
 | **merge channels** | the two independent halves of a rebuild: the good channel (attract: milestones and sought targets) and the bad channel (repel: catastrophe lessons); `--merge-good-only` and `--merge-bad-only` choose one (§7.3, §8.9) |
 | **prelude / interlude** | a transition marked as setup before the actual work / as a passage inside it; it still covers, but it teaches no pheromone and does not price a catastrophe's way in (§2.3, §13.7) |
 | **crash prediction** | a nondeterministic SUT crash declared in the model with its probable class; the campaign reproduces it until it is certain (§6.11) |
+| **temporal property** | a finite-trace LTL formula over places with kind `require`, `forbid`, or `seek`; a satisfied property is a target bonus, a violated obligation ends the run `property_violated`, and an undecided formula is reported `unfinished` (§6.13) |
 | **fixed claim** | the model's `"fixed"` annotation that a known bug at a transition is repaired, optionally with bug-tracker references; metadata, not a target (§2.3) |
 | **fixed disproved** | a spontaneous crash attributed to a transition whose `"fixed"` claim it refutes; reported per run and per report (§6.7) |
 | **crash/fixed swap** | a transition that had `"crash"` in OLD and `"fixed"` in NEW (or the reverse); `diff` reports it and `--reuse-log` refuses the merge (§8.9, §13.6) |
@@ -4084,34 +4186,66 @@ seconds of CPU, reaching 15,738 of 32,252 markings (49%) and 18,527 of
 limit stopped it, not the 5,000-marking cap or the 300-second budget (mean
 run 270.8 ms, longest 708.8 ms, 145.8 events/s). The marginal yield fell
 from 9.4 to 7.7 new markings per run; the daily additions are now 5,032,
-3,864, 2,718, 2,265, and 1,859 over 1,140 runs. The series is reported in
-`journal.md` §69--72 and continued daily.
+3,864, 2,718, 2,265, and 1,859 over 1,140 runs.
 
-**The L3 daily suite.** A second daily series runs alongside L1: all five
-alternative trail rules plus Tabu (`--ant-algorithm mmas`, `pacs`, `gacs`,
-`scratch`, `persistent`, `tabu`) crossed with the two pair layers
-`--ptail 3` and `--tsuffix 4`. Each of the twelve variants has its own
-tracked campaign diary and untracked replay run log under
-`contrib/long-running-l3/`, named `<rule>-<pair>.campaign.jsonl` and
-`<rule>-<pair>.runs.jsonl`. The wrapper is:
+Day 6 used the same command with the day 6 note:
 
-    ./contrib/long-running-l3.sh 1 "20 December 2026" 4
+    ./build/eggembt campaign contrib/long-running.json \
+      --agent "./build/long-running-agent both-fixed" \
+      --quiescence 40 --goal-priority coverage \
+      --budget 300s --max-runs 240 --max-markings 5000 \
+      --log contrib/long-running.runs.jsonl \
+      --log-file contrib/long-running.campaign.jsonl \
+      --log-note "L1 daily campaign, 21 December 2026, day 6: about 5000 new markings"
+
+Campaign entry 38 is timestamped 2026-12-21T04:59:42Z with runs from
+04:58:20Z to 04:59:42Z, and the note date agrees. It added 240 runs, 1,578
+markings, and 2,058 edges in 82.5 seconds and 73.2 seconds of CPU, reaching
+17,316 of 32,252 markings (54%) and 20,585 of 43,002 edges (48%), with all
+138 transitions and 137 places again. The run limit stopped it, not the
+5,000-marking cap or the 300-second budget (mean run 343.1 ms, longest
+695.7 ms). The marginal yield fell from 7.7 to 6.6 new markings per run;
+the daily additions are now 5,032, 3,864, 2,718, 2,265, 1,859, and 1,578
+over 1,380 runs. The series is reported in `journal.md` §69--72 and §74
+and continued daily.
+
+**The L3 daily suite.** A second daily series was restarted on 21 December
+2026 alongside L1. It runs all five alternative trail rules plus Tabu
+(`--ant-algorithm mmas`, `pacs`, `gacs`, `scratch`, `persistent`, `tabu`),
+each with `--ptail 3`, with `--tsuffix 4`, and without a pair layer, plus
+classic (`--ant-algorithm classic`) and a no-ants control (`--no-ants`):
+twenty campaigns in all. Each variant has its own tracked campaign diary
+and untracked replay run log under `contrib/long-running-l3/`, named
+`<variant>.campaign.jsonl` and `<variant>.runs.jsonl` (for example
+`mmas-ptail3`, `mmas-tsuffix4`, `mmas-nopair`, `classic`, `no-ants`). The
+wrapper is:
+
+    ./contrib/long-running-l3.sh 1 "21 December 2026" 4
 
 The arguments are the day number, the date text used in `--log-note`,
 and the number of concurrent campaigns (default 4). The suite uses the
 same model, agent, quiescence, priority, 300-second budget, 240-run
-limit, and 5,000-marking cap as L1, plus `--ant-algorithm` and the pair
-flag. All twelve day 1 campaigns on 20 December 2026 stopped on the
-5,000-marking cap, in 179--236 runs and 68.1--95.4 seconds of CPU, and
-covered all 138 transitions and 137 places. Tabu had the lowest CPU
-(68.1--68.5 s) and tied MMAS and PACS at 179 runs; GACS needed the most
-runs (236) but found the most edges (5,704--5,715 against 5,539--5,576).
-The pair layers changed nothing on day 1 for MMAS, PACS, Scratch, and
-Tabu, one run and three edges for Persistent, and 11 markings and 11
-edges for GACS. The day-by-day tables and short analysis for L1 days
-1--5 and L3 are in `docs/long-running-history.md`; the question of
-whether P-tail and T-suffix diverge later stays open and both diaries
-continue daily.
+limit, and 5,000-marking cap as L1, plus `--ant-algorithm` and the chosen
+pair flag, or `--no-ants` for the control. All twenty restarted day 1
+campaigns on 21 December 2026 finished cleanly, covered all 138 transitions
+and 137 places, and stopped either on the 5,000-marking cap (nineteen) or
+on the 240-run limit (no-ants, 4,415 markings, 5,131 edges, 89.6 s CPU).
+Classic recorded 179 runs, 5,009 markings, 5,542 edges, and 77.0 s CPU.
+Tabu used 74.8--75.5 s CPU and PACS 74.3--75.1 s in 179 runs with the same
+5,009/5,542; MMAS used 77.2--78.3 s, Scratch 78.0--78.2 s, and Persistent
+78.8--79.4 s in 179--188 runs; GACS needed 236 runs and 99.3--100.6 s CPU
+but found the most edges, 5,704--5,715. The pair layers often changed
+nothing on day 1: PACS and Tabu gave identical counts in all three modes,
+Scratch likewise, MMAS without a pair layer used four more runs and found
+12 more markings and 24 more edges, Persistent without a pair layer or
+with T-suffix 4 used one more run and found three more edges than P-tail 3,
+and GACS with P-tail 3 found 11 more markings and 11 more edges than the
+other two modes. An earlier twelve-campaign L3 pilot on 20 December 2026
+was superseded by this restart; its record is kept in
+`docs/long-running-history.md` together with the day-by-day tables and
+short analysis for L1 days 1--6 and restarted L3. The question of whether
+P-tail and T-suffix diverge later stays open and both series continue
+daily.
 
 ### 13.10 A checklist
 

@@ -1,5 +1,7 @@
 #include "io/JsonNetLoader.h"
 
+#include "model/Temporal.h"
+
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -1147,6 +1149,63 @@ void parseStrategy(const JsonValue &root, Net &net, Diag &d)
     }
 }
 
+// DeepSeek V4.1 Flash: the temporal properties (v0.3.7, TODO.md item T17).
+// Each entry is a named formula; the loader parses it against the model's
+// places and keeps the canonical spelling, so a write/reload round-trips.
+void parseProperties(const JsonValue &root, Net &net, Diag &d)
+{
+    const JsonValue *v = root.find("properties");
+    if (!v)
+        return;
+    if (!v->isArray()) {
+        d.error("$.properties", "must be an array");
+        return;
+    }
+    std::set<std::string> names;
+    for (std::size_t i = 0; i < v->items().size(); ++i) {
+        const JsonValue &o = v->items()[i];
+        const std::string p = at("$.properties", i);
+        if (!o.isObject()) {
+            d.error(p, "must be an object");
+            continue;
+        }
+        warnUnknownKeys(o, {"name", "kind", "formula"}, p, d);
+        TemporalProperty prop;
+        bool ok = true;
+        if (!getString(o, "name", p, d, true, prop.name))
+            ok = false;
+        else if (prop.name.empty()) {
+            d.error(sub(p, "name"), "must not be empty");
+            ok = false;
+        } else if (!names.insert(prop.name).second) {
+            d.error(sub(p, "name"), "duplicate property name " + quoted(prop.name));
+            ok = false;
+        }
+        std::string kindText = "require";
+        if (o.find("kind") && !getString(o, "kind", p, d, false, kindText))
+            kindText.clear();
+        if (!parseTemporalKind(kindText, prop.kind)) {
+            d.error(sub(p, "kind"), "must be \"require\", \"forbid\" or \"seek\", not " + quoted(kindText));
+            ok = false;
+        }
+        if (!getString(o, "formula", p, d, true, prop.formula))
+            ok = false;
+        if (ok) {
+            TemporalFormula parsed;
+            std::string canonical;
+            std::string error;
+            if (!parseTemporalFormula(net, prop.formula, parsed, canonical, error)) {
+                d.error(sub(p, "formula"), "invalid temporal formula: " + error);
+                ok = false;
+            } else {
+                prop.formula = canonical;
+            }
+        }
+        if (ok)
+            net.properties.push_back(std::move(prop));
+    }
+}
+
 void parseMarkings(const JsonValue &root, Net &net, Diag &d)
 {
     const std::string base = "$.markings";
@@ -1205,8 +1264,8 @@ LoadResult JsonNetLoader::loadValue(const JsonValue &root)
     }
 
     warnUnknownKeys(root, {"$schema", "version", "name", "spec_version", "sut_version", "log_file",
-                           "places", "transitions", "arcs", "markings", "strategy"}, "$",
-                    d);  // DeepSeek V4.1 Flash: "strategy", "spec_version", "sut_version", "log_file"
+                           "places", "transitions", "arcs", "markings", "strategy", "properties"}, "$",
+                    d);  // DeepSeek V4.1 Flash: "strategy", "properties", "spec_version", "sut_version", "log_file"
 
     if (const JsonValue *version = root.find("version")) {
         std::uint32_t v = 0;
@@ -1242,6 +1301,7 @@ LoadResult JsonNetLoader::loadValue(const JsonValue &root)
     finishTransitions(net, d);
     parseMarkings(root, net, d);
     parseStrategy(root, net, d);  // DeepSeek V4.1 Flash: doku section 27
+    parseProperties(root, net, d);  // DeepSeek V4.1 Flash: v0.3.7, TODO.md item T17
 
     LoadResult result;
     const bool failed = d.hasErrors();

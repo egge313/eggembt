@@ -19,6 +19,7 @@ const char *toString(RunOutcome o)
     case RunOutcome::Deviation:    return "deviation";
     case RunOutcome::SutCrashed:   return "sut_crashed";
     case RunOutcome::Aborted:      return "aborted";
+    case RunOutcome::PropertyViolated: return "property_violated";
     }
     return "aborted";
 }
@@ -28,7 +29,7 @@ bool parseOutcome(const std::string &s, RunOutcome &out)
     static const RunOutcome all[] = {RunOutcome::Completed, RunOutcome::Quiescence,
                                      RunOutcome::Livelock,  RunOutcome::ErrorReached,
                                      RunOutcome::Deviation, RunOutcome::SutCrashed,
-                                     RunOutcome::Aborted};
+                                     RunOutcome::Aborted, RunOutcome::PropertyViolated};
     for (RunOutcome o : all) {
         if (s == toString(o)) {
             out = o;
@@ -100,6 +101,7 @@ PersistedRun toPersisted(const ReachabilityGraph &rg, const RunRecord &run)
     pr.crashKind = run.crashKind;                // DeepSeek V4.1 Flash
     pr.crashAttempts = run.crashAttempts;        // GLM-5.3-Flash
     pr.hooks = run.hookRuns;                     // GLM-5.3-Flash
+    pr.temporal = run.temporal;                  // DeepSeek V4.1 Flash: v0.3.7
 
     const Marking start = rg.marking(run.initial);
     for (const NamedMarking &m : net.initialMarkings) {
@@ -189,6 +191,7 @@ ReplayResult replayEvents(CoverageDb &db, ReachabilityGraph &rg, const Persisted
     // DeepSeek V4.1 Flash: the attribution travels too, so a report reads the
     // same crash site from the log as the live run did (doku section 46).
     db.adoptCrashAttribution(result.run, pr.crashAttribution);
+    db.adoptTemporalResults(result.run, pr.temporal);  // DeepSeek V4.1 Flash: v0.3.7
     result.ok = true;
     return result;
 }
@@ -261,6 +264,7 @@ ReplayResult replay(CoverageDb &db, ReachabilityGraph &rg, const PersistedRun &p
     // (v0.2.9, TODO.md item 7); a trace-to-error view reads it after a replay.
     db.adoptFirstError(result.run, pr.firstError);
     db.adoptHookRuns(result.run, pr.hooks);  // GLM-5.3-Flash: records travel, commands do not re-run
+    db.adoptTemporalResults(result.run, pr.temporal);  // DeepSeek V4.1 Flash: v0.3.7
     result.ok = true;
     return result;
 }

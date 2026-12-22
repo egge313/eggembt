@@ -7088,3 +7088,207 @@ Egge's `TODO-done.md`; the untracked backups, lock files,
 and `temp/` are not staged.  Egge's review, commit, and push remain.
 T6, T8, T10, T15, T16, F2, and the L2 series are left for later; the L1
 and L3 diaries continue tomorrow.
+
+## 74. Update: 22 December 2026 (DeepSeek V4.1 Flash)
+
+The tasks in `TODO.md` for this round were:
+
+> T17. [New, former F2] Feature: We need to introduce temporal logic to
+> the specification. A satisfied TL equation matches the bonus of a
+> target. A failed TL equation matches the effect of an error. Report
+> unfinished equations as well.
+
+> T18. [New] Publication: Check the sanity of the changes proposed by
+> Claude regarding tabu search. Possibly remove your own editing.
+
+> L0. [House rule] Run all the long running tests head to head, so that
+> they are all in the same day.
+
+> L1. [Unchanged] Using the long-running test for a huge state space, do
+> a daily campaign with the following objective: Try to reach full
+> coverage with a daily effort of, say, max 5000 markings under a
+> wall-clock cap. The next day you will continue with today's pheromones
+> and markings. My hypothesis is that after a while the advance is going
+> to be slow. IMHO we may need to find a way to run eggembt as quickly as
+> possible to the unresolved markings first (this is a candidate for a new
+> feature, something like --expansionist), and only then resume to normal
+> vanilla/T-suffix order of things. Describe the longterm task test setup
+> verbatim. Report daily about the findings and progress.
+
+> L3. [Modified, Restart] Start anew an additional long-running test for
+> all the ACOs plus tabu search with P-tail/T-suffix/without plus classic
+> plus no-ants. Keep it up alongside with the original long-running.
+
+> L4. Just run the long tests once daily. Do not overanalyse. Do not worry
+> about other load on the machine, except in obvious situation (i.e.
+> results worse than 25% off from what is expected). This is the
+> long-running tests: the results will smooth out eventually, even in a
+> couple of days.
+
+> L5. [New] For each day, write an analysis and tables of the results
+> into docs/long-running-history.md.
+
+### T17: temporal properties
+
+Temporal logic is implemented as a finite-trace linear temporal logic
+(LTLf) over the model's places.  A root-level `properties` array holds
+entries `{name, kind, formula}`; `kind` is `require` (default), `forbid`,
+or `seek`.  An atom is a place id `p` or a threshold `p >= n` for a whole
+number `n >= 1`.  The connectives are `NOT` (`!`), `AND` (`&&`), `OR`
+(`||`), and `IMPLIES` (`->`); the temporal operators are `G` (`ALWAYS`),
+`F` (`EVENTUALLY`), `X` (`NEXT`), and `U` (`UNTIL`).  Precedence is
+implication (right-associative) lowest, then disjunction, conjunction,
+until (right-associative), the unary operators, and atoms.  A real place
+id wins over an operator word of the same spelling.  The parser stores a
+canonical form: uppercase Boolean words, the short temporal operators,
+minimal parentheses, and `p` for `p >= 1`; a colliding operator takes its
+alternate spelling.  `src/model/Temporal.h/.cpp` contains the syntax tree,
+parser, canonical printer, and evaluator.
+
+The formula is evaluated from the start of each run's finite trace using
+the three-valued belief valuation: an atom is true when it holds in every
+possible marking, false when it holds in none, and unknown otherwise.
+While the run is open, unresolved future positions are unknown; at the end
+of the finite trace, `X` is false at the last position and `G`, `F`, and
+`U` take their finite-trace meanings.  A definite verdict latches at the
+first step where it becomes certain.  For `require`, definite true is
+`satisfied` and definite false is `violated`; for `forbid` the two swap;
+for `seek`, true is `satisfied` and false or unresolved at the end is
+`unfinished`.  An unresolved `require` or `forbid` at the end is also
+`unfinished`.
+
+A satisfied `require` or `seek` acts as the bonus of a target: the run
+continues with a note, and the campaign deposits the target amount of
+attract pheromone on every believed state.  A violated `require` or
+`forbid` acts as an error: `RunOutcome::PropertyViolated` is appended
+(the string is `property_violated`), the line detail names the property
+and formula, the campaign verdict is `fail`, it is counted in `faults`,
+and the process exits with code 1.  A final settle check runs on the
+closed finite trace, so a violation decided there overrides an earlier
+outcome and records any unfinished notes.  `rep.usageCap` is set only for
+a capped campaign whose outcome is `Completed`.
+
+`src/engine/TemporalMonitor.h/.cpp` drives the evaluation and latches
+verdicts.  `Net`, `JsonNetLoader`, and `JsonNetWriter` carry the model
+properties; `CoverageDb`, `RunLog`, and `RunLogIO` retain per-run verdicts;
+`Session` applies satisfaction, violation, and the final check;
+`CampaignLog` records the temporal verdicts and treats
+`property_violated` as `fail`.  `Report` prints a **Temporal properties**
+table and lists non-satisfied verdicts; JSON reports carry per-run
+`properties` entries `{name, kind, formula, status, step}` with status
+`pending`, `satisfied`, `violated`, or `unfinished`, and the aggregate
+`temporal_properties` `{name, kind, formula, satisfied, violated,
+unfinished, pending}`; `report --json` carries `temporal_properties` and
+`temporal_runs` instead of the live run list.  `CMakeLists.txt` adds the
+new sources and `tst_temporal`.  `tests/tst_temporal.cpp`,
+`tests/tst_jsonnetloader.cpp`, `tests/tst_runlogio.cpp`, and the
+`temporal-properties` block of `cli_test.sh` cover parsing, canonical
+printing, collisions, truth tables, belief uncertainty, latch and final
+check, verdict kinds, JSON, logs, and replay.
+
+### T18: publication cleanup
+
+The working `kettunen2026.tex` had a pasted block from Claude between
+`%% Claude's suggested text` and `%% Existing text` containing a duplicate
+variant table, repeated rule, experiment, and protocol paragraphs, and
+editorial notes.  The whole block was removed, and the useful material
+was reconciled into `\section{Considering which ACO variants to select}`:
+the transfer introduction, `tab:variants` (with the caption reference
+corrected to `sec:aco`), and new MMAS, PACS/GACS, ACS Scratch/Persistent,
+and Soft tabu paragraphs.  The classic/MMAS subsection received
+`\label{sec:mmas}` for the table's reference.  The already-cleaned
+`\subsection{The soft tabu}` remains as the single description of the
+ring of the last `k` traversed edges, the soft penalty, aspiration, and
+lack of cross-walk memory.  Duplicate forward-view, experiment, and
+protocol paragraphs from the paste were skipped because equivalent
+sections already exist later.
+
+The Scratch/Persistent citation was corrected to Dorigo and Stützle and
+the Eyckelhof and Snoek traffic-jam citation sentence was retained in the
+literature review.  The new `eyckelhof2002ant` entry in
+`publication/references.bib` was kept, no bibliography entry was deleted,
+and the file's missing final newline was added.
+
+### Publication, user manual, and version
+
+The publication gained `\subsection{Temporal properties}` after the belief
+sets, with the property syntax, precedence, canonical form, belief-based
+finite-trace evaluation, verdict table, target bonus and error effect,
+the final settle check, and the JSON/report/log fields.  The draft date
+is 21 December 2026 and the title block carries `Version v0.3.7` only
+(there is no other version in the body except the static Appendix II
+`v0.1.0`).  `src/Version.h`, `README.md`, `INSTALL.md`, and the CLI test
+pins were updated to `v0.3.7`.  The application section's L1 text now
+includes day 6 and its L3 text describes the restarted twenty-campaign
+series; the selection paragraph records the L3 day-1 Tabu numbers with
+the marking-cap caveat.
+
+`userdoc.md` now documents the `properties` syntax in §2.3,
+`property_violated` in the outcome list and exit-code row, a new §6.13 on
+temporal properties and unfinished equations, the report table and JSON
+keys, the run and campaign log fields, the glossary entry, and day 6 plus
+the restarted L3 suite in §13.9.
+
+### L1: day 6 (21 December 2026)
+
+L1 continued head-to-head with the restarted L3 using the same model,
+agent, quiescence, priority, and limits.  Campaign 38 ran 240 runs from
+`04:58:20Z` to `04:59:42Z` (entry timestamp `2026-12-21T04:59:42Z`) with
+note "L1 daily campaign, 21 December 2026, day 6: about 5000 new
+markings".  It added 1,578 markings and 2,058 edges, reached 17,316 of
+32,252 markings (54%) and 20,585 of 43,002 edges (48%), covered all 138
+transitions and 137 places, found zero faults, and stopped on the run
+limit.  Wall time was 82.5 s, CPU time 73.2 s, mean run 343.1 ms, and
+longest run 695.7 ms.  The yield fell to 6.6 new markings per run; the
+series now totals 1,380 runs and 17,316 markings.
+
+### L3: restarted day 1 (21 December 2026)
+
+`contrib/long-running-l3.sh` was rewritten for the restarted series of
+twenty campaigns: MMAS, PACS, GACS, Scratch, Persistent, and Tabu each
+with `--ptail 3`, with `--tsuffix 4`, and without a pair layer, plus
+`classic` and a `no-ants` control.  The old twelve-campaign pilot diaries
+were restarted from campaign 1 (the pilot is superseded and its summary
+is kept in `docs/long-running-history.md`), and the eight new variants
+have new tracked diaries.  The day-1 invocation was:
+
+    ./contrib/long-running-l3.sh 1 "21 December 2026" 4
+
+All twenty campaigns finished cleanly with zero faults, covered all 138
+transitions and 137 places, and started between `04:59:48Z` and
+`05:03:54Z`; campaign entries ended between `05:02:03Z` and `05:06:06Z`.
+The nineteen ant-running campaigns stopped on the marking cap in 179--236
+runs, and the no-ants control stopped on the run limit after 240 runs
+with 4,415 markings and 5,131 edges (89.6 s CPU).  Classic recorded 179
+runs, 5,009 markings, 5,542 edges, and 77.0 s CPU.  Tabu used 74.8--75.5
+s CPU and PACS 74.3--75.1 s in 179 runs with the same 5,009 markings and
+5,542 edges; MMAS used 77.2--78.3 s, Scratch 78.0--78.2 s, and Persistent
+78.8--79.4 s in 179--188 runs.  GACS used 236 runs and 99.3--100.6 s CPU
+but found the most edges, 5,704--5,715.  PACS, Scratch, and Tabu gave the
+same counts in all three pair modes; MMAS without a pair layer used four
+more runs and found 12 more markings and 24 more edges; Persistent with
+T-suffix 4 or without a pair layer used one more run and found three more
+edges than P-tail 3; GACS with P-tail 3 found 11 more markings and 11
+more edges than the other two modes.  No 25% load anomaly was apparent.
+
+### L5: day-by-day history
+
+`docs/long-running-history.md` gained L1 day 6 (tables, timing, and short
+analysis), the restarted L3 setup and the full day-1 tables and analysis,
+and a clearly marked superseded-pilot section preserving the 20 December
+twelve-campaign figures.  `userdoc.md` §13.9 was updated with day 6 and
+the restarted L3 suite.  The daily L1 and L3 diaries continue unchanged.
+
+### Build and records
+
+The publication was rebuilt with `sh build.sh`: `v0.3.7`, 74 pages, no
+overfull boxes and no undefined references; Appendix II remains the
+committed static `v0.1.0` text.  `cmake --build build -j4` had nothing to
+do after the last source build, and the full CTest run passed 23 of 23
+tests, including `tst_temporal`, `cli_test`, `publication_build`, and
+`mariadb_backend`.  The standalone CLI test also reported 78 tests, 0
+failures.  The intended source, test, documentation, publication, script,
+and tracked diary changes are staged; `TODO.md`, `TODO-done.md`, the run
+logs, backups, lock files, `contrib/file-server.campaign.jsonl`,
+`publication/svg-inkscape/`, and `temp/` are not staged.  Egge's review,
+commit, and push remain.

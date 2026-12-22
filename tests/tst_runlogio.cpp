@@ -798,6 +798,126 @@ struct TstRunLogIO {
         T_VERIFY(minitest::contains(r.error, "line 2"));
     }
 
+    // DeepSeek V4.1 Flash: temporal property verdicts (v0.3.7, TODO.md item
+    // T17) travel in the run log, the campaign log and a property_violated
+    // outcome; an unknown kind or status is refused rather than dropped.
+    void temporalPropertiesRoundTrip()
+    {
+        TempDir dir;
+        const std::string path = dir.filePath("temporal.jsonl");
+        PersistedRun run = sampleRun("violated", RunOutcome::PropertyViolated);
+        run.detail = "temporal property 'never' violated: G NOT q";
+        TemporalResult a;
+        a.name = "never";
+        a.kind = TemporalKind::Require;
+        a.formula = "G NOT q";
+        a.status = TemporalStatus::Violated;
+        a.step = 3;
+        TemporalResult b;
+        b.name = "goal";
+        b.kind = TemporalKind::Seek;
+        b.formula = "F q";
+        b.status = TemporalStatus::Unfinished;
+        b.step = 4;
+        TemporalResult c;
+        c.name = "safe";
+        c.kind = TemporalKind::Forbid;
+        c.formula = "p";
+        c.status = TemporalStatus::Satisfied;
+        c.step = 0;
+        run.temporal = {a, b, c};
+
+        RunLogWriter w;
+        std::string err;
+        T_VERIFY2(w.open(path, "0123456789abcdef", &err), minitest::cstr(err));
+        T_VERIFY2(w.append(run, &err), minitest::cstr(err));
+        w.close();
+
+        const RunLogReadResult r = readRunLog(path);
+        T_VERIFY2(r.ok, minitest::cstr(r.error));
+        T_COMPARE(r.contents.runs.size(), std::size_t(1));
+        if (r.contents.runs.size() == 1) {
+            const PersistedRun &back = r.contents.runs[0];
+            T_COMPARE(back.outcome, RunOutcome::PropertyViolated);
+            T_COMPARE(back.temporal.size(), std::size_t(3));
+            if (back.temporal.size() == 3) {
+                T_COMPARE(back.temporal[0].name, std::string("never"));
+                T_COMPARE(back.temporal[0].kind, TemporalKind::Require);
+                T_COMPARE(back.temporal[0].formula, std::string("G NOT q"));
+                T_COMPARE(back.temporal[0].status, TemporalStatus::Violated);
+                T_COMPARE(back.temporal[0].step, std::uint32_t(3));
+                T_COMPARE(back.temporal[1].kind, TemporalKind::Seek);
+                T_COMPARE(back.temporal[1].status, TemporalStatus::Unfinished);
+                T_COMPARE(back.temporal[2].kind, TemporalKind::Forbid);
+                T_COMPARE(back.temporal[2].status, TemporalStatus::Satisfied);
+            }
+        }
+
+        // The campaign log names the violation as a failure and carries the
+        // same per-property verdicts in every run entry.
+        const std::string diary = dir.filePath("temporal-campaign.jsonl");
+        Net net;
+        net.name = "n";
+        CampaignLog log;
+        T_VERIFY2(log.open(diary, net, "eggembt run n", {}, &err), minitest::cstr(err));
+        RunReport report;
+        report.outcome = RunOutcome::PropertyViolated;
+        report.detail = run.detail;
+        report.temporal = run.temporal;
+        T_VERIFY2(log.appendRun(report, &err), minitest::cstr(err));
+        CampaignReport campaign;
+        campaign.runs = {report};
+        campaign.complete = false;
+        campaign.stopReason = "property violated";
+        T_VERIFY2(log.appendCampaign(campaign, &err), minitest::cstr(err));
+        log.close();
+
+        const std::vector<JsonValue> lines = readCampaignLog(diary);
+        T_COMPARE(lines.size(), std::size_t(3));
+        if (lines.size() == 3) {
+            const JsonValue &entry = lines[1];
+            T_COMPARE(entry.find("outcome")->asString(), std::string("property_violated"));
+            T_COMPARE(entry.find("verdict")->asString(), std::string("fail"));
+            const JsonValue *properties = entry.find("properties");
+            T_VERIFY(properties && properties->isArray());
+            if (properties && properties->isArray()) {
+                T_COMPARE(properties->items().size(), std::size_t(3));
+                if (properties->items().size() == 3) {
+                    T_COMPARE(properties->items()[0].find("name")->asString(),
+                              std::string("never"));
+                    T_COMPARE(properties->items()[0].find("status")->asString(),
+                              std::string("violated"));
+                    T_COMPARE(properties->items()[2].find("kind")->asString(),
+                              std::string("forbid"));
+                }
+            }
+            T_COMPARE(lines[2].find("faults")->asNumber(), 1.0);
+        }
+
+        // Unknown temporal verdict words are errors, not silently ignored.
+        dir.append("badkind.jsonl",
+                   "{\"type\":\"header\",\"format\":\"eggembt-runlog\",\"version\":1,"
+                   "\"graph\":\"g\"}\n"
+                   "{\"type\":\"run\",\"initial\":\"s\",\"steps\":[],"
+                   "\"outcome\":\"completed\",\"properties\":["
+                   "{\"name\":\"x\",\"kind\":\"want\",\"formula\":\"p\","
+                   "\"status\":\"satisfied\"}]}\n");
+        const RunLogReadResult badKind = readRunLog(dir.filePath("badkind.jsonl"));
+        T_VERIFY(!badKind.ok);
+        T_VERIFY(minitest::contains(badKind.error, "unknown property \"kind\""));
+
+        dir.append("badstatus.jsonl",
+                   "{\"type\":\"header\",\"format\":\"eggembt-runlog\",\"version\":1,"
+                   "\"graph\":\"g\"}\n"
+                   "{\"type\":\"run\",\"initial\":\"s\",\"steps\":[],"
+                   "\"outcome\":\"completed\",\"properties\":["
+                   "{\"name\":\"x\",\"kind\":\"seek\",\"formula\":\"p\","
+                   "\"status\":\"maybe\"}]}\n");
+        const RunLogReadResult badStatus = readRunLog(dir.filePath("badstatus.jsonl"));
+        T_VERIFY(!badStatus.ok);
+        T_VERIFY(minitest::contains(badStatus.error, "unknown property \"status\""));
+    }
+
     void rejectsGarbageAndUnknownOutcome()
     {
         TempDir dir;
@@ -1043,6 +1163,8 @@ struct TstRunLogIO {
         T_COMPARE(std::string(CampaignLog::runVerdict(RunOutcome::Deviation)), std::string("fail"));
         T_COMPARE(std::string(CampaignLog::runVerdict(RunOutcome::Quiescence)), std::string("fail"));
         T_COMPARE(std::string(CampaignLog::runVerdict(RunOutcome::Livelock)), std::string("fail"));
+        T_COMPARE(std::string(CampaignLog::runVerdict(RunOutcome::PropertyViolated)),
+                  std::string("fail"));
     }
 
     // DeepSeek V4.1 Flash: the campaign log appends across sessions and keeps
@@ -1245,6 +1367,7 @@ int main()
     T_RUN(TstRunLogIO, refusesLogOfAnotherModel);
     T_RUN(TstRunLogIO, toleratesTruncatedLastLine);
     T_RUN(TstRunLogIO, damagedLineInTheMiddleIsAnError);
+    T_RUN(TstRunLogIO, temporalPropertiesRoundTrip);  // DeepSeek V4.1 Flash
     T_RUN(TstRunLogIO, rejectsGarbageAndUnknownOutcome);
     T_RUN(TstRunLogIO, mariaDbUrlParsing);  // DeepSeek V4.1 Flash
     T_RUN(TstRunLogIO, redactsDatabasePasswords);  // DeepSeek V4.1 Flash

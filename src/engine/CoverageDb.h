@@ -21,6 +21,7 @@
 #include "engine/Events.h"
 #include "engine/ReachabilityGraph.h"
 #include "engine/TraceTree.h"
+#include "model/Temporal.h"  // DeepSeek V4.1 Flash: v0.3.7 temporal properties
 
 #include <cstdint>
 #include <string>
@@ -61,7 +62,11 @@ enum class RunOutcome {
     ErrorReached,  // ended in an error marking
     Deviation,     // SUT behaved in a way the specification does not allow
     SutCrashed,    // SUT died (controlled crash or not)
-    Aborted        // tooling problem, run discarded for analysis purposes
+    Aborted,       // tooling problem, run discarded for analysis purposes
+    // DeepSeek V4.1 Flash: a temporal requirement or forbidden constraint was
+    // definitely violated (v0.3.7, TODO.md item T17). Appended so the numeric
+    // values of the historical outcomes stay unchanged.
+    PropertyViolated
 };
 
 struct ElementCoverage {
@@ -195,6 +200,11 @@ struct RunRecord {
     // (see HookRecord). The records travel with the run in the run log; the
     // commands are NOT re-executed when a recording is restored or replayed.
     std::vector<HookRecord> hookRuns;
+
+    // DeepSeek V4.1 Flash: the temporal properties' verdicts in this run
+    // (v0.3.7, TODO.md item T17). Empty for a run of a model without temporal
+    // properties.
+    std::vector<TemporalResult> temporal;
 };
 
 struct CoverageConfig {
@@ -423,6 +433,14 @@ public:
     // restored run record, so a report can re-derive a disproved fixed claim
     // from the log alone (doku section 46).
     void adoptCrashAttribution(RunId id, std::string key);
+    // DeepSeek V4.1 Flash: temporal property verdicts of a run (v0.3.7,
+    // TODO.md item T17). `setTemporalResults` is used by the live run after
+    // its final settle; `adoptTemporalResults` replays the persisted verdicts.
+    void setTemporalResults(RunId id, std::vector<TemporalResult> results);
+    void adoptTemporalResults(RunId id, std::vector<TemporalResult> results);
+    // The final settle can uncover a definite property violation after the
+    // outcome was already written; this corrects the recorded outcome.
+    void overrideOutcome(RunId id, RunOutcome outcome, std::string detail);
     // The prediction's crash_dump request with its own max_dumps budget
     // (mirror of dumpAllowed). recordCrashDump counts the taken post-mortem.
     bool crashDumpAllowed(const std::string &key) const;

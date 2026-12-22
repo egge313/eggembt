@@ -104,6 +104,7 @@ Session::Session(const Net &net, SessionConfig config)
     : net_(net),
       cfg_(normalized(std::move(config), net)),  // DeepSeek V4.1 Flash: the net's strategy
       rg_(net_, cfg_.graph),
+      temporal_(net_, rg_),
       db_(rg_, cfg_.coverage),
       tracker_(rg_, &db_, cfg_.tracker),
       suggester_(rg_, db_, cfg_.suggester),
@@ -540,6 +541,7 @@ RunReport Session::runOnce(ISutPlugin &plugin)
     tracker_.beginRun(*initialIdx, "session run " + std::to_string(runCounter_));
     ++runCounter_;
     rep.id = static_cast<RunId>(db_.numRuns() - 1);
+    temporal_.beginRun(tracker_.belief());
 
     RunOutcome outcome = RunOutcome::Completed;
     std::string detail;
@@ -885,6 +887,44 @@ RunReport Session::runOnce(ISutPlugin &plugin)
         }
     };
 
+    // DeepSeek V4.1 Flash: temporal properties (v0.3.7, TODO.md item T17).
+    // The monitor follows the belief per credited step; a satisfied property
+    // earns the bonus of a target (attract pheromone on the believed states),
+    // a violated require/forbid ends the run with `property_violated` (the
+    // effect of an error). A final check after the last settle may still turn
+    // an unresolved property into a verdict.
+    bool propertyViolation = false;
+    std::string propertyViolationName;
+    std::string propertyViolationFormula;
+    const auto checkTemporal = [&](bool atEnd, const std::vector<StateId> &belief) {
+        if (!temporal_.active())
+            return;
+        temporal_.observe(db_.run(rep.id).steps, belief);
+        const TemporalMonitor::Update update = temporal_.check(atEnd);
+        for (const std::string &name : update.satisfied) {
+            rep.notes.push_back("temporal property '" + name + "' satisfied");
+            if (cfg_.useAnts)
+                for (const StateId s : belief)
+                    ants_.depositAttract(s, cfg_.ants.depositTarget);
+        }
+        if (update.violated) {
+            if (!propertyViolation) {
+                propertyViolation = true;
+                propertyViolationName = update.violatedName;
+                propertyViolationFormula = update.violatedFormula;
+                rep.notes.push_back("temporal property '" + update.violatedName + "' violated");
+            }
+            if (!ended) {
+                finish(RunOutcome::PropertyViolated,
+                       "temporal property '" + update.violatedName + "' violated: "
+                           + update.violatedFormula,
+                       StopReason::Finished);
+            }
+        }
+    };
+
+    checkTemporal(false, tracker_.belief());
+
     while (!ended) {
         // DeepSeek V4.1 Flash: the wall-clock budget (doku section 27). Checked
         // at every loop turn, so a run that would keep testing ends as a
@@ -1060,6 +1100,11 @@ RunReport Session::runOnce(ISutPlugin &plugin)
             // the SUT's own events queue up meanwhile.
             hookGuardBelief = tracker_.belief();
             advanceCascade();
+            checkTemporal(false, tracker_.belief());
+            if (ended) {
+                pump.runEnded = true;
+                break;
+            }
             if (one.runEnded) {
                 pump.runEnded = true;
                 break;
@@ -1624,6 +1669,23 @@ RunReport Session::runOnce(ISutPlugin &plugin)
     // layer is off (doku section 18).
     hookGuardBelief = finalBelief;
     advanceCascade();
+    // DeepSeek V4.1 Flash: the final settle may have credited more steps
+    // (v0.3.7, TODO.md item T17). Check the closed finite trace now, so a
+    // property that became definitely false wins over the earlier outcome
+    // and an unresolved one is reported as unfinished.
+    if (temporal_.active()) {
+        checkTemporal(true, finalBelief);
+        for (const TemporalResult &tr : temporal_.results())
+            if (tr.status == TemporalStatus::Unfinished)
+                rep.notes.push_back("temporal property '" + tr.name + "' unfinished");
+        if (propertyViolation && outcome != RunOutcome::PropertyViolated) {
+            outcome = RunOutcome::PropertyViolated;
+            detail = "temporal property '" + propertyViolationName + "' violated: "
+                     + propertyViolationFormula;
+        }
+        db_.setTemporalResults(rep.id, temporal_.results());
+        db_.overrideOutcome(rep.id, outcome, detail);
+    }
     if (cfg_.ants.pairLayerOn()) {
         if (catastropheAmount > 0.0) {
             const StateId at = rec.steps.empty() ? rec.initial : rec.steps.back().target;
@@ -1660,8 +1722,9 @@ RunReport Session::runOnce(ISutPlugin &plugin)
         ants_.age();
 
     rep.outcome = outcome;
-    rep.usageCap = capped;
+    rep.usageCap = capped && outcome == RunOutcome::Completed;
     rep.detail = detail;
+    rep.temporal = temporal_.results();
     // DeepSeek V4.1 Flash: the site the run first reached an error, if any
     // (v0.2.9, TODO.md item 7). Kept even when the run continued and ended
     // in an ordinary outcome.

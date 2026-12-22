@@ -50,4 +50,7 @@ Cf. docs/tabu-search-egge-claude.md.
 
 T14. [New] Publication: Explain what you mean by "trail rule".
 
+T17. [New] The minimum level for novelty is 0.01, and the minimum
+value for channels in MMAS is 0.05. Do they have a mutual impact ?
+
 

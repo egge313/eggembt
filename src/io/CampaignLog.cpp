@@ -77,6 +77,7 @@ const char *CampaignLog::runVerdict(RunOutcome outcome)
     case RunOutcome::Deviation:
     case RunOutcome::Quiescence:
     case RunOutcome::Livelock:
+    case RunOutcome::PropertyViolated:
     case RunOutcome::Open:         return "fail";
     }
     return "fail";
@@ -231,6 +232,20 @@ bool CampaignLog::appendRun(const RunReport &run, std::string *error)
         disproved.push(std::move(f));
     }
     entry.set("fixed_disproved", std::move(disproved));
+    // DeepSeek V4.1 Flash: temporal property verdicts (v0.3.7, TODO.md item
+    // T17). Always emitted, so the per-run schema does not depend on whether
+    // the model declares temporal properties.
+    JsonValue properties = JsonValue::array();
+    for (const TemporalResult &p : run.temporal) {
+        JsonValue po = JsonValue::object();
+        po.set("name", JsonValue::string(p.name));
+        po.set("kind", JsonValue::string(toString(p.kind)));
+        po.set("formula", JsonValue::string(p.formula));
+        po.set("status", JsonValue::string(toString(p.status)));
+        po.set("step", JsonValue::number(static_cast<double>(p.step)));
+        properties.push(std::move(po));
+    }
+    entry.set("properties", std::move(properties));
     if (!run.goodTarget.empty())
         entry.set("good_target", JsonValue::string(run.goodTarget));
     entry.set("notes", stringArray(run.notes));
@@ -248,7 +263,7 @@ bool CampaignLog::appendCampaign(const CampaignReport &campaign, std::string *er
         if (run.outcome == RunOutcome::SutCrashed)
             ++crashes;
         else if (run.outcome == RunOutcome::Deviation || run.outcome == RunOutcome::Quiescence
-                 || run.outcome == RunOutcome::Livelock)
+                 || run.outcome == RunOutcome::Livelock || run.outcome == RunOutcome::PropertyViolated)
             ++faults;
     }
 

@@ -31,7 +31,8 @@ std::string formatMarking(const Net &net, const Marking &marking)
 
 bool isFailure(RunOutcome outcome)
 {
-    return outcome == RunOutcome::Deviation || outcome == RunOutcome::Quiescence || outcome == RunOutcome::Livelock;
+    return outcome == RunOutcome::Deviation || outcome == RunOutcome::Quiescence
+           || outcome == RunOutcome::Livelock || outcome == RunOutcome::PropertyViolated;
 }
 
 namespace {
@@ -421,9 +422,127 @@ void printCoverage(const Console &con, const Net &net, const CoverageDb &db)
     printCoverageCurve(con, db);
 }
 
+namespace {
+
+struct TemporalAggregate {
+    TemporalResult sample;
+    std::size_t counts[4] = {};  // Pending, Satisfied, Violated, Unfinished
+};
+
+std::size_t temporalStatusIndex(TemporalStatus status)
+{
+    switch (status) {
+    case TemporalStatus::Pending:    return 0;
+    case TemporalStatus::Satisfied:  return 1;
+    case TemporalStatus::Violated:   return 2;
+    case TemporalStatus::Unfinished: return 3;
+    }
+    return 0;
+}
+
+std::vector<TemporalAggregate> temporalAggregates(const CoverageDb &db)
+{
+    std::vector<TemporalAggregate> out;
+    for (RunId i = 0; i < db.numRuns(); ++i) {
+        for (const TemporalResult &r : db.run(i).temporal) {
+            auto it = std::find_if(out.begin(), out.end(), [&](const TemporalAggregate &a) {
+                return a.sample.name == r.name && a.sample.kind == r.kind
+                       && a.sample.formula == r.formula;
+            });
+            if (it == out.end()) {
+                TemporalAggregate a;
+                a.sample = r;
+                out.push_back(std::move(a));
+                it = out.end() - 1;
+            }
+            ++it->counts[temporalStatusIndex(r.status)];
+        }
+    }
+    return out;
+}
+
+JsonValue temporalResultJson(const TemporalResult &r)
+{
+    JsonValue o = JsonValue::object();
+    o.set("name", JsonValue::string(r.name));
+    o.set("kind", JsonValue::string(toString(r.kind)));
+    o.set("formula", JsonValue::string(r.formula));
+    o.set("status", JsonValue::string(toString(r.status)));
+    o.set("step", JsonValue::number(static_cast<double>(r.step)));
+    return o;
+}
+
+void printTemporalProperties(const Console &con, const CoverageDb &db)
+{
+    const std::vector<TemporalAggregate> aggs = temporalAggregates(db);
+    if (aggs.empty())
+        return;
+    con.out << "\n" << con.bold("Temporal properties") << "\n";
+    std::vector<std::vector<std::string>> rows = {
+        {"name", "kind", "formula", "satisfied", "violated", "unfinished", "pending"}};
+    for (const TemporalAggregate &a : aggs) {
+        rows.push_back({a.sample.name, toString(a.sample.kind), a.sample.formula,
+                        std::to_string(a.counts[1]), std::to_string(a.counts[2]),
+                        std::to_string(a.counts[3]), std::to_string(a.counts[0])});
+    }
+    printTable(con, rows);
+
+    bool head = false;
+    for (RunId i = 0; i < db.numRuns(); ++i) {
+        for (const TemporalResult &r : db.run(i).temporal) {
+            if (r.status == TemporalStatus::Satisfied)
+                continue;
+            if (!head) {
+                con.out << "\n" << con.bold("Temporal property reports") << "  (non-satisfied verdicts)\n";
+                head = true;
+            }
+            con.out << "  run " << padRight(std::to_string(i + 1), 4)
+                    << padRight(toString(r.status), 11) << r.name << " at step " << r.step
+                    << ": " << r.formula << "\n";
+        }
+    }
+}
+
+}  // namespace
+
+JsonValue temporalPropertiesJson(const CoverageDb &db)
+{
+    JsonValue arr = JsonValue::array();
+    for (const TemporalAggregate &a : temporalAggregates(db)) {
+        JsonValue o = JsonValue::object();
+        o.set("name", JsonValue::string(a.sample.name));
+        o.set("kind", JsonValue::string(toString(a.sample.kind)));
+        o.set("formula", JsonValue::string(a.sample.formula));
+        o.set("satisfied", JsonValue::number(static_cast<double>(a.counts[1])));
+        o.set("violated", JsonValue::number(static_cast<double>(a.counts[2])));
+        o.set("unfinished", JsonValue::number(static_cast<double>(a.counts[3])));
+        o.set("pending", JsonValue::number(static_cast<double>(a.counts[0])));
+        arr.push(std::move(o));
+    }
+    return arr;
+}
+
+JsonValue temporalRunsJson(const CoverageDb &db)
+{
+    JsonValue runs = JsonValue::array();
+    for (RunId i = 0; i < db.numRuns(); ++i) {
+        const std::vector<TemporalResult> &results = db.run(i).temporal;
+        if (results.empty())
+            continue;
+        JsonValue r = JsonValue::object();
+        r.set("run", JsonValue::number(static_cast<double>(i + 1)));
+        JsonValue props = JsonValue::array();
+        for (const TemporalResult &p : results)
+            props.push(temporalResultJson(p));
+        r.set("properties", std::move(props));
+        runs.push(std::move(r));
+    }
+    return runs;
+}
+
 void printRunsAndFindings(const Console &con, const CoverageDb &db)
 {
-    std::size_t counts[8] = {};
+    std::size_t counts[9] = {};
     std::size_t stopped = 0;
     for (RunId i = 0; i < db.numRuns(); ++i) {
         const RunRecord &run = db.run(i);
@@ -436,7 +555,8 @@ void printRunsAndFindings(const Console &con, const CoverageDb &db)
     }
     con.out << "\n" << con.bold("Runs") << "  " << db.numRuns() << " recorded";
     const RunOutcome all[] = {RunOutcome::Completed, RunOutcome::ErrorReached, RunOutcome::Deviation, RunOutcome::Quiescence,
-                              RunOutcome::Livelock, RunOutcome::SutCrashed, RunOutcome::Aborted};
+                              RunOutcome::Livelock, RunOutcome::SutCrashed, RunOutcome::Aborted,
+                              RunOutcome::PropertyViolated};
     std::string parts;
     for (RunOutcome o : all)
         if (counts[static_cast<int>(o)] > 0)
@@ -491,6 +611,7 @@ void printRunsAndFindings(const Console &con, const CoverageDb &db)
                     << "  " << files << "\n";
         }
     }
+    printTemporalProperties(con, db);
 }
 
 // DeepSeek V4.1 Flash: the static findings and their SUT hits (v0.2.9,
@@ -1393,9 +1514,16 @@ JsonValue campaignJson(const Net &net, const Session &session, const CampaignRep
             disproved.push(std::move(f));
         }
         j.set("fixed_disproved", std::move(disproved));
+        // DeepSeek V4.1 Flash: temporal property verdicts (v0.3.7, TODO.md
+        // item T17). Always emitted, empty when the model declares none.
+        JsonValue props = JsonValue::array();
+        for (const TemporalResult &p : r.temporal)
+            props.push(temporalResultJson(p));
+        j.set("properties", std::move(props));
         runs.push(j);
     }
     o.set("runs", runs);
+    o.set("temporal_properties", temporalPropertiesJson(session.coverage()));
     // DeepSeek V4.1 Flash: the two equal-run views. `crash_kinds` groups the
     // spontaneous deaths without a script over `runs`; `coverage_curve` lets
     // a fixed wall-clock budget be separated from coverage per run. Both are
