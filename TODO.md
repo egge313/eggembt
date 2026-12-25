@@ -82,6 +82,12 @@ semantical ground.
 T19. [New] Temporal logic and ACO: Implement Claude's suggestion "Ants
 as predictors". Cf. docs/temporal-logic-and-aco.md.
 
+T20. [New] Temporal logic and ACO: Implement Claude's items 1, 3, and 4, too.
+
+T21. [New] Need a test which compares non-temporal and temporal seriously. (Like 10000 states.)
+
+T22. [New] Continue T20 with task A of deepseek-temporal-plan-md.
+
 ## A longterm tasks
 
 L0. [House rule] Run all the long running tests head to head, so that

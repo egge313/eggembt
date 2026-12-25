@@ -1191,6 +1191,103 @@ struct TemporalResidual::Pool {
         if (paren)
             out += ')';
     }
+
+    // DeepSeek V4.1 Flash (T22, 25 December 2026): an unambiguous
+    // serialization of the residual structure, independent of pool pointers
+    // and interning order. Tags and parentheses delimit structure; an atom's
+    // place id is length-prefixed, so names containing punctuation cannot
+    // collide with constants or operators.
+    void appendStableId(const Net &net, const Node *node, std::string &out) const
+    {
+        if (!node) {
+            out += "NULL";
+            return;
+        }
+        switch (node->op) {
+        case Node::Op::Const:
+            out += "CONST(";
+            out += node->truth == TemporalTruth::True
+                       ? "TRUE"
+                       : (node->truth == TemporalTruth::False ? "FALSE" : "UNKNOWN");
+            out += ')';
+            break;
+        case Node::Op::Atom:
+            if (node->place < net.places.size()) {
+                const std::string &name = net.places[node->place].id;
+                out += "ATOM(";
+                out += std::to_string(name.size());
+                out += ':';
+                out += name;
+                out += ':';
+                out += std::to_string(node->threshold);
+                out += ')';
+            } else {
+                out += "ATOM_OUT_OF_RANGE(";
+                out += std::to_string(node->place);
+                out += ':';
+                out += std::to_string(node->threshold);
+                out += ')';
+            }
+            break;
+        case Node::Op::Not:
+            out += "NOT(";
+            appendStableId(net, node->left.get(), out);
+            out += ')';
+            break;
+        case Node::Op::And:
+        case Node::Op::Or:
+        case Node::Op::Until: {
+            out += node->op == Node::Op::And ? "AND(" : (node->op == Node::Op::Or ? "OR(" : "U(");
+            appendStableId(net, node->left.get(), out);
+            out += ',';
+            appendStableId(net, node->right.get(), out);
+            out += ')';
+            break;
+        }
+        case Node::Op::Always:
+            out += "G(";
+            appendStableId(net, node->left.get(), out);
+            out += ')';
+            break;
+        case Node::Op::Eventually:
+            out += "F(";
+            appendStableId(net, node->left.get(), out);
+            out += ')';
+            break;
+        case Node::Op::Next:
+            out += "X(";
+            appendStableId(net, node->left.get(), out);
+            out += ')';
+            break;
+        }
+    }
+
+    bool propositional(const Node *node) const
+    {
+        if (!node)
+            return false;
+        switch (node->op) {
+        case Node::Op::Atom:
+        case Node::Op::Const:
+            return true;
+        case Node::Op::Not:
+            return propositional(node->left.get());
+        case Node::Op::And:
+        case Node::Op::Or:
+            return propositional(node->left.get()) && propositional(node->right.get());
+        case Node::Op::Always:
+        case Node::Op::Eventually:
+        case Node::Op::Next:
+        case Node::Op::Until:
+            return false;
+        }
+        return false;
+    }
+
+    bool memoryless(const Node *node) const
+    {
+        return node && node->op == Node::Op::Always && propositional(node->left.get());
+    }
 };
 
 TemporalResidual::TemporalResidual() = default;
@@ -1244,7 +1341,11 @@ std::uint64_t TemporalResidual::key() const
 {
     if (!root_)
         return 0;
-    return root_->hash;
+    // DeepSeek V4.1 Flash (T22, 25 December 2026): a capped residual is the
+    // conservative Unknown, not the ordinary Unknown constant. Mix the cap
+    // flag into the structural fingerprint so the two never share a key.
+    std::uint64_t h = mixHash(0x7265736964756b31ull, root_->hash);
+    return mixHash(h, capped_ ? 1ull : 0ull);
 }
 
 std::string TemporalResidual::text(const Net &net) const
@@ -1256,15 +1357,258 @@ std::string TemporalResidual::text(const Net &net) const
     return out;
 }
 
+std::string TemporalResidual::stableId(const Net &net) const
+{
+    if (!valid())
+        return "invalid";
+    std::string out = capped_ ? "r1:capped:" : "r1:";
+    pool_->appendStableId(net, root_.get(), out);
+    return out;
+}
+
+bool TemporalResidual::isConstant() const
+{
+    return root_ && root_->op == Node::Op::Const;
+}
+
+TemporalTruth TemporalResidual::constantTruth() const
+{
+    if (!isConstant())
+        return TemporalTruth::Unknown;
+    return root_->truth;
+}
+
+bool TemporalResidual::isDefiniteConstant() const
+{
+    return isConstant() && root_->truth != TemporalTruth::Unknown;
+}
+
+bool TemporalResidual::isMemoryless() const
+{
+    return valid() && !capped_ && pool_->memoryless(root_.get());
+}
+
+bool TemporalResidual::accepting(TemporalKind kind) const
+{
+    if (!valid())
+        return false;
+    const TemporalTruth truth = atEnd();
+    switch (kind) {
+    case TemporalKind::Require:
+    case TemporalKind::Seek:
+        return truth == TemporalTruth::True;
+    case TemporalKind::Forbid:
+        return truth == TemporalTruth::False;
+    }
+    return false;
+}
+
 bool TemporalResidual::operator==(const TemporalResidual &other) const
 {
+    // DeepSeek V4.1 Flash (T22): a capped residual and an ordinary Unknown
+    // residual have the same root node but are distinct states.
+    if (capped_ != other.capped_)
+        return false;
     if (root_.get() == other.root_.get())
         return true;
-    if (!pool_ || !other.pool_)
-        return root_.get() == other.root_.get();
-    if (root_ && other.root_ && root_->hash != other.root_->hash)
+    if (!root_ || !other.root_ || !pool_ || !other.pool_)
+        return false;
+    if (root_->hash != other.root_->hash)
         return false;
     return pool_->same(root_, other.root_);
+}
+
+TemporalResidualTuple normalizeResidualTuple(const std::vector<TemporalResidual> &residuals,
+                                             const Net &net)
+{
+    TemporalResidualTuple out;
+    out.reserve(residuals.size());
+    for (std::size_t i = 0; i < residuals.size(); ++i) {
+        const TemporalResidual &residual = residuals[i];
+        if (!residual.valid() || residual.isDefiniteConstant() || residual.isMemoryless())
+            continue;
+        TemporalResidualEntry entry;
+        entry.propertyIndex = i;
+        entry.id = residual.stableId(net);
+        out.push_back(std::move(entry));
+    }
+    return out;
+}
+
+bool acceptingProduct(const std::vector<TemporalResidual> &residuals,
+                      const std::vector<TemporalKind> &kinds)
+{
+    if (residuals.empty() || residuals.size() != kinds.size())
+        return false;
+    for (std::size_t i = 0; i < residuals.size(); ++i)
+        if (!residuals[i].accepting(kinds[i]))
+            return false;
+    return true;
+}
+
+TemporalVacuityTracker::TemporalVacuityTracker(const TemporalResidual &initial)
+    : initial_(initial)
+{
+}
+
+void TemporalVacuityTracker::reset(const TemporalResidual &initial)
+{
+    initial_ = initial;
+    leftInitial_ = false;
+}
+
+void TemporalVacuityTracker::observe(const TemporalResidual &current)
+{
+    if (!leftInitial_ && !(current == initial_))
+        leftInitial_ = true;
+}
+
+namespace {
+
+bool temporalNodeIsPropositional(const TemporalFormula &formula, std::uint32_t index,
+                                 std::vector<signed char> &memo)
+{
+    if (index >= formula.nodes.size())
+        return false;
+    if (memo[index] != -1)
+        return memo[index] != 0;
+    memo[index] = 0;  // guard against a malformed cycle
+    const TemporalNode &n = formula.nodes[index];
+    bool ok = false;
+    switch (n.op) {
+    case TemporalOp::Atom:
+        ok = true;
+        break;
+    case TemporalOp::Not:
+        ok = temporalNodeIsPropositional(formula, n.left, memo);
+        break;
+    case TemporalOp::And:
+    case TemporalOp::Or:
+    case TemporalOp::Implies:
+        ok = temporalNodeIsPropositional(formula, n.left, memo)
+             && temporalNodeIsPropositional(formula, n.right, memo);
+        break;
+    case TemporalOp::Always:
+    case TemporalOp::Eventually:
+    case TemporalOp::Next:
+    case TemporalOp::Until:
+        ok = false;
+        break;
+    }
+    memo[index] = ok ? 1 : 0;
+    return ok;
+}
+
+bool temporalFormulaIsPropositional(const TemporalFormula &formula)
+{
+    if (formula.nodes.empty() || formula.root >= formula.nodes.size())
+        return false;
+    std::vector<signed char> memo(formula.nodes.size(), -1);
+    return temporalNodeIsPropositional(formula, formula.root, memo);
+}
+
+std::uint32_t copyTemporalSubtree(const TemporalFormula &src, std::uint32_t index,
+                                  TemporalFormula &dst, std::vector<std::uint32_t> &memo)
+{
+    constexpr std::uint32_t kMissing = static_cast<std::uint32_t>(-1);
+    if (index >= src.nodes.size())
+        return kMissing;
+    if (memo[index] != kMissing)
+        return memo[index];
+    const TemporalNode &n = src.nodes[index];
+    TemporalNode copy = n;
+    switch (n.op) {
+    case TemporalOp::Atom:
+        copy.left = 0;
+        copy.right = 0;
+        break;
+    case TemporalOp::Not:
+    case TemporalOp::Always:
+    case TemporalOp::Eventually:
+    case TemporalOp::Next: {
+        const std::uint32_t left = copyTemporalSubtree(src, n.left, dst, memo);
+        if (left == kMissing)
+            return kMissing;
+        copy.left = left;
+        copy.right = 0;
+        break;
+    }
+    case TemporalOp::And:
+    case TemporalOp::Or:
+    case TemporalOp::Implies:
+    case TemporalOp::Until: {
+        const std::uint32_t left = copyTemporalSubtree(src, n.left, dst, memo);
+        if (left == kMissing)
+            return kMissing;
+        const std::uint32_t right = copyTemporalSubtree(src, n.right, dst, memo);
+        if (right == kMissing)
+            return kMissing;
+        copy.left = left;
+        copy.right = right;
+        break;
+    }
+    }
+    const std::uint32_t result = static_cast<std::uint32_t>(dst.nodes.size());
+    dst.nodes.push_back(copy);
+    memo[index] = result;
+    return result;
+}
+
+}  // namespace
+
+bool extractTemporalAntecedent(const TemporalFormula &formula, TemporalFormula &antecedent)
+{
+    antecedent.nodes.clear();
+    antecedent.root = 0;
+    if (formula.nodes.empty() || formula.root >= formula.nodes.size())
+        return false;
+    const TemporalNode &outer = formula.nodes[formula.root];
+    if (outer.op != TemporalOp::Always || outer.left >= formula.nodes.size())
+        return false;
+    const TemporalNode &body = formula.nodes[outer.left];
+    std::uint32_t antecedentIndex = 0;
+    if (body.op == TemporalOp::Implies) {
+        if (body.left >= formula.nodes.size() || body.right >= formula.nodes.size())
+            return false;
+        antecedentIndex = body.left;
+    } else if (body.op == TemporalOp::Or) {
+        if (body.left >= formula.nodes.size() || body.right >= formula.nodes.size())
+            return false;
+        const bool leftNot = formula.nodes[body.left].op == TemporalOp::Not;
+        const bool rightNot = formula.nodes[body.right].op == TemporalOp::Not;
+        if (leftNot == rightNot)
+            return false;
+        const std::uint32_t notIndex = leftNot ? body.left : body.right;
+        const std::uint32_t child = formula.nodes[notIndex].left;
+        if (child >= formula.nodes.size())
+            return false;
+        antecedentIndex = child;
+    } else {
+        return false;
+    }
+
+    std::vector<signed char> propMemo(formula.nodes.size(), -1);
+    if (!temporalNodeIsPropositional(formula, antecedentIndex, propMemo))
+        return false;
+
+    TemporalFormula copied;
+    constexpr std::uint32_t kMissing = static_cast<std::uint32_t>(-1);
+    std::vector<std::uint32_t> copyMemo(formula.nodes.size(), kMissing);
+    const std::uint32_t root = copyTemporalSubtree(formula, antecedentIndex, copied, copyMemo);
+    if (root == kMissing)
+        return false;
+    copied.root = root;
+    antecedent = std::move(copied);
+    return true;
+}
+
+TemporalTruth evaluateTemporalAntecedent(const TemporalFormula &antecedent,
+                                         const TemporalValuation &valuation)
+{
+    if (!temporalFormulaIsPropositional(antecedent))
+        return TemporalTruth::Unknown;
+    const std::vector<TemporalValuation> trace(1, valuation);
+    return evaluateTemporal(antecedent, trace, 0, true);
 }
 
 }  // namespace pn

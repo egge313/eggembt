@@ -31,6 +31,7 @@
 
 #include "model/Net.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -137,12 +138,42 @@ public:
     // The LTLf truth if the trace ends after the consumed positions.
     TemporalTruth atEnd() const;
 
-    // A deterministic structural fingerprint of what is still owed. Item 1 of
-    // the temporal-ACO suggestion can later key product channels on it.
+    // A deterministic structural fingerprint of what is still owed, including
+    // whether a cap made this residual the conservative Unknown. It is a
+    // 64-bit fingerprint only; use operator== or stableId() where an exact
+    // (collision-free) identity is required.
     std::uint64_t key() const;
 
-    // The residual as a canonical formula text (for diagnostics and tests).
+    // The residual as a human-readable canonical formula text (for
+    // diagnostics and tests). A place named TRUE/FALSE/UNKNOWN can print the
+    // same word as a constant; stableId() is the unambiguous identity.
     std::string text(const Net &net) const;
+
+    // DeepSeek V4.1 Flash (T22, 25 December 2026): the stable residual
+    // contract used by the temporal-ACO features (T20 items 1, 3, and 4).
+    // stableId() is an opaque, unambiguous, process-independent serialization
+    // of the residual, its cap flag, and the model's place names. It never
+    // uses a pool/intern pointer or index, so it survives persistence and
+    // replay; compare it by exact string equality (or use equality/key()).
+    std::string stableId(const Net &net) const;
+
+    // Constant and memoryless tests. A residual is constant when it is the
+    // TRUE, FALSE, or UNKNOWN constant (the last includes a capped residual).
+    // Only TRUE and FALSE are definite constants. A memoryless residual is a
+    // top-level safety invariant G phi with a propositional body: observing a
+    // position either leaves it unchanged or turns it into a definite
+    // constant, so it does not add history to a product-state key.
+    bool isConstant() const;
+    TemporalTruth constantTruth() const;  // Unknown when not constant
+    bool isDefiniteConstant() const;
+    bool isMemoryless() const;
+
+    // Accepting product state: closing the trace after the consumed positions
+    // satisfies this property. Require/Seek accept atEnd() == True; Forbid
+    // accepts atEnd() == False. Unknown, capped, and invalid residuals never
+    // accept. Observing the current marking is the caller's job, so F s1 is
+    // not accepting before s1 has been observed.
+    bool accepting(TemporalKind kind) const;
 
     bool operator==(const TemporalResidual &other) const;
     bool operator!=(const TemporalResidual &other) const { return !(*this == other); }
@@ -155,5 +186,64 @@ private:
     bool capped_ = false;
     std::size_t nodeLimit_ = 512;
 };
+
+// DeepSeek V4.1 Flash (T22, 25 December 2026): stable normalized obligations
+// of a tuple of property residuals. The property index keeps the declared
+// property slot even after other slots are dropped, so two residuals with the
+// same stable id in different slots cannot collide. Definite constants
+// (TRUE/FALSE) and memoryless safety residuals are dropped; uncapped UNKNOWN
+// and capped UNKNOWN stay (with distinct stable ids), as do genuine pending
+// residuals. An invalid residual has no obligation and is dropped.
+struct TemporalResidualEntry {
+    std::size_t propertyIndex = 0;
+    std::string id;
+
+    bool operator==(const TemporalResidualEntry &other) const
+    {
+        return propertyIndex == other.propertyIndex && id == other.id;
+    }
+    bool operator!=(const TemporalResidualEntry &other) const { return !(*this == other); }
+};
+
+using TemporalResidualTuple = std::vector<TemporalResidualEntry>;
+
+TemporalResidualTuple normalizeResidualTuple(const std::vector<TemporalResidual> &residuals,
+                                             const Net &net);
+
+// True when residuals and kinds are non-empty, have the same size, and every
+// residual accepts its property kind at the end of the trace.
+bool acceptingProduct(const std::vector<TemporalResidual> &residuals,
+                      const std::vector<TemporalKind> &kinds);
+
+// Tracks the anti-vacuity test for one property: vacuous means the residual
+// never moved away from its initial residual during the observed steps.
+class TemporalVacuityTracker {
+public:
+    TemporalVacuityTracker() = default;
+    explicit TemporalVacuityTracker(const TemporalResidual &initial);
+    void reset(const TemporalResidual &initial);
+    void observe(const TemporalResidual &current);
+    bool leftInitial() const { return leftInitial_; }
+    bool vacuous() const { return !leftInitial_; }
+
+private:
+    TemporalResidual initial_;
+    bool leftInitial_ = false;
+};
+
+// DeepSeek V4.1 Flash (T22, 25 December 2026): recognizing response-shaped
+// properties for the antecedent-triggered coverage flag. The accepted shapes
+// are G (A -> B) and G (NOT A OR B) (also with the NOT on the right), where A
+// is propositional (atoms, Boolean connectives, no temporal operator). The
+// extracted antecedent is a standalone TemporalFormula. Returns false and
+// clears `antecedent` for every other shape.
+bool extractTemporalAntecedent(const TemporalFormula &formula, TemporalFormula &antecedent);
+
+// Evaluates an extracted propositional antecedent at one belief valuation.
+// A response's antecedent counts as triggered only on a definite True; an
+// unknown belief range gives Unknown. Non-propositional or invalid formulas
+// give Unknown.
+TemporalTruth evaluateTemporalAntecedent(const TemporalFormula &antecedent,
+                                         const TemporalValuation &valuation);
 
 }  // namespace pn

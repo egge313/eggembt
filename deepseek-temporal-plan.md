@@ -1,0 +1,67 @@
+## Current state:
+reconnaissance is done, no source changes yet, 1d8f4a1 is green. T20/T21 break into these areas, ordered by dependency.
+
+## Blocking foundation
+A. Stable residual contract — src/model/Temporal.{h,cpp}, tests in tst_temporal.cpp
+
+Make equality/key include capped_; currently operator== ignores it and key() hashes only the root.
+Add a stable residual identity: canonical text or a collision-free hash of it. Never the pool/intern index.
+Add constant detection, residual-tuple normalization (drop constants, memoryless reduction), accepting-state predicate, vacuity/antecedent helpers.
+This is the interface used by all three T20 items, so it should have one owner and land first. I should own this.
+Why it is risky: compact, capped, and persisted residuals must mean the same thing across processes and after replay.
+
+## Feature lanes
+B. Item 1 — property suffix (--suffix-kind property)
+
+AntColony.{h,cpp}, Session.cpp, Suggester.cpp, Commands.cpp, Report.cpp, RunLogIO.cpp, RunLog.cpp.
+Generalize the pair store from array<uint32_t,8> tsuffix to stable residual-ID tuples without changing trace-mode deposits, lookup, age, erase, formatting, or P-tail semantics.
+Thread the property residual context through ant walks, live run deposits, rebuildPheromones, Suggester pair lookup, and replay.
+Hard part: many integration points and preserving byte-identical default behavior.
+Good candidate for a second engineer only after A’s API is frozen; otherwise high merge-conflict risk with C.
+
+## C. Item 3 — property coverage (--property-coverage)
+
+CoverageDb.{h,cpp}, Temporal result types, AntColony.cpp, Session.cpp, RunLogIO.cpp, Report.cpp, Commands.cpp.
+Track per-property reached residual sets, vacuity, G(p -> F q) antecedent-triggered flag, and (edge, residual) counts for ant novelty.
+Persist additively with schema/version handling; ensure replay/adopt parity; add console and JSON fields.
+Hard part: exact semantics for vacuity/antecedent and making coverage survive persist → load → replay.
+
+## D. Item 4 — product-goal suggester (--suggest-property-goals)
+
+Suggester.{h,cpp}, small wiring in Session.cpp / Commands.cpp.
+Add accepting product states as a goal tier in backward Dijkstra, bounded per query, with marking-only fallback on cap.
+Acceptance: Require/Seek when atEnd() is True, Forbid when False; F s1 accepts only after s1.
+Most self-contained engine lane after A. Good for a helper who wants code rather than docs/tests.
+
+## Independent lanes available now
+E. T21 — 10,000-state comparison
+
+Extend tests/tst_comm10k.cpp with suitable temporal properties and a deterministic fixed-seed comparison of non-temporal versus temporal ants.
+tst_comm10k.cpp already models 10,000 states / 64,000 edges; it currently lacks temporal properties.
+Open question: what should “compares seriously” assert? I’d assert deterministic state/edge/residual/verdict counts and correctness, and print wall-clock comparison without making a flaky timing ratio the only failure condition. This is a good handoff lane.
+
+F. T20 test matrix
+
+tst_temporal.cpp, tst_ants.cpp, tst_suggest.cpp, tst_session.cpp, tst_runlogio.cpp, cli_test.sh.
+Covers: capped equality, stable IDs across processes, fork model where two paths reach the same marking with different obligations, replay pair-store parity, vacuity/antecedent, cap fallback, predicted-vs-real separation, and default-off regression.
+Best started once A/B/C/D interfaces exist; parts can be written from the requirements earlier.
+
+G. Docs, version, and publication
+
+README.md, INSTALL.md, src/Version.h, userdoc.md, cli_test.sh version pins, docs/temporal-logic-and-aco.md, docs/eggembt_temporal_logic_plan.md, publication/kettunen2026.tex, journal §76.
+Mostly mechanical and can run in parallel. Flag descriptions should be finalized after CLI wiring, but version bumps, journal text, and publication structure can start now. This is a strong handoff lane for someone who wants low-conflict work.
+
+H. Final integration
+
+Byte-for-byte comparison against /tmp/opencode/t20-baseline/eggembt with new flags off, full CTest, standalone cli_test.sh, publication/build.sh, staging tracked files only, commit and push.
+I should own this.
+Proposed split
+Cleanest division:
+
+Me: A → B → C → F core tests → H.
+Helper lane 1: E (T21), which is independent and useful immediately.
+Helper lane 2: G (docs/publication/version/journal), also independent.
+If someone wants a code lane instead: D (Suggester) after I land A’s header; I’ll send the exact residual API and keep Suggester.{h,cpp} exclusively theirs until integrated.
+To avoid collisions, one owner per file; any parallel code lane should use a separate worktree/branch and I’ll integrate it.
+
+Which lane do you want to take? If you take E + G, I’ll start A immediately; if you prefer engine work, I’ll freeze the A API first and hand you D.

@@ -176,6 +176,35 @@ EdgeId edgeOfTransition(const Session &session, const Net &net, const char *id)
     return kNoEdge;
 }
 
+TemporalResidual makeResidual(const Net &net, const std::string &text)
+{
+    TemporalFormula formula;
+    std::string canonical;
+    std::string error;
+    const bool ok = parseTemporalFormula(net, text, formula, canonical, error);
+    T_VERIFY2(ok, (text + ": " + error).c_str());
+    if (!ok)
+        return TemporalResidual();
+    return TemporalResidual(formula);
+}
+
+TemporalResidual makeCappedResidual(const Net &net)
+{
+    std::string text = "p U q";
+    for (int i = 1; i < 25; ++i)
+        text = "(" + text + ") U q";
+    TemporalFormula formula;
+    std::string canonical;
+    std::string error;
+    const bool ok = parseTemporalFormula(net, text, formula, canonical, error);
+    T_VERIFY2(ok, error.c_str());
+    TemporalResidual residual(formula);
+    if (ok)
+        residual.observe(val({1, 0}));
+    T_VERIFY(residual.capped());
+    return residual;
+}
+
 }  // namespace
 
 struct TstTemporal {
@@ -982,6 +1011,341 @@ struct TstTemporal {
             }
         }
     }
+
+    // DeepSeek V4.1 Flash (T22, 25 December 2026): task A of the temporal-ACO
+    // plan, the stable residual contract used by T20 items 1, 3, and 4.
+    void residualStableIdentityIncludesCapAndAvoidsPoolIndices()
+    {
+        const Net net = formulaNet({"p", "q"});
+        TemporalResidual a = makeResidual(net, "p OR q");
+        TemporalResidual b = makeResidual(net, "q OR p");
+        T_VERIFY(a == b);
+        T_COMPARE(a.key(), b.key());
+        T_COMPARE(a.stableId(net), b.stableId(net));
+
+        // A separate net object and construction order must give the same
+        // identity: the serialization never uses intern pointers or indices.
+        const Net sameOrder = formulaNet({"p", "q"});
+        TemporalResidual c = makeResidual(sameOrder, "q OR p");
+        T_COMPARE(a.key(), c.key());
+        T_COMPARE(a.stableId(net), c.stableId(sameOrder));
+        T_COMPARE(a.stableId(net), a.stableId(sameOrder));
+
+        TemporalResidual implies = makeResidual(net, "p IMPLIES q");
+        TemporalResidual notOr = makeResidual(net, "NOT p OR q");
+        T_VERIFY(implies == notOr);
+        T_COMPARE(implies.key(), notOr.key());
+        T_COMPARE(implies.stableId(net), notOr.stableId(net));
+
+        TemporalResidual p = makeResidual(net, "p");
+        TemporalResidual q = makeResidual(net, "q");
+        T_VERIFY(p.stableId(net) != q.stableId(net));
+        T_VERIFY(p.key() != q.key());
+
+        // A place ironically named TRUE prints the same word as the constant
+        // TRUE, but stableId is unambiguous and keeps them distinct.
+        const Net trueNet = formulaNet({"TRUE", "q"});
+        TemporalResidual atomTrue = makeResidual(trueNet, "TRUE");
+        TemporalResidual constTrue = makeResidual(trueNet, "F q");
+        T_COMPARE(constTrue.observe(val({0, 1})), TemporalTruth::True);
+        T_VERIFY(constTrue.isDefiniteConstant());
+        T_COMPARE(atomTrue.text(trueNet), std::string("TRUE"));
+        T_COMPARE(constTrue.text(trueNet), std::string("TRUE"));
+        T_VERIFY(atomTrue.stableId(trueNet) != constTrue.stableId(trueNet));
+
+        // Capped Unknown and ordinary (uncapped) Unknown differ in equality,
+        // fingerprint, and stable id.
+        TemporalResidual capped = makeCappedResidual(net);
+        TemporalResidual uncapped = makeResidual(net, "q");
+        const TemporalValuation qMaybe = range({0, 0}, {0, 1});
+        T_COMPARE(uncapped.observe(qMaybe), TemporalTruth::Unknown);
+        T_VERIFY(!uncapped.capped());
+        T_VERIFY(uncapped.isConstant());
+        T_VERIFY(!uncapped.isDefiniteConstant());
+        T_VERIFY(capped.isConstant());
+        T_VERIFY(!capped.isDefiniteConstant());
+        T_VERIFY(!(capped == uncapped));
+        T_VERIFY(capped != uncapped);
+        T_VERIFY(capped.key() != uncapped.key());
+        T_VERIFY(capped.stableId(net) != uncapped.stableId(net));
+
+        TemporalResidual capped2 = makeCappedResidual(net);
+        T_VERIFY(capped == capped2);
+        T_COMPARE(capped.key(), capped2.key());
+        T_COMPARE(capped.stableId(net), capped2.stableId(net));
+        TemporalResidual cappedCopy = capped;
+        T_VERIFY(cappedCopy == capped);
+        T_COMPARE(cappedCopy.key(), capped.key());
+        T_COMPARE(cappedCopy.stableId(net), capped.stableId(net));
+
+        TemporalResidual invalid;
+        T_VERIFY(!invalid.isConstant());
+        T_VERIFY(!(invalid == uncapped));
+        T_VERIFY(invalid.stableId(net) != uncapped.stableId(net));
+        T_VERIFY(invalid.stableId(net) != capped.stableId(net));
+    }
+
+    void residualConstantsMemorylessAndTupleNormalization()
+    {
+        const Net net = formulaNet({"p", "q", "r"});
+        TemporalResidual fq = makeResidual(net, "F q");
+        T_VERIFY(!fq.isConstant());
+        T_VERIFY(!fq.isDefiniteConstant());
+        T_COMPARE(fq.constantTruth(), TemporalTruth::Unknown);
+        T_VERIFY(!fq.isMemoryless());
+        T_COMPARE(fq.observe(val({0, 0, 0})), TemporalTruth::Unknown);
+        T_VERIFY(!fq.isConstant());
+        TemporalResidual fqTrue = fq;
+        T_COMPARE(fqTrue.observe(val({0, 1, 0})), TemporalTruth::True);
+        T_VERIFY(fqTrue.isConstant());
+        T_VERIFY(fqTrue.isDefiniteConstant());
+        T_COMPARE(fqTrue.constantTruth(), TemporalTruth::True);
+
+        TemporalResidual unknown = makeResidual(net, "q");
+        const TemporalValuation qMaybe = range({0, 0, 0}, {0, 1, 0});
+        T_COMPARE(unknown.observe(qMaybe), TemporalTruth::Unknown);
+        T_VERIFY(unknown.isConstant());
+        T_VERIFY(!unknown.isDefiniteConstant());
+        T_COMPARE(unknown.constantTruth(), TemporalTruth::Unknown);
+
+        TemporalResidual safety = makeResidual(net, "G NOT q");
+        T_VERIFY(safety.isMemoryless());
+        TemporalResidual safetyObserved = safety;
+        T_COMPARE(safetyObserved.observe(val({0, 0, 0})), TemporalTruth::Unknown);
+        T_VERIFY(safetyObserved == safety);
+        T_VERIFY(safetyObserved.isMemoryless());
+        T_VERIFY(makeResidual(net, "G p").isMemoryless());
+        T_VERIFY(makeResidual(net, "G (p AND q)").isMemoryless());
+        T_VERIFY(makeResidual(net, "G (p IMPLIES q)").isMemoryless());
+        TemporalResidual brokenSafety = safety;
+        T_COMPARE(brokenSafety.observe(val({0, 1, 0})), TemporalTruth::False);
+        T_VERIFY(brokenSafety.isDefiniteConstant());
+        T_VERIFY(!brokenSafety.isMemoryless());
+        T_VERIFY(!makeResidual(net, "G (p IMPLIES F q)").isMemoryless());
+        T_VERIFY(!makeResidual(net, "G (p IMPLIES X q)").isMemoryless());
+        T_VERIFY(!makeResidual(net, "F p").isMemoryless());
+        T_VERIFY(!makeResidual(net, "X p").isMemoryless());
+        T_VERIFY(!makeResidual(net, "p U q").isMemoryless());
+        T_VERIFY(!makeResidual(net, "p").isMemoryless());
+
+        TemporalResidual capped = makeCappedResidual(net);
+        T_VERIFY(capped.isConstant());
+        T_VERIFY(!capped.isDefiniteConstant());
+        T_VERIFY(!capped.isMemoryless());
+
+        TemporalResidual fp = makeResidual(net, "F p");
+        TemporalResidual pTrue = makeResidual(net, "p");
+        T_COMPARE(pTrue.observe(val({1, 0, 0})), TemporalTruth::True);
+        TemporalResidual response = makeResidual(net, "G (p IMPLIES F q)");
+        TemporalResidual puqFalse = makeResidual(net, "p U q");
+        T_COMPARE(puqFalse.observe(val({0, 0, 0})), TemporalTruth::False);
+        std::vector<TemporalResidual> slots = {
+            fp, safety, pTrue, unknown, response, capped, puqFalse};
+        TemporalResidualTuple normalized = normalizeResidualTuple(slots, net);
+        T_COMPARE(normalized.size(), std::size_t(4));
+        if (normalized.size() == 4) {
+            T_COMPARE(normalized[0].propertyIndex, std::size_t(0));
+            T_COMPARE(normalized[0].id, fp.stableId(net));
+            T_COMPARE(normalized[1].propertyIndex, std::size_t(3));
+            T_COMPARE(normalized[1].id, unknown.stableId(net));
+            T_COMPARE(normalized[2].propertyIndex, std::size_t(4));
+            T_COMPARE(normalized[2].id, response.stableId(net));
+            T_COMPARE(normalized[3].propertyIndex, std::size_t(5));
+            T_COMPARE(normalized[3].id, capped.stableId(net));
+        }
+
+        // Memoryless safety residuals reduce the tuple to nothing; constants
+        // (true and false) are dropped as well.
+        T_VERIFY(normalizeResidualTuple({safety}, net).empty());
+        T_VERIFY(normalizeResidualTuple({safetyObserved}, net).empty());
+        T_VERIFY(normalizeResidualTuple({makeResidual(net, "G p")}, net).empty());
+        T_VERIFY(normalizeResidualTuple({pTrue}, net).empty());
+        T_VERIFY(normalizeResidualTuple({puqFalse}, net).empty());
+
+        // Dropping a slot keeps the declared property index, so identical
+        // residual ids in different slots cannot collide.
+        TemporalResidualTuple n0 = normalizeResidualTuple({fp}, net);
+        TemporalResidualTuple n1 = normalizeResidualTuple({safety, fp}, net);
+        T_COMPARE(n0.size(), std::size_t(1));
+        T_COMPARE(n1.size(), std::size_t(1));
+        if (n0.size() == 1 && n1.size() == 1) {
+            T_COMPARE(n0[0].propertyIndex, std::size_t(0));
+            T_COMPARE(n1[0].propertyIndex, std::size_t(1));
+            T_COMPARE(n0[0].id, n1[0].id);
+            T_VERIFY(n0[0] != n1[0]);
+        }
+
+        TemporalResidualTuple syntaxA =
+            normalizeResidualTuple({makeResidual(net, "F (p OR q)")}, net);
+        TemporalResidualTuple syntaxB =
+            normalizeResidualTuple({makeResidual(net, "F (q OR p)")}, net);
+        T_COMPARE(syntaxA.size(), std::size_t(1));
+        T_COMPARE(syntaxA.size(), syntaxB.size());
+        if (syntaxA.size() == 1 && syntaxB.size() == 1) {
+            T_COMPARE(syntaxA[0].id, syntaxB[0].id);
+            T_VERIFY(syntaxA[0] == syntaxB[0]);
+        }
+    }
+
+    void residualAcceptingPredicateAndProduct()
+    {
+        const Net net = formulaNet({"p", "q"});
+        TemporalResidual findQ = makeResidual(net, "F q");
+        T_COMPARE(findQ.atEnd(), TemporalTruth::False);
+        T_VERIFY(!findQ.accepting(TemporalKind::Require));
+        T_VERIFY(!findQ.accepting(TemporalKind::Seek));
+        T_VERIFY(findQ.accepting(TemporalKind::Forbid));
+
+        TemporalResidual afterNo = findQ;
+        T_COMPARE(afterNo.observe(val({0, 0})), TemporalTruth::Unknown);
+        T_VERIFY(!afterNo.accepting(TemporalKind::Require));
+        T_VERIFY(!afterNo.accepting(TemporalKind::Seek));
+        T_VERIFY(afterNo.accepting(TemporalKind::Forbid));
+        TemporalResidual afterYes = afterNo;
+        T_COMPARE(afterYes.observe(val({0, 1})), TemporalTruth::True);
+        T_VERIFY(afterYes.accepting(TemporalKind::Require));
+        T_VERIFY(afterYes.accepting(TemporalKind::Seek));
+        T_VERIFY(!afterYes.accepting(TemporalKind::Forbid));
+
+        TemporalResidual alwaysP = makeResidual(net, "G p");
+        T_COMPARE(alwaysP.atEnd(), TemporalTruth::True);
+        T_VERIFY(alwaysP.accepting(TemporalKind::Require));
+        T_VERIFY(alwaysP.accepting(TemporalKind::Seek));
+        T_VERIFY(!alwaysP.accepting(TemporalKind::Forbid));
+        TemporalResidual alwaysPBroken = alwaysP;
+        T_COMPARE(alwaysPBroken.observe(val({0, 0})), TemporalTruth::False);
+        T_VERIFY(!alwaysPBroken.accepting(TemporalKind::Require));
+        T_VERIFY(!alwaysPBroken.accepting(TemporalKind::Seek));
+        T_VERIFY(alwaysPBroken.accepting(TemporalKind::Forbid));
+
+        TemporalResidual trueConst = makeResidual(net, "F q");
+        T_COMPARE(trueConst.observe(val({0, 1})), TemporalTruth::True);
+        TemporalResidual falseConst = makeResidual(net, "p U q");
+        T_COMPARE(falseConst.observe(val({0, 0})), TemporalTruth::False);
+        TemporalResidual unknownConst = makeResidual(net, "q");
+        T_COMPARE(unknownConst.observe(range({0, 0}, {0, 1})), TemporalTruth::Unknown);
+        TemporalResidual capped = makeCappedResidual(net);
+        TemporalResidual invalid;
+        const std::vector<TemporalResidual> acceptedTrue = {trueConst};
+        const std::vector<TemporalResidual> acceptedFalse = {falseConst};
+        for (TemporalKind kind : {TemporalKind::Require, TemporalKind::Seek}) {
+            T_VERIFY(acceptedTrue[0].accepting(kind));
+            T_VERIFY(!acceptedFalse[0].accepting(kind));
+            T_VERIFY(!unknownConst.accepting(kind));
+            T_VERIFY(!capped.accepting(kind));
+            T_VERIFY(!invalid.accepting(kind));
+        }
+        T_VERIFY(!trueConst.accepting(TemporalKind::Forbid));
+        T_VERIFY(falseConst.accepting(TemporalKind::Forbid));
+        T_VERIFY(!unknownConst.accepting(TemporalKind::Forbid));
+        T_VERIFY(!capped.accepting(TemporalKind::Forbid));
+        T_VERIFY(!invalid.accepting(TemporalKind::Forbid));
+
+        T_VERIFY(acceptingProduct({trueConst, falseConst},
+                                  {TemporalKind::Require, TemporalKind::Forbid}));
+        T_VERIFY(acceptingProduct({trueConst}, {TemporalKind::Seek}));
+        T_VERIFY(!acceptingProduct({trueConst, falseConst},
+                                   {TemporalKind::Require, TemporalKind::Require}));
+        T_VERIFY(!acceptingProduct({trueConst}, {TemporalKind::Require, TemporalKind::Require}));
+        T_VERIFY(!acceptingProduct({}, {}));
+        T_VERIFY(!acceptingProduct({unknownConst}, {TemporalKind::Forbid}));
+    }
+
+    void vacuityAndAntecedentHelpers()
+    {
+        const Net net = formulaNet({"p", "q"});
+        TemporalResidual initial = makeResidual(net, "G (p IMPLIES F q)");
+        TemporalVacuityTracker tracker(initial);
+        T_VERIFY(tracker.vacuous());
+        T_VERIFY(!tracker.leftInitial());
+
+        TemporalResidual afterQuiet = initial;
+        T_COMPARE(afterQuiet.observe(val({0, 0})), TemporalTruth::Unknown);
+        T_VERIFY(afterQuiet == initial);
+        tracker.observe(afterQuiet);
+        T_VERIFY(tracker.vacuous());
+        T_VERIFY(!tracker.leftInitial());
+
+        TemporalResidual afterRequest = afterQuiet;
+        T_COMPARE(afterRequest.observe(val({1, 0})), TemporalTruth::Unknown);
+        T_VERIFY(!(afterRequest == initial));
+        tracker.observe(afterRequest);
+        T_VERIFY(!tracker.vacuous());
+        T_VERIFY(tracker.leftInitial());
+
+        TemporalResidual afterAnswer = afterRequest;
+        T_COMPARE(afterAnswer.observe(val({0, 1})), TemporalTruth::Unknown);
+        T_VERIFY(afterAnswer == initial);  // returns to the initial residual
+        tracker.observe(afterAnswer);
+        T_VERIFY(tracker.leftInitial());  // but the tracker stays non-vacuous
+
+        tracker.reset(initial);
+        T_VERIFY(tracker.vacuous());
+        T_VERIFY(!tracker.leftInitial());
+
+        TemporalResidual safety = makeResidual(net, "G NOT q");
+        TemporalVacuityTracker safetyTracker(safety);
+        TemporalResidual stillSafe = safety;
+        T_COMPARE(stillSafe.observe(val({0, 0})), TemporalTruth::Unknown);
+        safetyTracker.observe(stillSafe);
+        T_VERIFY(safetyTracker.vacuous());
+        TemporalResidual broken = stillSafe;
+        T_COMPARE(broken.observe(val({0, 1})), TemporalTruth::False);
+        safetyTracker.observe(broken);
+        T_VERIFY(!safetyTracker.vacuous());
+
+        auto parse = [&](const std::string &text) {
+            TemporalFormula formula;
+            std::string canonical;
+            std::string error;
+            const bool ok = parseTemporalFormula(net, text, formula, canonical, error);
+            T_VERIFY2(ok, (text + ": " + error).c_str());
+            return formula;
+        };
+        TemporalFormula antecedent;
+        T_VERIFY(extractTemporalAntecedent(parse("G (p IMPLIES F q)"), antecedent));
+        T_COMPARE(evaluateTemporalAntecedent(antecedent, val({1, 0})), TemporalTruth::True);
+        T_COMPARE(evaluateTemporalAntecedent(antecedent, val({0, 0})), TemporalTruth::False);
+        T_COMPARE(evaluateTemporalAntecedent(antecedent, range({0, 0}, {1, 0})),
+                  TemporalTruth::Unknown);
+        TemporalValuation emptyValuation;
+        T_COMPARE(evaluateTemporalAntecedent(antecedent, emptyValuation), TemporalTruth::Unknown);
+
+        // The canonical OR spelling G (NOT p OR F q) means p -> F q, so the
+        // antecedent is p, not NOT p. A NOT on the right works symmetrically.
+        T_VERIFY(extractTemporalAntecedent(parse("G (NOT p OR F q)"), antecedent));
+        T_COMPARE(evaluateTemporalAntecedent(antecedent, val({1, 0})), TemporalTruth::True);
+        T_COMPARE(evaluateTemporalAntecedent(antecedent, val({0, 0})), TemporalTruth::False);
+        T_VERIFY(extractTemporalAntecedent(parse("G (F q OR NOT p)"), antecedent));
+        T_COMPARE(evaluateTemporalAntecedent(antecedent, val({1, 0})), TemporalTruth::True);
+        T_COMPARE(evaluateTemporalAntecedent(antecedent, val({0, 0})), TemporalTruth::False);
+
+        T_VERIFY(extractTemporalAntecedent(parse("G ((p AND q) IMPLIES X q)"), antecedent));
+        T_COMPARE(evaluateTemporalAntecedent(antecedent, val({1, 1})), TemporalTruth::True);
+        T_COMPARE(evaluateTemporalAntecedent(antecedent, val({1, 0})), TemporalTruth::False);
+        T_COMPARE(evaluateTemporalAntecedent(antecedent, range({1, 0}, {1, 1})),
+                  TemporalTruth::Unknown);
+        T_VERIFY(extractTemporalAntecedent(parse("G (p IMPLIES q)"), antecedent));
+        T_COMPARE(evaluateTemporalAntecedent(antecedent, val({1, 0})), TemporalTruth::True);
+
+        auto rejects = [&](const TemporalFormula &formula) {
+            TemporalFormula out;
+            T_VERIFY(!extractTemporalAntecedent(formula, out));
+            T_VERIFY(out.nodes.empty());
+            TemporalFormula stale = parse("p");
+            T_VERIFY(!extractTemporalAntecedent(formula, stale));
+            T_VERIFY(stale.nodes.empty());
+        };
+        rejects(parse("G p"));
+        rejects(parse("F (p IMPLIES q)"));
+        rejects(parse("p IMPLIES q"));
+        rejects(parse("G (F p IMPLIES q)"));
+        rejects(parse("G (NOT p OR NOT q)"));
+        rejects(parse("G (p OR q)"));
+        rejects(TemporalFormula{});
+        T_COMPARE(evaluateTemporalAntecedent(parse("G p"), val({0, 0})),
+                  TemporalTruth::Unknown);
+    }
 };
 
 int main()
@@ -995,6 +1359,10 @@ int main()
     T_RUN(TstTemporal, residualDecidesOpenPrefixesAndEnd);
     T_RUN(TstTemporal, residualKeysAreCanonicalAndIndependentOfSyntax);
     T_RUN(TstTemporal, residualCapsGrowthConservatively);
+    T_RUN(TstTemporal, residualStableIdentityIncludesCapAndAvoidsPoolIndices);
+    T_RUN(TstTemporal, residualConstantsMemorylessAndTupleNormalization);
+    T_RUN(TstTemporal, residualAcceptingPredicateAndProduct);
+    T_RUN(TstTemporal, vacuityAndAntecedentHelpers);
     T_RUN(TstTemporal, monitorLatchesVerdictsAtTheCreditedStep);
     T_RUN(TstTemporal, monitorDecidesForbidAndFinishesUnresolvedAtEnd);
     T_RUN(TstTemporal, sessionViolationOnRequireEndsPropertyViolated);

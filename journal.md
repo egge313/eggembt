@@ -7404,3 +7404,63 @@ staged; `TODO.md`, `TODO-done.md`, run logs, backups, lock files,
 `contrib/file-server.campaign.jsonl`, `contrib/long-running*.jsonl`,
 `publication/svg-inkscape/`, and `temp/` are not staged.  Egge's review,
 commit, and push remain.
+
+## 76. Update: 25 December 2026 (DeepSeek V4.1 Flash)
+
+The task in `TODO.md` for this round was:
+
+> T22. [New] Continue T20 with task A of deepseek-temporal-plan-md.
+
+### T22: stable residual contract
+
+Task A of `deepseek-temporal-plan-md.md` is the shared residual contract
+for the three temporal-ACO features (T20 items 1, 3, and 4).  It adds no
+CLI flag and changes no engine behavior; the new features are still
+unimplemented and off, and the default output is unchanged.
+
+`TemporalResidual::operator==` now compares `capped_` before the root
+nodes, so a capped conservative Unknown differs from an ordinary Unknown.
+`key()` mixes the cap flag into its deterministic structural fingerprint.
+The new `stableId(net)` returns an opaque, unambiguous canonical string:
+operator tags and parentheses delimit the tree, atom names are
+length-prefixed, and capped, uncapped Unknown, invalid, and normal
+residuals carry distinct prefixes.  It never uses a pool pointer or an
+interning index, so separately built residuals with the same net and
+formula have the same id; syntax-equivalent residuals such as `p OR q`
+and `q OR p` agree, while an atom at a place named `TRUE` differs from
+the constant `TRUE` even though `text(net)` prints both as `TRUE`.
+
+The new constant predicates are `isConstant()`, `constantTruth()`, and
+`isDefiniteConstant()`: the first includes the conservative Unknown, the
+last covers only TRUE and FALSE.  `isMemoryless()` recognizes a top-level
+safety invariant `G phi` with a propositional body.  The free function
+`normalizeResidualTuple()` turns a vector of property residuals into a
+stable `TemporalResidualTuple` of `(propertyIndex, id)` entries: invalid
+residuals, definite constants, and memoryless safety residuals are
+dropped; pending residuals, ordinary Unknown, and capped Unknown stay,
+with their declared slot index retained so equal ids in different
+properties cannot collide.  Thus a `G NOT q` tuple reduces to no
+residual obligation, leaving only the marking in a product key.
+
+`TemporalResidual::accepting(kind)` gives the accepting-state predicate:
+Require and Seek accept when `atEnd()` is True, Forbid when it is False,
+and Unknown, capped, and invalid residuals never accept.  Observing the
+current marking stays the caller's job, so `F s1` is not accepting before
+`s1` is observed.  `acceptingProduct()` applies the predicate to a
+non-empty matching list of residuals and kinds.  `TemporalVacuityTracker`
+records whether a residual ever left its initial residual and latches
+that fact.  `extractTemporalAntecedent()` recognizes the response shapes
+`G (A -> B)` and `G (NOT A OR B)` when A is propositional, returning A as
+a standalone formula; `evaluateTemporalAntecedent()` evaluates that
+antecedent on a belief valuation (True, False, or Unknown, with only
+definite True counting as triggered).
+
+Four new test blocks in `tests/tst_temporal.cpp` cover capped-aware
+equality, fingerprint, and stable ids (including separate pools and the
+place-named-`TRUE` collision); constants, memoryless detection, and tuple
+normalization; accepting state and product predicates including `F q`
+timing; and vacuity tracking plus antecedent extraction/evaluation.  The
+full CTest run passed 23 of 23 tests, including `tst_temporal`,
+`cli_test`, `publication_build`, and `mariadb_backend`.  No engine, CLI,
+documentation, version, or publication file changed.  `TODO.md` and
+`TODO-done.md` were not edited or staged.
