@@ -74,6 +74,7 @@
 namespace pn {
 
 class AntColony;
+struct PropertyResidualContext;
 
 // DeepSeek V4.1 Flash: how the suggester reacts to a SATISFIED target
 // (TargetBoard::Forbidden). The phase transition itself is unchanged; this
@@ -173,8 +174,17 @@ public:
 
     // GLM-5.3-Flash: the live run's T-suffix cascade (doku section 16). The
     // session sets it once; it must outlive the suggester (the session owns
-    // it). Only read when the attached colony has the pair layer on.
+    // it). Only read when the attached colony has the trace pair layer on.
     void setTraceCascade(const TraceCascade *trace) { trace_ = trace; }
+
+    // DeepSeek V4.1 Flash (T23): the live run's property residual context.
+    // The session sets it once; it must outlive the suggester (the session
+    // owns it). Only read when the attached colony has the property pair
+    // layer on; the candidate arrival context observes the candidate target.
+    void setPropertyResidualContext(const PropertyResidualContext *context)
+    {
+        propertyContext_ = context;
+    }
 
     // `tracker` must have a run in progress; it supplies the belief set.
     Suggestion suggest(const BeliefTracker &tracker);
@@ -195,6 +205,7 @@ private:
     ReverseIndex reverse_;
     const AntColony *ants_ = nullptr;
     const TraceCascade *trace_ = nullptr;  // GLM-5.3-Flash: the run's T-suffix
+    const PropertyResidualContext *propertyContext_ = nullptr;  // DeepSeek V4.1 Flash (T23)
     std::uint64_t tieCall_ = 0;  // GLM-5.3-Flash: advances with every random tie-break
 };
 

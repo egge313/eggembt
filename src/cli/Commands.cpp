@@ -910,6 +910,10 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             << "                          length 1..N and match the strongest one, so a\n"
             << "                          lesson survives a partly different trace; 1..8,\n"
             << "                          mutually exclusive with --tsuffix (default 3)\n"
+            // DeepSeek V4.1 Flash (T23): property suffix (Phase 4).
+            << "    --suffix-kind K        pair-store key kind: trace (default; the T-suffix/P-tail\n"
+            << "                          history) or property (normalized stable temporal residual\n"
+            << "                          ids; no --tsuffix/--ptail needed, incompatible with them)\n"
             // GLM-5.3-Flash: the carry-over factor of the inherited pheromones.
             << "    --restored-pheromones N  when continuing from a run log, start with N\n"
             << "                          percent of the earlier rounds' pheromone strength\n"
@@ -1013,7 +1017,8 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             << "              [--dot FILE] [--net-dot FILE] [--net-coverage FILE]\n"
             << "              [--coverage-elements]\n"
             << "              [--transitions] [--dump-pheromone FILE] [--tsuffix N]\n"
-            << "              [--ptail N] [--ant-algorithm A] [--mmas-tau-min-ratio R]\n"
+            << "              [--ptail N] [--suffix-kind K] [--ant-algorithm A]\n"
+            << "              [--mmas-tau-min-ratio R]\n"
             << "              [--edge-channel-saturation-detection T...]\n\n"
             << "Replays the run log into the model and shows the coverage reached, what is still uncovered,\n"
             << "the error markings with their budgets, the crash kinds, and the findings of the recorded\n"
@@ -1057,6 +1062,8 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             << "                         give the campaign's --tsuffix\n"
             << "  --ptail N              rebuild the (marking, P-tail) pairs at length N;\n"
             << "                         give the campaign's --ptail (default 3)\n"
+            << "  --suffix-kind K        rebuild property pairs (property) instead of trace\n"
+            << "                         pairs (trace, default); give the campaign's choice\n"
             << "  --ant-algorithm A      rebuild the edge channels with classic (default),\n"
             << "                         mmas, pacs, gacs, scratch, persistent or tabu; give\n"
             << "                         the campaign's rule\n"
@@ -1907,8 +1914,8 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
     // item 1, the file-log statistics suggestion).
     spec.flags.insert({"runs", "trace-to-error", "coverage-elements", "transitions"});
     spec.valued.insert({"log", "campaign-log", "json", "trace", "dot", "net-dot", "net-coverage",
-                        "dump-pheromone", "tsuffix", "ant-algorithm", "mmas-tau-min-ratio",
-                        "attempt", "since", "until"});
+                        "dump-pheromone", "tsuffix", "suffix-kind", "ant-algorithm",
+                        "mmas-tau-min-ratio", "attempt", "since", "until"});
     spec.optionalValued.insert("ptail");
     spec.multiValued.insert("edge-channel-saturation-detection");
     Args args;
@@ -1932,7 +1939,7 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
         for (const char *option : {"attempt", "since", "until", "transitions", "runs", "trace",
                                    "trace-to-error", "coverage-elements", "dot", "net-dot",
                                    "net-coverage", "dump-pheromone", "tsuffix", "ptail",
-                                   "ant-algorithm", "mmas-tau-min-ratio",
+                                   "suffix-kind", "ant-algorithm", "mmas-tau-min-ratio",
                                    "edge-channel-saturation-detection"}) {
             if (args.given(option))
                 return usageError(con, std::string("--") + option + " needs --log", "report");
@@ -2009,6 +2016,14 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
         return usageError(con, error, "report");
     if (args.given("tsuffix") && args.given("ptail"))
         return usageError(con, "--tsuffix and --ptail are mutually exclusive", "report");
+    SuffixKind suffixKind = SuffixKind::Trace;
+    if (args.given("suffix-kind") && !parseSuffixKind(args.get("suffix-kind"), suffixKind))
+        return usageError(con, "--suffix-kind needs trace or property, not \""
+                                   + args.get("suffix-kind") + "\"",
+                          "report");
+    if (suffixKind == SuffixKind::Property && (args.given("tsuffix") || args.given("ptail")))
+        return usageError(con, "--suffix-kind property cannot be combined with --tsuffix or --ptail",
+                          "report");
     // CoPilot (T0, v0.3.0): the rebuilt edge channels need the campaign's
     // trail rule, exactly as the pair store needs its --tsuffix.
     AntAlgorithm antAlgorithm = AntAlgorithm::ClassicACO;
@@ -2061,6 +2076,7 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
     SessionConfig cfg;
     cfg.ants.tsuffixLength = static_cast<std::size_t>(tsuffix);
     cfg.ants.ptailLength = static_cast<std::size_t>(ptail);
+    cfg.ants.suffixKind = suffixKind;
     cfg.ants.algorithm = antAlgorithm;
     cfg.ants.mmasTauMinRatio = mmasTauMinRatio;
     cfg.ants.saturationWatch = saturationWatch;
@@ -2793,7 +2809,7 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
                         "log", "json",
                         // DeepSeek V4.1 Flash: the campaign log and the previous specification (doku sections 42, 43).
                         "log-file", "log-note", "previous", "reuse-log",
-                        "tsuffix", "restored-pheromones",
+                        "tsuffix", "suffix-kind", "restored-pheromones",
                         // DeepSeek V4.1 Flash: local waits and post-fix erasure (v0.2.5).
                         "transition-quiescence", "erase-pheromone",
                         "crash-level", "crash-attempts", "hook-timeout",
@@ -2899,6 +2915,17 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
     // descriptions of the same trace history; a campaign uses one or neither.
     if (args.given("tsuffix") && args.given("ptail"))
         return usageError(log, "--tsuffix and --ptail are mutually exclusive", command);
+    // DeepSeek V4.1 Flash (T23): the property suffix keys the pair store by
+    // residual tuples instead of trace history, so the trace lengths do not
+    // apply to it (default remains trace).
+    SuffixKind suffixKind = SuffixKind::Trace;
+    if (args.given("suffix-kind") && !parseSuffixKind(args.get("suffix-kind"), suffixKind))
+        return usageError(log, "--suffix-kind needs trace or property, not \""
+                                   + args.get("suffix-kind") + "\"",
+                          command);
+    if (suffixKind == SuffixKind::Property && (args.given("tsuffix") || args.given("ptail")))
+        return usageError(log, "--suffix-kind property cannot be combined with --tsuffix or --ptail",
+                          command);
     // CoPilot: the classic rule is the historical default.
     AntAlgorithm antAlgorithm = AntAlgorithm::ClassicACO;
     if (args.given("ant-algorithm")
@@ -2980,6 +3007,7 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
     // pheromone basis beside the edge channels.
     cfg.ants.tsuffixLength = static_cast<std::size_t>(tsuffix);
     cfg.ants.ptailLength = static_cast<std::size_t>(ptail);
+    cfg.ants.suffixKind = suffixKind;
     // DeepSeek V4.1 Flash: how loudly an ant advertises an unresolved piece
     // of coverage -- an unexplored marking or an uncovered edge (v0.2.3).
     cfg.ants.depositUnexplored = unexploredAttraction;

@@ -127,10 +127,11 @@ Session::Session(const Net &net, SessionConfig config)
     // GLM-5.3-Flash: the T-suffix layer (doku section 16). The run cascade's
     // length comes from the ant configuration; the suggester reads it for its
     // pair consults. With both pair layers off they are inert.
-    run_.setLength(cfg_.ants.pairLayerOn()
+    run_.setLength(cfg_.ants.tracePairLayerOn()
                        ? (cfg_.ants.ptailLength > 0 ? cfg_.ants.ptailLength : cfg_.ants.tsuffixLength)
                        : 0);
     suggester_.setTraceCascade(&run_);
+    suggester_.setPropertyResidualContext(&runResiduals_);
     if (cfg_.useAnts)
         suggester_.setAntColony(&ants_);
     // DeepSeek V4.1 Flash: the model's synchronized events (doku section 19). The
@@ -328,8 +329,19 @@ void Session::rebuildPheromones(const PersistedRun &run, const RunRecord &rec)
     // back-propagation: the edge channels still do the propagating, the
     // pairs only refine what they already say.
     TraceCascade trace;
-    trace.setLength(cfg_.ants.ptailLength > 0 ? cfg_.ants.ptailLength : cfg_.ants.tsuffixLength);
+    trace.setLength(cfg_.ants.tracePairLayerOn()
+                        ? (cfg_.ants.ptailLength > 0 ? cfg_.ants.ptailLength : cfg_.ants.tsuffixLength)
+                        : 0);
+    // DeepSeek V4.1 Flash (T23): the property residual context walks the same
+    // recorded steps as the live run: start at the initial marking, then
+    // observe every credited target (prelude/interlude included) before the
+    // suppression skip, so the pair keys are identical to live.
+    PropertyResidualContext propertyContext;
+    propertyContext.reset(ants_.propertyInitialResiduals());
+    if (rec.initial != kNoState)
+        propertyContext.observeState(rg_, rec.initial);
     for (const RunStep &step : rec.steps) {
+        propertyContext.observeState(rg_, step.target);
         const TransitionIndex t = rg_.edge(step.edge).transition;
         if (t >= net_.transitions.size())
             continue;
@@ -350,6 +362,7 @@ void Session::rebuildPheromones(const PersistedRun &run, const RunRecord &rec)
             continue;
         ants_.depositAttract(step.target, amount);
         ants_.depositPairAttract(step.target, trace, amount);
+        ants_.depositPairAttract(step.target, propertyContext, amount);
     }
 
     // --- catastrophes: the way into the last recorded state is repellent -----
@@ -382,6 +395,7 @@ void Session::rebuildPheromones(const PersistedRun &run, const RunRecord &rec)
             if (amount > 0.0) {
                 ants_.depositAttract(at, amount);
                 ants_.depositPairAttract(at, trace, amount);
+                ants_.depositPairAttract(at, propertyContext, amount);
             }
             return;
         }
@@ -423,6 +437,7 @@ void Session::rebuildPheromones(const PersistedRun &run, const RunRecord &rec)
         // the same recorded steps, so the pair keys agree.
         const StateId pairAt = rec.steps.empty() ? rec.initial : rec.steps.back().target;
         ants_.depositPairRepel(pairAt, trace, amount);
+        ants_.depositPairRepel(pairAt, propertyContext, amount);
     }
 }
 
@@ -538,7 +553,12 @@ RunReport Session::runOnce(ISutPlugin &plugin)
     // run's tail survived, the pair key at the fork would never match the
     // lesson again (v0.2.6, TODO.md item 10).
     run_.reset();
+    // DeepSeek V4.1 Flash (T23): the property residual context starts fresh
+    // each run, from the aligned initial residuals observed on the start
+    // marking before any step is credited or walked.
+    runResiduals_.reset(ants_.propertyInitialResiduals());
     tracker_.beginRun(*initialIdx, "session run " + std::to_string(runCounter_));
+    runResiduals_.observeState(rg_, rg_.addInitial(*initialIdx));
     ++runCounter_;
     rep.id = static_cast<RunId>(db_.numRuns() - 1);
     temporal_.beginRun(tracker_.belief());
@@ -850,15 +870,22 @@ RunReport Session::runOnce(ISutPlugin &plugin)
     const auto advanceCascade = [&] {
         const RunRecord &steps = db_.run(rep.id);
         while (cascadedSteps < steps.steps.size()) {
-            const TransitionIndex t = rg_.edge(steps.steps[cascadedSteps].edge).transition;
+            const RunStep &step = steps.steps[cascadedSteps];
+            const TransitionIndex t = rg_.edge(step.edge).transition;
             const Transition &tr = net_.transitions[t];
+            // DeepSeek V4.1 Flash (T23): the property residual context
+            // advances on every credited target, including a prelude/interlude
+            // step, before the suppression skip of the trace history.
+            runResiduals_.observeState(rg_, step.target);
             // DeepSeek V4.1 Flash: prelude/interlude steps do not enter the
             // pheromone history (doku section 45).
             if (!suppressesPheromone(tr.pheromoneRole))
                 run_.push(stepHashOf(tr));
-            if (cfg_.useAnts && tr.milestone && !suppressesPheromone(tr.pheromoneRole))
-                ants_.depositPairAttract(steps.steps[cascadedSteps].target, run_,
-                                         cfg_.ants.milestoneDeposit(tr.milestoneRank));
+            if (cfg_.useAnts && tr.milestone && !suppressesPheromone(tr.pheromoneRole)) {
+                const double amount = cfg_.ants.milestoneDeposit(tr.milestoneRank);
+                ants_.depositPairAttract(step.target, run_, amount);
+                ants_.depositPairAttract(step.target, runResiduals_, amount);
+            }
             ++cascadedSteps;
         }
         if (!crashCursorFrozen) {
@@ -1690,6 +1717,7 @@ RunReport Session::runOnce(ISutPlugin &plugin)
         if (catastropheAmount > 0.0) {
             const StateId at = rec.steps.empty() ? rec.initial : rec.steps.back().target;
             ants_.depositPairRepel(at, run_, catastropheAmount);
+            ants_.depositPairRepel(at, runResiduals_, catastropheAmount);
         }
         // GLM-5.3-Flash: the seek lesson lands in the pair store the same way,
         // flat at the arrival pair -- the attract counterpart of the
@@ -1697,6 +1725,7 @@ RunReport Session::runOnce(ISutPlugin &plugin)
         if (crashAttractAmount > 0.0) {
             const StateId at = rec.steps.empty() ? rec.initial : rec.steps.back().target;
             ants_.depositPairAttract(at, run_, crashAttractAmount);
+            ants_.depositPairAttract(at, runResiduals_, crashAttractAmount);
         }
     }
 

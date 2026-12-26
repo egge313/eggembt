@@ -7464,3 +7464,126 @@ full CTest run passed 23 of 23 tests, including `tst_temporal`,
 `cli_test`, `publication_build`, and `mariadb_backend`.  No engine, CLI,
 documentation, version, or publication file changed.  `TODO.md` and
 `TODO-done.md` were not edited or staged.
+
+## 77. Update: 26 December 2026 (DeepSeek V4.1 Flash)
+
+The task in `TODO.md` for this round was:
+
+> T23. [New] Continue T20 with task B of deepseek-temporal-plan-md.
+
+### T23: property suffix (phase 4)
+
+Phase 4 of `docs/eggembt_temporal_logic_plan.md` section 7 adds a second
+pair-store lane keyed by `(marking, normalized stable residual tuple)`
+alongside the existing `(marking, trace hash)` lane.  `SuffixKind` is
+`Trace` by default; `AntConfig::suffixKind` selects `Trace` or `Property`.
+The CLI option `--suffix-kind trace|property` is accepted by `run`,
+`campaign`, and `report`, documented in the help texts, and rejects other
+values with `--suffix-kind needs trace or property, not "..."`.
+`--suffix-kind property` cannot be combined with `--tsuffix` or `--ptail`
+and enables the pair layer on its own, ignoring the trace lengths; trace
+and P-tail remain the default and their gating is unchanged.
+
+`PropertyResidualContext` in `src/engine/AntColony.h` keeps one
+`TemporalResidual` per declared property, preserving invalid-formula slots
+as invalid placeholders.  It resets from the net or from a colony's parsed
+initial residuals, observes a valuation or an exact graph marking, and
+produces its key tuple through T22's `normalizeResidualTuple()`:
+`(propertyIndex, stableId(net))` entries drop invalid residuals, definite
+`TRUE`/`FALSE` constants, and memoryless safety residuals (`G phi` with a
+propositional body).  Pending, ordinary Unknown, and capped Unknown remain;
+a capped residual keeps the distinct `r1:capped:` id prefix.  An empty
+tuple is valid, so a model whose only property is memoryless like
+`G NOT q` collapses its key to the marking alone.  `stableId` is a
+canonical string built only from operator tags, length-prefixed atom names,
+and cap markers; it never uses a pool pointer or an intern index.
+`propertyPairs_` is a separate map with deterministic FNV-1a hashing over
+the state bytes, property-index bytes, and id bytes, plus exact key
+equality.  The existing trace pair store is untouched.
+
+Property pair deposits use the same channel limits as trace pairs:
+`tauMax` clamp, `evaporationAttract`/`evaporationRepel`, the `1e-4`
+evaporation floor and erase-below-floor pruning, and `age(true)` sparing
+matured Forbidden targets.  `pairCount()` sums both stores, and
+`pairEntries()` sorts by state, then kind (trace before property), then
+trace `(length, tsuffix)` or property tuple lexicographically as
+`(propertyIndex, id)`.  Trace rows emit the existing trace fields; property
+rows add `kind: "property"`, a `residuals` array of
+`{property_index, id}` objects, and no trace fields.  Trace-only methods
+remain inert in property mode, and property methods remain inert when the
+property lane is off.  In property mode `eraseTransition()` wipes only the
+edge channels and leaves the property store (which has no trace suffix to
+erase) alone; its `pairs` count is 0.  Property-mode ants carry a residual
+context over their walk, observe the start and every arrived state
+including suppressed prelude/interlude steps, and only deposit ordinary
+edge channels; the session deposits the property pairs at milestones,
+catastrophes, and seeks.  The suggester scores property pairs only when
+the property lane is on and a context is supplied.  T19's temporal monitor
+is independent and its predictions stay separate from the real-run
+`properties` verdicts.
+
+Live runs reset the run context from the colony's initial residuals,
+observe the initial marking and every credited target before suppression,
+and land milestone/final catastrophe/seek deposits in the property store.
+`rebuildPheromones()` replays the recorded initial marking and every
+recorded step target before suppression through the same context, so
+restoring a run with the feature on rebuilds the same tuple keys as the
+live run.  Persistence is additive: run/campaign JSON and the pheromone
+dump emit `"suffix_kind":"property"` only for the non-default property
+kind, and property pair rows carry the residual array.  The public report
+replay rebuilds property pairs when given `--suffix-kind property`, just
+as trace pairs need their trace length.  The residual node caps and
+interning limits are T22's, and there are no new dependencies.
+
+Tests added seven blocks to `tests/tst_ants.cpp`:
+`suffixKindConfigAndGating`, `propertyPairStoreKeysOnStableResidualTuples`,
+`propertyPairSteersTheSuggesterAndWeight`,
+`propertyPairsSeparateForkRoutesWhereEdgesCannot`,
+`propertyResidualTupleDropsMemorylessAndConstants`,
+`propertyPairSlotAlignmentAndCappedResidual`, and
+`propertyPairsEvaporatePruneSpareAndErase`.  They check parsing and gating,
+canonical tuple keys, empty tuples, invalid slots, capped residuals,
+store separation, tau clamp, evaporation `0.90^10`/`0.98^10` and pruning
+to zero, matured Forbidden sparing, erase behavior, pairEntries order,
+and suggester steering.  In the fork model (`S -a-> A={s1,p} -a2-> M`,
+`S -b-> B={s2} -b2-> M` with `F s1`, `G (p -> F q)`, `G NOT p`) route A's
+tuple has one entry (property 1, the evolved `F q` obligation) while
+route B's has two (properties 0 and 1); `G NOT p` is dropped on both.
+The two keys stay separate, while a catastrophe at M back-propagates
+equally to both `a2` and `b2` edges.
+
+`tests/tst_session.cpp` gained `propertySuffixForkSeparatesLiveRoutes` and
+`propertyPairLayerFollowsTheRunAndTheRestore`.  In the live fork campaign
+(two runs, two events per run, milestone rank 2 on both arrivals at the
+shared marking M) both runs finish and land two distinct property pair
+rows at M: route B's two-entry tuple has attract 3.0 and route A's
+one-entry tuple 2.43 (3.0 after two 0.90 evaporation steps); the incoming
+`a2` and `b2` edge channels are equal at the cap 10.0, confirming the
+edge channel cannot separate the routes.  Replaying the recorded route A
+and route B logs with 100 percent carry-over rebuilds the same tuples at
+3.0 each.  The milestone/catastrophe test uses a pending `F q` on the crash
+net: live attract/repel are 3.0/3.75, restore at 50 percent gives
+1.5/1.875 with the same residual tuple, and 100 percent restores the live
+store exactly; trace mode still produces only trace rows and the default
+off case produces none.  `cli_test.sh` gained the
+`suffix-kind-property` block covering help, validation messages, default
+omission of `suffix_kind`, property run/campaign JSON, pheromone dumps,
+and `report --suffix-kind property` rebuilding the same key at 50 percent
+(attract 1.5).
+
+Verification: `tst_ants`, `tst_session`, and `tst_temporal` passed; the
+full CTest run passed 23 of 23 tests in 82.11 seconds (including
+`cli_test`, `publication_build`, and `mariadb_backend`); the standalone
+`sh cli_test.sh` reported 80 tests, 0 failures.  Against a clean build of
+HEAD `5b59699`, default runs (plain, `--tsuffix 4`, `--ptail 3`), a
+`--tsuffix 4` campaign, and `report` rebuilds produced byte-identical
+pheromone dumps and run logs and matched console/JSON/JSONL output after
+masking only the nondeterministic timing fields (`duration_ms`,
+`wall_ms`, `cpu_ms`, `events_per_s`, console ms and events/s); no
+default output carried `suffix_kind`.  Changed files are
+`src/engine/AntColony.h/.cpp`, `src/engine/Session.h/.cpp`,
+`src/engine/Suggester.h/.cpp`, `src/cli/Commands.cpp`,
+`src/cli/Report.cpp`, `tests/tst_ants.cpp`, `tests/tst_session.cpp`,
+`cli_test.sh`, and this journal.  Phase 5 (`--suggest-property-goals`)
+and T20 items C--H remain pending.  `TODO.md`, `TODO-done.md`, backups,
+lock files, run logs, and untracked artifacts were not edited or staged.

@@ -424,6 +424,12 @@ private:
     // credits. The pair deposits and the suggester's pair consults read it;
     // the restore's rebuild walks its own copy over the recorded steps.
     TraceCascade run_;
+    // DeepSeek V4.1 Flash (T23): the live run's property residual context,
+    // initialized from the aligned initial residuals and the start marking at
+    // every run. It advances on every credited step target, including a
+    // prelude/interlude step; the property pair store and the suggester's
+    // property pair consult read its normalized tuple.
+    PropertyResidualContext runResiduals_;
 
     LivelockReport static_;
     std::vector<std::string> warnings_;

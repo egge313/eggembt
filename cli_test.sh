@@ -2178,6 +2178,96 @@ grep -qF '"ant_temporal_monitor":false' "$TMP/specs/ant-monitor-off.json" \
 grep -qF '"ant_temporal_monitor":false' "$TMP/specs/ant-monitor-off.pheromone.json" \
     || fail "the control pheromone dump does not say the ant temporal monitor is off"
 
+begin suffix-kind-property
+# DeepSeek V4.1 Flash (T23): --suffix-kind property keys the pair store on
+# normalized stable residual tuples instead of trace history. The default
+# stays trace (and omits the non-default key); combining property with the
+# trace lengths is rejected; a live milestone leaves a property pair whose
+# residual tuple and key are rebuilt from the run log.
+run 0 "$EGGEMBT" help run && has "--suffix-kind K" && has "trace (default" \
+    && has "or property (normalized" && has "stable temporal residual ids"
+run 0 "$EGGEMBT" help report && has "--suffix-kind K"
+run 2 "$EGGEMBT" run "$TMP/specs/temporal-ok.json" --simulate --suffix-kind bogus --no-color \
+    && has '--suffix-kind needs trace or property, not "bogus"'
+run 2 "$EGGEMBT" run "$TMP/specs/temporal-ok.json" --simulate --suffix-kind property --tsuffix 4 --no-color \
+    && has "--suffix-kind property cannot be combined with --tsuffix or --ptail"
+run 2 "$EGGEMBT" campaign "$TMP/specs/temporal-ok.json" --simulate --suffix-kind property --ptail 3 --no-color \
+    && has "--suffix-kind property cannot be combined with --tsuffix or --ptail"
+run 2 "$EGGEMBT" report "$TMP/specs/temporal-ok.json" --log "$TMP/specs/temporal-ok.log" \
+    --suffix-kind property --tsuffix 2 --no-color \
+    && has "--suffix-kind property cannot be combined with --tsuffix or --ptail"
+run 2 "$EGGEMBT" report "$TMP/specs/temporal-ok.json" --log "$TMP/specs/temporal-ok.log" \
+    --suffix-kind bogus --no-color \
+    && has '--suffix-kind needs trace or property, not "bogus"'
+
+cat >"$TMP/specs/suffix-property.json" <<'EOF'
+{"version":1,"name":"suffix-property","spec_version":"1.0","sut_version":"sut-t",
+ "places":[{"id":"s0"},{"id":"s1"},{"id":"q"}],
+ "transitions":[{"id":"go","kind":"controllable","label":"go","milestone":2}],
+ "arcs":[{"from":"s0","to":"go"},{"from":"go","to":"s1"}],
+ "markings":{"initial":[{"name":"start","tokens":{"s0":1}}],
+             "target":[{"name":"done","tokens":{"s1":1},"intentional":true}]},
+ "properties":[{"name":"goal","kind":"seek","formula":"F s1"},
+               {"name":"unfinished-idle","kind":"seek","formula":"F q"}]}
+EOF
+rm -f "$TMP/specs/suffix-default.log" "$TMP/specs/suffix-default.json" \
+    "$TMP/specs/suffix-default.pher.json" "$TMP/specs/suffix-trace.json" \
+    "$TMP/specs/suffix-property.log" "$TMP/specs/suffix-property.json.out" \
+    "$TMP/specs/suffix-property.pher.json" "$TMP/specs/suffix-campaign.log" \
+    "$TMP/specs/suffix-campaign.jsonl" "$TMP/specs/suffix-campaign.json" \
+    "$TMP/specs/suffix-campaign.pher.json" "$TMP/specs/suffix-property.replay.pher.json"
+# Default trace run: neither report nor dump carries the non-default key.
+run 0 "$EGGEMBT" run "$TMP/specs/suffix-property.json" --simulate --quiescence 40 --seed 7 \
+    --no-color --log "$TMP/specs/suffix-default.log" \
+    --json "$TMP/specs/suffix-default.json" \
+    --dump-pheromone "$TMP/specs/suffix-default.pher.json"
+if grep -q '"suffix_kind"' "$TMP/specs/suffix-default.json" "$TMP/specs/suffix-default.pher.json"; then
+    fail "the default trace output carries suffix_kind"
+fi
+run 0 "$EGGEMBT" run "$TMP/specs/suffix-property.json" --simulate --quiescence 40 --seed 7 \
+    --no-color --suffix-kind trace --json "$TMP/specs/suffix-trace.json"
+if grep -q '"suffix_kind"' "$TMP/specs/suffix-trace.json"; then
+    fail "explicit --suffix-kind trace emitted the non-default key"
+fi
+
+# Property suffix live run: the milestone attract lands under the pending
+# residual tuple (F q at property index 1; F s1 was decided, hence dropped).
+run 0 "$EGGEMBT" run "$TMP/specs/suffix-property.json" --simulate --quiescence 40 --seed 7 \
+    --no-color --suffix-kind property --log "$TMP/specs/suffix-property.log" \
+    --json "$TMP/specs/suffix-property.json.out" \
+    --dump-pheromone "$TMP/specs/suffix-property.pher.json"
+grep -qF '"suffix_kind":"property"' "$TMP/specs/suffix-property.json.out" \
+    || fail "the property run JSON lacks suffix_kind"
+grep -qF '"suffix_kind":"property"' "$TMP/specs/suffix-property.pher.json" \
+    || fail "the property pheromone dump lacks suffix_kind"
+grep -qF '"pairs":[{"state":"s1:1","kind":"property","residuals":[{"property_index":1,"id":"r1:F(ATOM(1:q:1))"}],"attract":3,"repel":0}]' \
+    "$TMP/specs/suffix-property.pher.json" \
+    || fail "the property pheromone dump lacks the residual-keyed pair row"
+
+# A campaign with the property suffix records the key choice and the pair row.
+run 0 "$EGGEMBT" campaign "$TMP/specs/suffix-property.json" --simulate --quiescence 40 --seed 7 \
+    --max-runs 1 --no-color --suffix-kind property \
+    --log "$TMP/specs/suffix-campaign.log" \
+    --log-file "$TMP/specs/suffix-campaign.jsonl" \
+    --json "$TMP/specs/suffix-campaign.json" \
+    --dump-pheromone "$TMP/specs/suffix-campaign.pher.json"
+grep -qF '"suffix_kind":"property"' "$TMP/specs/suffix-campaign.json" \
+    || fail "the property campaign JSON lacks suffix_kind"
+grep -qF '"pairs":[{"state":"s1:1","kind":"property","residuals":[{"property_index":1,"id":"r1:F(ATOM(1:q:1))"}],"attract":3,"repel":0}]' \
+    "$TMP/specs/suffix-campaign.pher.json" \
+    || fail "the property campaign dump lacks the residual-keyed pair row"
+
+# The report rebuilds the same property pair key from the recorded run log
+# (with the default 50 percent carry-over factor).
+run 0 "$EGGEMBT" report "$TMP/specs/suffix-property.json" \
+    --log "$TMP/specs/suffix-property.log" --suffix-kind property --no-color \
+    --dump-pheromone "$TMP/specs/suffix-property.replay.pher.json"
+grep -qF '"suffix_kind":"property"' "$TMP/specs/suffix-property.replay.pher.json" \
+    || fail "the replayed property dump lacks suffix_kind"
+grep -qF '"pairs":[{"state":"s1:1","kind":"property","residuals":[{"property_index":1,"id":"r1:F(ATOM(1:q:1))"}],"attract":1.5,"repel":0}]' \
+    "$TMP/specs/suffix-property.replay.pher.json" \
+    || fail "the replayed property dump lacks the rebuilt residual-keyed pair row"
+
 begin livelock-detection-at-run-time
 # the SUT can only tick and tock; with a short livelock timeout the run must end as a livelock
 run 1 "$EGGEMBT" run "$HEARTBEAT" --simulate --quiescence 100 --livelock-timeout 150 --max-runs 1 --sim-step-delay 20 && has "livelock"

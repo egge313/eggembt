@@ -2309,6 +2309,643 @@ static void testTemporalMonitorSwitchAndCaps()
 }
 
 // ---------------------------------------------------------------------------
+// DeepSeek V4.1 Flash (T23, 26 December 2026): property suffix (plan section 7)
+// ---------------------------------------------------------------------------
+
+// Two routes from S to the same marking M:
+//   S -a-> A={s1,p} -a2-> M={m}
+//   S -b-> B={s2}   -b2-> M={m}
+// Route A sees s1 (F s1 decided) and p=1/q=0 (G(p -> F q) evolves into an
+// F q obligation); route B leaves both obligations open. G NOT p is
+// memoryless on route B and definitely false on route A, so it never appears
+// in either normalized tuple.
+static Net makePropertyForkNet()
+{
+    NetBuilder b("property-fork");
+    const auto s0 = b.place("s0");
+    const auto s1 = b.place("s1");
+    const auto s2 = b.place("s2");
+    const auto p = b.place("p");
+    b.place("q");
+    const auto m = b.place("m");
+    const auto a = b.transition("a", TransitionKind::Controllable, "a");
+    const auto a2 = b.transition("a2", TransitionKind::Controllable, "a2");
+    const auto bb = b.transition("b", TransitionKind::Controllable, "b");
+    const auto b2 = b.transition("b2", TransitionKind::Controllable, "b2");
+    b.input(s0, a).output(a, s1).output(a, p);
+    b.input(s1, a2).input(p, a2).output(a2, m);
+    b.input(s0, bb).output(bb, s2);
+    b.input(s2, b2).output(b2, m);
+    b.initial("start", {{s0, 1}});
+    Net net = b.build();
+    net.properties = {
+        {"seen-s1", TemporalKind::Require, "F s1"},
+        {"response", TemporalKind::Require, "G (p -> F q)"},
+        {"no-p", TemporalKind::Require, "G NOT p"},
+    };
+    return net;
+}
+
+static void testSuffixKindConfigAndGating()
+{
+    CHECK(std::string(toString(SuffixKind::Trace)) == "trace");
+    CHECK(std::string(toString(SuffixKind::Property)) == "property");
+    SuffixKind kind = SuffixKind::Property;
+    CHECK(parseSuffixKind("trace", kind) && kind == SuffixKind::Trace);
+    CHECK(parseSuffixKind("property", kind) && kind == SuffixKind::Property);
+    CHECK(!parseSuffixKind("both", kind) && kind == SuffixKind::Property);
+    CHECK(!parseSuffixKind("", kind) && kind == SuffixKind::Property);
+
+    AntConfig cfg;
+    CHECK(cfg.suffixKind == SuffixKind::Trace);
+    CHECK(!cfg.tracePairLayerOn() && !cfg.propertyPairLayerOn() && !cfg.pairLayerOn());
+    cfg.tsuffixLength = 4;
+    CHECK(cfg.tracePairLayerOn() && !cfg.propertyPairLayerOn() && cfg.pairLayerOn());
+    cfg.ptailLength = 3;
+    CHECK(cfg.tracePairLayerOn() && !cfg.propertyPairLayerOn() && cfg.pairLayerOn());
+    cfg.suffixKind = SuffixKind::Property;  // ignores both trace lengths
+    CHECK(!cfg.tracePairLayerOn() && cfg.propertyPairLayerOn() && cfg.pairLayerOn());
+
+    const Net net = makePropertyForkNet();
+    ReachabilityGraph rg(net);
+    rg.addInitial(0);
+    rg.exploreAll();
+    CoverageDb db(rg);
+    AntColony property(rg, db, cfg);
+    CHECK(property.suffixKind() == SuffixKind::Property);
+    CHECK(property.propertyPairLayerOn() && !property.tracePairLayerOn() && property.pairLayerOn());
+    CHECK(property.traceLength() == 0);
+    CHECK(property.tsuffixLength() == 4 && property.ptailLength() == 3);
+
+    AntConfig propertyOnly;
+    propertyOnly.suffixKind = SuffixKind::Property;
+    CoverageDb db2(rg);
+    AntColony property2(rg, db2, propertyOnly);
+    CHECK(property2.pairLayerOn() && property2.propertyPairLayerOn()
+          && !property2.tracePairLayerOn());
+    CHECK(property2.traceLength() == 0);
+
+    AntConfig traceOnly;
+    traceOnly.ptailLength = 3;
+    CoverageDb db3(rg);
+    AntColony trace(rg, db3, traceOnly);
+    CHECK(trace.traceLength() == 3);
+    CHECK(trace.tracePairLayerOn() && !trace.propertyPairLayerOn());
+}
+
+static void testPropertyPairStoreKeysOnStableResidualTuples()
+{
+    const Net net = makePropertyForkNet();
+    ReachabilityGraph rg(net);
+    const StateId start = rg.addInitial(0);
+    rg.exploreAll();
+    const StateId stateA = findState(rg, Marking{0, 1, 0, 1, 0, 0});
+    const StateId stateB = findState(rg, Marking{0, 0, 1, 0, 0, 0});
+    const StateId m = findState(rg, Marking{0, 0, 0, 0, 0, 1});
+    CHECK(start != kNoState && stateA != kNoState && stateB != kNoState && m != kNoState);
+
+    PropertyResidualContext atStart(net);
+    atStart.observeState(rg, start);
+    CHECK(atStart.size() == 3);
+    CHECK(atStart.tuple(net).size() == 2);  // the memoryless G NOT p is dropped
+
+    PropertyResidualContext ctxA = atStart;
+    ctxA.observeState(rg, stateA);
+    ctxA.observeState(rg, m);
+    PropertyResidualContext ctxB = atStart;
+    ctxB.observeState(rg, stateB);
+    ctxB.observeState(rg, m);
+    CHECK(ctxA != ctxB);
+    const TemporalResidualTuple ta = ctxA.tuple(net);
+    const TemporalResidualTuple tb = ctxB.tuple(net);
+    CHECK(ta != tb);
+    CHECK(ta.size() == 1);
+    if (ta.size() == 1) {
+        CHECK(ta[0].propertyIndex == 1);
+        CHECK(ta[0].id == ctxA.residuals()[1].stableId(net));
+        CHECK(ta[0].id.find("F(ATOM") != std::string::npos);  // the F q obligation
+        CHECK(ta[0].propertyIndex != 2);
+    }
+    CHECK(tb.size() == 2);
+    if (tb.size() == 2) {
+        CHECK(tb[0].propertyIndex == 0 && tb[0].id == ctxB.residuals()[0].stableId(net));
+        CHECK(tb[1].propertyIndex == 1 && tb[1].id == ctxB.residuals()[1].stableId(net));
+        CHECK(tb[0].propertyIndex != 2 && tb[1].propertyIndex != 2);
+    }
+    if (!ta.empty() && tb.size() == 2)
+        CHECK(ta[0].id != tb[1].id);
+    CHECK(ctxA.residuals()[0].isDefiniteConstant());  // F s1 decided TRUE
+    CHECK(ctxB.residuals()[0].text(net) == "F s1");
+    CHECK(ctxB.residuals()[1].text(net) == "G (NOT p OR F q)");
+    CHECK(ctxA.residuals()[1].text(net).find("F q") != std::string::npos);
+    CHECK(ctxB.residuals()[2].isMemoryless());
+
+    AntConfig cfg;
+    cfg.suffixKind = SuffixKind::Property;
+    cfg.antsPerIteration = 0;
+    CoverageDb db(rg);
+    AntColony colony(rg, db, cfg);
+    CHECK(colony.pairCount() == 0);
+
+    colony.depositPairRepel(m, ctxA, 2.0);
+    CHECK(near(colony.pairRepel(m, ctxA), 2.0));
+    CHECK(near(colony.propertyPairRepel(m, ta), 2.0));
+    CHECK(near(colony.pairRepel(m, ctxB), 0.0));
+    CHECK(near(colony.propertyPairRepel(m, tb), 0.0));
+    CHECK(near(colony.pairAttract(m, ctxA), 0.0));
+    CHECK(colony.pairCount() == 1);
+
+    colony.depositPairAttract(m, ctxB, 1.5);
+    CHECK(near(colony.pairAttract(m, ctxB), 1.5));
+    CHECK(near(colony.propertyPairAttract(m, tb), 1.5));
+    CHECK(near(colony.pairAttract(m, ctxA), 0.0));
+    CHECK(colony.pairCount() == 2);
+
+    const TemporalResidualTuple empty;
+    colony.depositPropertyPairAttract(m, empty, 0.75);
+    CHECK(near(colony.propertyPairAttract(m, empty), 0.75));
+    CHECK(colony.pairCount() == 3);
+
+    // tauMax caps both channels like the trace store.
+    colony.depositPairAttract(m, ctxB, 100.0);
+    CHECK(near(colony.pairAttract(m, ctxB), cfg.tauMax));
+    colony.depositPairRepel(m, ctxA, 100.0);
+    CHECK(near(colony.pairRepel(m, ctxA), cfg.tauMax));
+
+    // pairEntries: property rows sorted by state then normalized tuple.
+    const auto rows = colony.pairEntries();
+    CHECK(rows.size() == 3);
+    if (rows.size() == 3) {
+        for (const auto &row : rows) {
+            CHECK(row.kind == SuffixKind::Property);
+            CHECK(row.state == m);
+            CHECK(row.length == 0);
+            for (std::uint32_t element : row.tsuffix)
+                CHECK(element == 0);
+        }
+        CHECK(rows[0].residuals == empty);
+        CHECK(near(rows[0].attract, 0.75) && near(rows[0].repel, 0.0));
+        CHECK(rows[1].residuals == tb);  // propertyIndex 0 sorts before 1
+        CHECK(near(rows[1].attract, cfg.tauMax) && near(rows[1].repel, 0.0));
+        CHECK(rows[2].residuals == ta);
+        CHECK(near(rows[2].attract, 0.0) && near(rows[2].repel, cfg.tauMax));
+    }
+
+    // In property mode the trace-store methods are inert.
+    TraceCascade trace;
+    trace.setLength(4);
+    trace.push(424242u);
+    colony.depositPairAttract(m, trace, 5.0);
+    colony.depositPairRepel(m, trace, 5.0);
+    CHECK(near(colony.pairAttract(m, trace), 0.0));
+    CHECK(near(colony.pairRepel(m, trace), 0.0));
+    CHECK(colony.pairCount() == 3);
+
+    {   // The default and trace mode leave the property store inert.
+        Net net2 = makePropertyForkNet();
+        ReachabilityGraph rg2(net2);
+        rg2.addInitial(0);
+        rg2.exploreAll();
+        const StateId m2 = findState(rg2, Marking{0, 0, 0, 0, 0, 1});
+        CHECK(m2 != kNoState);
+        PropertyResidualContext ctx(net2);
+        ctx.observeState(rg2, 0);
+        CoverageDb dboff(rg2);
+        AntColony off(rg2, dboff);
+        off.depositPairAttract(m2, ctx, 5.0);
+        off.depositPropertyPairAttract(m2, ctx.tuple(net2), 5.0);
+        CHECK(off.pairCount() == 0);
+        CHECK(near(off.propertyPairAttract(m2, ctx.tuple(net2)), 0.0));
+        CHECK(near(off.pairAttract(m2, ctx), 0.0));
+
+        AntConfig traceCfg;
+        traceCfg.tsuffixLength = 4;
+        CoverageDb dbtrace(rg2);
+        AntColony traceColony(rg2, dbtrace, traceCfg);
+        traceColony.depositPairAttract(m2, ctx, 5.0);
+        traceColony.depositPropertyPairAttract(m2, ctx.tuple(net2), 5.0);
+        CHECK(traceColony.pairCount() == 0);
+        CHECK(near(traceColony.propertyPairRepel(m2, ctx.tuple(net2)), 0.0));
+        TraceCascade t4;
+        t4.setLength(4);
+        t4.push(7u);
+        traceColony.depositPairAttract(m2, t4, 1.25);
+        CHECK(traceColony.pairCount() == 1);
+        const auto traceRows = traceColony.pairEntries();
+        CHECK(traceRows.size() == 1 && traceRows[0].kind == SuffixKind::Trace);
+        if (!traceRows.empty())
+            CHECK(traceRows[0].residuals.empty());
+        CHECK(near(traceColony.pairAttract(m2, t4), 1.25));
+    }
+}
+
+static void testPropertyPairSteersTheSuggesterAndWeight()
+{
+    Net net = makeTwoTargetNet();
+    net.properties = {{"seen-s1", TemporalKind::Require, "F s1"}};
+    ReachabilityGraph rg(net);
+    const StateId start = rg.addInitial(0);
+    rg.exploreAll();
+    const StateId sx = findState(rg, Marking{0, 1, 0});
+    const StateId sy = findState(rg, Marking{0, 0, 1});
+    CHECK(start != kNoState && sx != kNoState && sy != kNoState);
+    const TransitionIndex tx = *net.findTransition("x");
+    const TransitionIndex ty = *net.findTransition("y");
+    const EdgeId ex = *rg.findEdge(start, tx);
+    const EdgeId ey = *rg.findEdge(start, ty);
+
+    PropertyResidualContext atStart(net);
+    atStart.observeState(rg, start);
+    PropertyResidualContext atX = atStart;
+    atX.observeState(rg, sx);
+    PropertyResidualContext atY = atStart;
+    atY.observeState(rg, sy);
+    CHECK(atX.tuple(net).empty());  // F s1 satisfied at sx
+    CHECK(atY.tuple(net).size() == 1);
+
+    AntConfig cfg;
+    cfg.suffixKind = SuffixKind::Property;
+    cfg.antsPerIteration = 0;
+    CoverageDb db(rg);
+    AntColony colony(rg, db, cfg);
+    CHECK(near(colony.inputWeight(ex), 0.1));
+    colony.depositPairRepel(sx, atX, 2.0);
+    CHECK(near(colony.inputWeight(ex, atStart), 0.1 * std::exp(-2.0), 1e-6));
+    CHECK(near(colony.inputWeight(ey, atStart), 0.1));
+    CHECK(near(colony.inputWeight(ex), 0.1));
+
+    BeliefTracker tr(rg, &db);
+    tr.beginRun(0);
+    {   // no steering without a property context
+        Suggester plain(rg, db);
+        CHECK(plain.suggest(tr).label == "x");
+        Suggester sg(rg, db);
+        sg.setAntColony(&colony);
+        CHECK(sg.suggest(tr).label == "x");
+    }
+    {   // the property pair steers away from x
+        Suggester sg(rg, db);
+        sg.setAntColony(&colony);
+        sg.setPropertyResidualContext(&atStart);
+        CHECK(sg.suggest(tr).label == "y");
+    }
+    tr.endRun(RunOutcome::Completed);
+
+    {   // a property-pair attract at sy steers toward y as well
+        CoverageDb db2(rg);
+        AntColony attract(rg, db2, cfg);
+        attract.depositPairAttract(sy, atY, 5.0);
+        BeliefTracker tr2(rg, &db2);
+        tr2.beginRun(0);
+        Suggester sg(rg, db2);
+        sg.setAntColony(&attract);
+        sg.setPropertyResidualContext(&atStart);
+        CHECK(sg.suggest(tr2).label == "y");
+        tr2.endRun(RunOutcome::Completed);
+    }
+    {   // with the property layer off the context is ignored and the tie stands
+        CoverageDb db3(rg);
+        AntColony off(rg, db3);
+        BeliefTracker tr3(rg, &db3);
+        tr3.beginRun(0);
+        Suggester sg(rg, db3);
+        sg.setAntColony(&off);
+        sg.setPropertyResidualContext(&atStart);
+        CHECK(sg.suggest(tr3).label == "x");
+        CHECK(near(off.inputWeight(ex, atStart), off.inputWeight(ex)));
+        tr3.endRun(RunOutcome::Completed);
+    }
+}
+
+static void testPropertyPairsSeparateForkRoutesWhereEdgesCannot()
+{
+    const Net net = makePropertyForkNet();
+    ReachabilityGraph rg(net);
+    const StateId start = rg.addInitial(0);
+    rg.exploreAll();
+    const StateId stateA = findState(rg, Marking{0, 1, 0, 1, 0, 0});
+    const StateId stateB = findState(rg, Marking{0, 0, 1, 0, 0, 0});
+    const StateId m = findState(rg, Marking{0, 0, 0, 0, 0, 1});
+    CHECK(start != kNoState && stateA != kNoState && stateB != kNoState && m != kNoState);
+
+    PropertyResidualContext atStart(net);
+    atStart.observeState(rg, start);
+    PropertyResidualContext ctxA = atStart;
+    ctxA.observeState(rg, stateA);
+    ctxA.observeState(rg, m);
+    PropertyResidualContext ctxB = atStart;
+    ctxB.observeState(rg, stateB);
+    ctxB.observeState(rg, m);
+    const TemporalResidualTuple ta = ctxA.tuple(net);
+    const TemporalResidualTuple tb = ctxB.tuple(net);
+    CHECK(ta != tb);
+    CHECK(ta.size() == 1 && tb.size() == 2);
+
+    AntConfig cfg;
+    cfg.suffixKind = SuffixKind::Property;
+    cfg.antsPerIteration = 0;
+    CoverageDb db(rg);
+    AntColony colony(rg, db, cfg);
+    colony.depositPairRepel(m, ctxA, 2.0);
+    CHECK(near(colony.pairRepel(m, ctxA), 2.0));
+    CHECK(near(colony.pairRepel(m, ctxB), 0.0));
+    CHECK(colony.pairCount() == 1);
+    colony.depositPairAttract(m, ctxB, 1.5);
+    CHECK(near(colony.pairAttract(m, ctxB), 1.5));
+    CHECK(near(colony.pairAttract(m, ctxA), 0.0));
+    CHECK(colony.pairCount() == 2);
+
+    const TransitionIndex ta2 = *net.findTransition("a2");
+    const TransitionIndex tb2 = *net.findTransition("b2");
+    const EdgeId ea2 = *rg.findEdge(stateA, ta2);
+    const EdgeId eb2 = *rg.findEdge(stateB, tb2);
+    CHECK(rg.edge(ea2).target == m && rg.edge(eb2).target == m);
+    // Pair deposits did not touch the edge channels.
+    CHECK(near(colony.repel(ea2), 0.0));
+    CHECK(near(colony.repel(eb2), 0.0));
+    // A catastrophe at the shared marking back-propagates equally to both routes.
+    colony.depositRepel(m, 2.0);
+    CHECK(near(colony.repel(ea2), 2.0));
+    CHECK(near(colony.repel(eb2), 2.0));
+    CHECK(near(colony.repel(ea2), colony.repel(eb2)));
+
+    // The property store keeps the two obligations apart.
+    const auto rows = colony.pairEntries();
+    CHECK(rows.size() == 2);
+    if (rows.size() == 2) {
+        CHECK(rows[0].kind == SuffixKind::Property && rows[1].kind == SuffixKind::Property);
+        CHECK(rows[0].state == m && rows[1].state == m);
+        CHECK((rows[0].residuals == ta && rows[1].residuals == tb)
+              || (rows[0].residuals == tb && rows[1].residuals == ta));
+    }
+}
+
+static void testPropertyResidualTupleDropsMemorylessAndConstants()
+{
+    Net forkNet = makePropertyForkNet();
+    forkNet.properties = {{"never-q", TemporalKind::Require, "G NOT q"}};
+    ReachabilityGraph rg(forkNet);
+    const StateId start = rg.addInitial(0);
+    rg.exploreAll();
+    const StateId stateA = findState(rg, Marking{0, 1, 0, 1, 0, 0});
+    const StateId stateB = findState(rg, Marking{0, 0, 1, 0, 0, 0});
+    const StateId m = findState(rg, Marking{0, 0, 0, 0, 0, 1});
+    CHECK(start != kNoState && stateA != kNoState && stateB != kNoState && m != kNoState);
+
+    PropertyResidualContext atStart(forkNet);
+    CHECK(atStart.size() == 1);
+    CHECK(atStart.residuals()[0].isMemoryless());
+    CHECK(atStart.tuple(forkNet).empty());
+    PropertyResidualContext ctxA = atStart;
+    ctxA.observeState(rg, start);
+    ctxA.observeState(rg, stateA);
+    ctxA.observeState(rg, m);
+    PropertyResidualContext ctxB = atStart;
+    ctxB.observeState(rg, start);
+    ctxB.observeState(rg, stateB);
+    ctxB.observeState(rg, m);
+    CHECK(ctxA.tuple(forkNet).empty());
+    CHECK(ctxB.tuple(forkNet).empty());
+    CHECK(ctxA.tuple(forkNet) == ctxB.tuple(forkNet));
+
+    AntConfig cfg;
+    cfg.suffixKind = SuffixKind::Property;
+    cfg.antsPerIteration = 0;
+    CoverageDb db(rg);
+    AntColony colony(rg, db, cfg);
+    colony.depositPairRepel(m, ctxA, 2.0);
+    // Same empty tuple: the key reduces to the marking alone.
+    CHECK(near(colony.pairRepel(m, ctxB), 2.0));
+    CHECK(colony.pairCount() == 1);
+
+    // Definite constants are dropped: at the start s0 is definitely true and
+    // s1 definitely false; G NOT s1 is memoryless.
+    const Net stepNet = makeTemporalStepNet({
+        {"at-start", TemporalKind::Require, "s0"},
+        {"not-yet", TemporalKind::Require, "s1"},
+        {"safe", TemporalKind::Require, "G NOT s1"},
+    });
+    ReachabilityGraph stepRg(stepNet);
+    const StateId stepStart = stepRg.addInitial(0);
+    stepRg.exploreAll();
+    PropertyResidualContext step(stepNet);
+    step.observeState(stepRg, stepStart);
+    CHECK(step.residuals().size() == 3);
+    if (step.residuals().size() == 3) {
+        CHECK(step.residuals()[0].isDefiniteConstant());
+        CHECK(step.residuals()[1].isDefiniteConstant());
+        CHECK(step.residuals()[2].isMemoryless());
+    }
+    CHECK(step.tuple(stepNet).empty());
+}
+
+static void testPropertyPairSlotAlignmentAndCappedResidual()
+{
+    const Net net = makeTemporalStepNet({
+        {"ok0", TemporalKind::Require, "F s1"},
+        {"bad", TemporalKind::Require, "F ("},
+        {"ok2", TemporalKind::Require, "F s1"},
+    });
+    ReachabilityGraph rg(net);
+    const StateId start = rg.addInitial(0);
+    rg.exploreAll();
+    PropertyResidualContext ctx(net);
+    CHECK(ctx.size() == 3);
+    if (ctx.size() == 3) {
+        CHECK(ctx.residuals()[0].valid());
+        CHECK(!ctx.residuals()[1].valid());
+        CHECK(ctx.residuals()[2].valid());
+    }
+    ctx.observeState(rg, start);
+    const TemporalResidualTuple tuple = ctx.tuple(net);
+    CHECK(tuple.size() == 2);
+    if (tuple.size() == 2) {
+        CHECK(tuple[0].propertyIndex == 0);
+        CHECK(tuple[1].propertyIndex == 2);
+        CHECK(tuple[0].id == ctx.residuals()[0].stableId(net));
+        CHECK(tuple[1].id == ctx.residuals()[2].stableId(net));
+        CHECK(tuple[0].id == tuple[1].id);
+    }
+
+    AntConfig cfg;
+    cfg.suffixKind = SuffixKind::Property;
+    cfg.antsPerIteration = 0;
+    cfg.temporalMonitor = false;  // property pairs do not need the ant monitor
+    CoverageDb db(rg);
+    AntColony colony(rg, db, cfg);
+    CHECK(colony.propertyPairLayerOn());
+    const auto &initial = colony.propertyInitialResiduals();
+    CHECK(initial.size() == 3);
+    if (initial.size() == 3) {
+        CHECK(initial[0].valid());
+        CHECK(!initial[1].valid());
+        CHECK(initial[2].valid());
+    }
+    PropertyResidualContext fromColony;
+    fromColony.reset(initial);
+    CHECK(fromColony.size() == 3);
+    fromColony.observeState(rg, start);
+    CHECK(fromColony.tuple(net) == tuple);
+    CHECK(near(colony.inputWeight(0, fromColony), colony.inputWeight(0)));
+    colony.depositPairAttract(start, fromColony, 1.25);
+    CHECK(near(colony.pairAttract(start, fromColony), 1.25));
+    CHECK(colony.pairCount() == 1);
+
+    AntConfig offCfg;
+    offCfg.antsPerIteration = 0;
+    CoverageDb offDb(rg);
+    AntColony off(rg, offDb, offCfg);
+    CHECK(off.propertyInitialResiduals().empty());
+
+    // A capped residual stays a key component with the distinct cap prefix.
+    NetBuilder b("property-capped");
+    const auto p = b.place("p");
+    b.place("q");
+    const auto s = b.place("s");
+    const auto t = b.transition("t", TransitionKind::Controllable, "t");
+    b.input(p, t).output(t, s);
+    b.initial("start", {{p, 1}});
+    Net capNet = b.build();
+    std::string formula = "p U q";
+    for (int i = 1; i < 25; ++i)
+        formula = "(" + formula + ") U q";
+    capNet.properties = {{"growing", TemporalKind::Require, formula}};
+    ReachabilityGraph capRg(capNet);
+    const StateId capStart = capRg.addInitial(0);
+    capRg.exploreAll();
+    const StateId capNext = findState(capRg, Marking{0, 0, 1});
+    CHECK(capNext != kNoState);
+    PropertyResidualContext capCtx(capNet);
+    capCtx.observeState(capRg, capStart);
+    capCtx.observeState(capRg, capNext);
+    CHECK(capCtx.residuals().size() == 1);
+    if (capCtx.residuals().size() == 1) {
+        CHECK(capCtx.residuals()[0].capped());
+        CHECK(capCtx.residuals()[0].isConstant());
+        CHECK(!capCtx.residuals()[0].isDefiniteConstant());
+    }
+    const TemporalResidualTuple capTuple = capCtx.tuple(capNet);
+    CHECK(capTuple.size() == 1);
+    if (capTuple.size() == 1) {
+        CHECK(capTuple[0].propertyIndex == 0);
+        CHECK(capTuple[0].id.rfind("r1:capped:", 0) == 0);
+        CHECK(capTuple[0].id == capCtx.residuals()[0].stableId(capNet));
+    }
+    AntConfig capCfg;
+    capCfg.suffixKind = SuffixKind::Property;
+    capCfg.antsPerIteration = 0;
+    CoverageDb capDb(capRg);
+    AntColony capColony(capRg, capDb, capCfg);
+    const TemporalResidualTuple empty;
+    capColony.depositPropertyPairRepel(capNext, capTuple, 2.0);
+    CHECK(near(capColony.propertyPairRepel(capNext, capTuple), 2.0));
+    CHECK(near(capColony.propertyPairRepel(capNext, empty), 0.0));
+    CHECK(capColony.pairCount() == 1);
+    capColony.depositPropertyPairAttract(capNext, empty, 1.0);
+    CHECK(capColony.pairCount() == 2);  // capped and empty keys are distinct
+}
+
+static void testPropertyPairsEvaporatePruneSpareAndErase()
+{
+    {   // evaporation and pruning match the trace pair store
+        Net net = makeTwoRouteNet();
+        net.properties = {{"find-s1", TemporalKind::Require, "F s1"}};
+        ReachabilityGraph rg(net);
+        const StateId start = rg.addInitial(0);
+        rg.exploreAll();
+        const StateId s1 = findState(rg, Marking{0, 1});
+        CHECK(s1 != kNoState);
+        PropertyResidualContext ctx(net);
+        ctx.observeState(rg, start);
+        ctx.observeState(rg, s1);
+        const TemporalResidualTuple tuple = ctx.tuple(net);
+        CHECK(tuple.empty());
+        AntConfig cfg;
+        cfg.suffixKind = SuffixKind::Property;
+        cfg.antsPerIteration = 0;
+        cfg.maxSteps = 4;
+        CoverageDb db(rg);
+        AntColony colony(rg, db, cfg);
+        colony.depositPropertyPairAttract(s1, tuple, 1.0);
+        colony.depositPropertyPairRepel(s1, tuple, 1.0);
+        for (int i = 0; i < 10; ++i)
+            colony.iterate({});
+        CHECK(near(colony.propertyPairAttract(s1, tuple), std::pow(0.90, 10), 1e-4));
+        CHECK(near(colony.propertyPairRepel(s1, tuple), std::pow(0.98, 10), 1e-4));
+        CHECK(colony.pairCount() == 1);
+        for (int i = 0; i < 500; ++i)
+            colony.iterate({});
+        CHECK(colony.pairCount() == 0);
+        CHECK(near(colony.propertyPairAttract(s1, tuple), 0.0));
+        CHECK(near(colony.propertyPairRepel(s1, tuple), 0.0));
+    }
+    {   // age(true) spares a property pair at a matured Forbidden target
+        Net net = makeChain(true);
+        net.properties = {{"find-end", TemporalKind::Require, "F p7"}};
+        ReachabilityGraph rg(net);
+        rg.addInitial(0);
+        rg.exploreAll();
+        CoverageDb db(rg);
+        pathRun(db, rg, 0, chainPath());
+        pathRun(db, rg, 0, chainPath());
+        CHECK(db.isErrorSatisfied(0));
+        const StateId s6 = findState(rg, Marking{0, 0, 0, 0, 0, 0, 1, 0});
+        const StateId s7 = findState(rg, Marking{0, 0, 0, 0, 0, 0, 0, 1});
+        CHECK(s6 != kNoState && s7 != kNoState);
+        PropertyResidualContext ctx(net);
+        ctx.observeState(rg, 0);
+        const TemporalResidualTuple tuple = ctx.tuple(net);
+        CHECK(!tuple.empty());
+        AntConfig cfg;
+        cfg.suffixKind = SuffixKind::Property;
+        cfg.antsPerIteration = 0;
+        AntColony colony(rg, db, cfg);
+        colony.depositPropertyPairRepel(s7, tuple, 9.0);
+        colony.depositPropertyPairRepel(s6, tuple, 9.0);
+        colony.age(/*spareMatureTargets=*/true);
+        CHECK(near(colony.propertyPairRepel(s7, tuple), 9.0));
+        CHECK(near(colony.propertyPairRepel(s6, tuple), 9.0 * 0.98));
+        colony.age();
+        CHECK(near(colony.propertyPairRepel(s7, tuple), 9.0 * 0.98));
+        CHECK(near(colony.propertyPairRepel(s6, tuple), 9.0 * 0.98 * 0.98));
+    }
+    {   // eraseTransition wipes property-mode edges but keeps the property store
+        Net net = makeChain(false);
+        net.properties = {{"find-end", TemporalKind::Require, "F p7"}};
+        ReachabilityGraph rg(net);
+        rg.addInitial(0);
+        rg.exploreAll();
+        const StateId s6 = findState(rg, Marking{0, 0, 0, 0, 0, 0, 1, 0});
+        const StateId s7 = findState(rg, Marking{0, 0, 0, 0, 0, 0, 0, 1});
+        CHECK(s6 != kNoState && s7 != kNoState);
+        PropertyResidualContext ctx(net);
+        ctx.observeState(rg, 0);
+        const TemporalResidualTuple tuple = ctx.tuple(net);
+        CHECK(!tuple.empty());
+        AntConfig cfg;
+        cfg.suffixKind = SuffixKind::Property;
+        cfg.antsPerIteration = 0;
+        CoverageDb db(rg);
+        AntColony colony(rg, db, cfg);
+        colony.depositAttract(s7, 3.0);
+        colony.depositPropertyPairAttract(s7, tuple, 2.0);
+        CHECK(colony.pairCount() == 1);
+        const TransitionIndex t6 = *net.findTransition("t6");
+        const EdgeId e6 = *rg.findEdge(s6, t6);
+        CHECK(near(colony.attract(e6), 3.0));
+        const AntColony::EraseResult erased = colony.eraseTransition(t6);
+        CHECK(erased.edges == 1);
+        CHECK(erased.pairs == 0);
+        CHECK(near(colony.attract(e6), 0.0));
+        CHECK(near(colony.propertyPairAttract(s7, tuple), 2.0));
+        CHECK(colony.pairCount() == 1);
+        const auto rows = colony.pairEntries();
+        CHECK(rows.size() == 1 && rows[0].kind == SuffixKind::Property
+              && rows[0].residuals == tuple);
+    }
+}
+
+// ---------------------------------------------------------------------------
 
 int main()
 {
@@ -2368,6 +3005,19 @@ int main()
         {"temporalUnfinishedWalkDepositsNothing",
          testTemporalUnfinishedWalkDepositsNothing},  // DeepSeek V4.1 Flash
         {"temporalMonitorSwitchAndCaps", testTemporalMonitorSwitchAndCaps},  // DeepSeek V4.1 Flash
+        {"suffixKindConfigAndGating", testSuffixKindConfigAndGating},  // DeepSeek V4.1 Flash (T23)
+        {"propertyPairStoreKeysOnStableResidualTuples",
+         testPropertyPairStoreKeysOnStableResidualTuples},  // DeepSeek V4.1 Flash (T23)
+        {"propertyPairSteersTheSuggesterAndWeight",
+         testPropertyPairSteersTheSuggesterAndWeight},  // DeepSeek V4.1 Flash (T23)
+        {"propertyPairsSeparateForkRoutesWhereEdgesCannot",
+         testPropertyPairsSeparateForkRoutesWhereEdgesCannot},  // DeepSeek V4.1 Flash (T23)
+        {"propertyResidualTupleDropsMemorylessAndConstants",
+         testPropertyResidualTupleDropsMemorylessAndConstants},  // DeepSeek V4.1 Flash (T23)
+        {"propertyPairSlotAlignmentAndCappedResidual",
+         testPropertyPairSlotAlignmentAndCappedResidual},  // DeepSeek V4.1 Flash (T23)
+        {"propertyPairsEvaporatePruneSpareAndErase",
+         testPropertyPairsEvaporatePruneSpareAndErase},  // DeepSeek V4.1 Flash (T23)
     };
     for (const auto &t : tests) {
         const int before = g_failures;

@@ -2032,6 +2032,330 @@ static void testThePairLayerFollowsTheRunAndTheRestore()
     }
 }
 
+// ---------------------------------------------------------------------------
+// DeepSeek V4.1 Flash (T23, 26 December 2026): property suffix in a session
+// ---------------------------------------------------------------------------
+
+static StateId findStateByMarking(const ReachabilityGraph &g, const Marking &m)
+{
+    for (StateId s = 0; s < g.numStates(); ++s)
+        if (g.marking(s) == m)
+            return s;
+    return kNoState;
+}
+
+// The fork of the T23 unit tests, extended with a reset loop and milestones on
+// both routes into the shared marking M:
+//   S -a-> A={s1,p} -a2-> M={m} -r-> S
+//   S -b-> B={s2}   -b2-> M={m}
+// Route A satisfies F s1 and evolves G(p -> F q) into an F q obligation;
+// route B leaves both obligations open. Both routes land a milestone attract
+// at the same marking M.
+static Net makePropertyForkSessionNet()
+{
+    NetBuilder b("property-fork-session");
+    const auto s0 = b.place("s0");
+    const auto s1 = b.place("s1");
+    const auto s2 = b.place("s2");
+    const auto p = b.place("p");
+    b.place("q");
+    const auto m = b.place("m");
+    const auto a = b.transition("a", TransitionKind::Controllable, "a");
+    const auto a2 = b.transition("a2", TransitionKind::Controllable, "a2");
+    const auto bb = b.transition("b", TransitionKind::Controllable, "b");
+    const auto b2 = b.transition("b2", TransitionKind::Controllable, "b2");
+    const auto r = b.transition("r", TransitionKind::Controllable, "r");
+    b.input(s0, a).output(a, s1).output(a, p);
+    b.input(s1, a2).input(p, a2).output(a2, m);
+    b.input(s0, bb).output(bb, s2);
+    b.input(s2, b2).output(b2, m);
+    b.input(m, r).output(r, s0);
+    b.initial("start", {{s0, 1}});
+    b.targetMarking("idle", {{s0, 1}});
+    b.milestone(a2, 2);
+    b.milestone(b2, 2);
+    Net net = b.build();
+    net.properties = {
+        {"seen-s1", TemporalKind::Require, "F s1"},
+        {"response", TemporalKind::Require, "G (p -> F q)"},
+    };
+    return net;
+}
+
+static void testPropertySuffixForkSeparatesLiveRoutes()
+{
+    const Net net = makePropertyForkSessionNet();
+    SessionConfig cfg = quick();
+    cfg.maxRuns = 2;
+    cfg.maxEventsPerRun = 2;       // one route per run (a,a2 then b,b2)
+    cfg.coverage.threshold = 1000;  // keep the milestone edges unsaturated
+    cfg.ants.suffixKind = SuffixKind::Property;
+    cfg.ants.antsPerIteration = 2;
+
+    Session session(net, cfg);
+    FakeSut sut(net);
+    const CampaignReport rep = session.runCampaign(sut);
+    CHECK(rep.runs.size() == 2);
+    if (rep.runs.size() == 2) {
+        CHECK(rep.runs[0].milestonesReached.size() == 1
+              && rep.runs[0].milestonesReached[0] == "a2");
+        CHECK(rep.runs[1].milestonesReached.size() == 1
+              && rep.runs[1].milestonesReached[0] == "b2");
+    }
+
+    const ReachabilityGraph &rg = session.graph();
+    const StateId start = findStateByMarking(rg, Marking{1, 0, 0, 0, 0, 0});
+    const StateId stateA = findStateByMarking(rg, Marking{0, 1, 0, 1, 0, 0});
+    const StateId stateB = findStateByMarking(rg, Marking{0, 0, 1, 0, 0, 0});
+    const StateId m = findStateByMarking(rg, Marking{0, 0, 0, 0, 0, 1});
+    CHECK(start != kNoState && stateA != kNoState && stateB != kNoState && m != kNoState);
+
+    PropertyResidualContext ctxA(net);
+    ctxA.observeState(rg, start);
+    ctxA.observeState(rg, stateA);
+    ctxA.observeState(rg, m);
+    PropertyResidualContext ctxB(net);
+    ctxB.observeState(rg, start);
+    ctxB.observeState(rg, stateB);
+    ctxB.observeState(rg, m);
+    const TemporalResidualTuple ta = ctxA.tuple(net);
+    const TemporalResidualTuple tb = ctxB.tuple(net);
+    CHECK(ta.size() == 1 && tb.size() == 2);
+    CHECK(ta != tb);
+    CHECK(session.ants().pairAttract(m, ctxA) > 0.0);
+    CHECK(session.ants().pairAttract(m, ctxB) > 0.0);
+    CHECK(near(session.ants().pairRepel(m, ctxA), 0.0));
+    CHECK(near(session.ants().pairRepel(m, ctxB), 0.0));
+
+    // The two live routes land two different property pair keys at M.
+    const auto rows = session.ants().pairEntries();
+    CHECK(rows.size() == 2);
+    bool sawA = false;
+    bool sawB = false;
+    for (const AntColony::PairEntry &row : rows) {
+        CHECK(row.kind == SuffixKind::Property);
+        CHECK(row.state == m);
+        CHECK(row.length == 0);
+        CHECK(row.attract > 0.0);
+        CHECK(near(row.repel, 0.0));
+        if (row.residuals == ta)
+            sawA = true;
+        if (row.residuals == tb)
+            sawB = true;
+    }
+    CHECK(sawA && sawB);
+    if (rows.size() == 2) {  // tuple order: B (index 0) sorts before A (index 1)
+        CHECK(rows[0].residuals == tb);
+        CHECK(rows[1].residuals == ta);
+    }
+
+    // The edge channel cannot tell the routes apart: the milestone attract
+    // back-propagates equally to both ways into M.
+    const TransitionIndex a2 = *net.findTransition("a2");
+    const TransitionIndex b2 = *net.findTransition("b2");
+    EdgeId ea2 = kNoEdge;
+    EdgeId eb2 = kNoEdge;
+    for (EdgeId e = 0; e < rg.numEdges(); ++e) {
+        if (rg.edge(e).transition == a2)
+            ea2 = e;
+        if (rg.edge(e).transition == b2)
+            eb2 = e;
+    }
+    CHECK(ea2 != kNoEdge && eb2 != kNoEdge);
+    CHECK(near(session.ants().attract(ea2), session.ants().attract(eb2)));
+    CHECK(near(session.ants().repel(ea2), session.ants().repel(eb2)));
+    CHECK(session.ants().attract(ea2) > 0.0);
+
+    // Replaying each recorded route rebuilds the same residual-keyed pair.
+    SessionConfig full = cfg;
+    full.restoredPheromonePercent = 100;
+    {
+        PersistedRun routeA;
+        routeA.initialMarking = "start";
+        routeA.transitions = {"a", "a2"};
+        routeA.outcome = RunOutcome::Completed;
+        routeA.detail = "replayed route A";
+        Session restored(net, full);
+        CHECK(restored.restore(routeA).ok);
+        CHECK(restored.ants().pairCount() == 1);
+        const auto rebuilt = restored.ants().pairEntries();
+        CHECK(rebuilt.size() == 1);
+        if (rebuilt.size() == 1) {
+            CHECK(rebuilt[0].kind == SuffixKind::Property);
+            CHECK(rebuilt[0].state == m);
+            CHECK(rebuilt[0].residuals == ta);
+            CHECK(near(rebuilt[0].attract, 3.0));
+            CHECK(near(rebuilt[0].repel, 0.0));
+        }
+    }
+    {
+        PersistedRun routeB;
+        routeB.initialMarking = "start";
+        routeB.transitions = {"b", "b2"};
+        routeB.outcome = RunOutcome::Completed;
+        routeB.detail = "replayed route B";
+        Session restored(net, full);
+        CHECK(restored.restore(routeB).ok);
+        CHECK(restored.ants().pairCount() == 1);
+        const auto rebuilt = restored.ants().pairEntries();
+        CHECK(rebuilt.size() == 1);
+        if (rebuilt.size() == 1) {
+            CHECK(rebuilt[0].kind == SuffixKind::Property);
+            CHECK(rebuilt[0].state == m);
+            CHECK(rebuilt[0].residuals == tb);
+            CHECK(near(rebuilt[0].attract, 3.0));
+            CHECK(near(rebuilt[0].repel, 0.0));
+        }
+    }
+}
+
+// The milestone/catastrophe net of the trace pair test, with a place q that
+// is never marked and a pending property F q: the live arrival at the error
+// state carries a non-empty residual tuple in the property store.
+static Net makeMilestoneCatastrophePropertyNet()
+{
+    NetBuilder b("milestone-catastrophe-property");
+    const auto s0 = b.place("s0");
+    const auto dead = b.place("dead");
+    b.place("q");  // never marked, so F q stays pending on every marking
+    const auto serve = b.transition("serve", TransitionKind::Controllable, "serve");
+    b.input(s0, serve).output(serve, dead);
+    b.initial("start", {{s0, 1}});
+    b.targetMarking("idle", {{s0, 1}});
+    b.milestone(serve, 2);              // rank 2: a deposit of 2 * 1.5 = 3.0
+    b.error(serve, DumpMode::Crash);    // the same step is the catastrophe
+    Net net = b.build();
+    net.properties = {{"find-q", TemporalKind::Seek, "F q"}};
+    return net;
+}
+
+static void testPropertyPairLayerFollowsTheRunAndTheRestore()
+{
+    const Net net = makeMilestoneCatastrophePropertyNet();
+
+    SessionConfig cfg = quick();
+    cfg.maxRuns = 1;
+    cfg.ants.suffixKind = SuffixKind::Property;
+    Session session(net, cfg);
+    FakeSut sut(net, FakeSutOptions{});
+    const CampaignReport rep = session.runCampaign(sut);
+    CHECK(rep.runs.size() == 1);
+    if (rep.runs.size() != 1)
+        return;
+    CHECK(rep.runs[0].outcome == RunOutcome::SutCrashed);
+    CHECK(rep.runs[0].milestonesReached.empty());
+    CHECK(rep.runs[0].errorsReached.size() == 1 && rep.runs[0].errorsReached[0] == "serve");
+
+    const StateId start = findStateByMarking(session.graph(), Marking{1, 0, 0});
+    const StateId dead = findStateByMarking(session.graph(), Marking{0, 1, 0});
+    CHECK(start != kNoState && dead != kNoState);
+    PropertyResidualContext ctx(net);
+    ctx.observeState(session.graph(), start);
+    ctx.observeState(session.graph(), dead);
+    const TemporalResidualTuple tuple = ctx.tuple(net);
+    CHECK(tuple.size() == 1);
+    if (tuple.size() == 1)
+        CHECK(tuple[0].propertyIndex == 0 && tuple[0].id.rfind("r1:F(", 0) == 0);
+
+    CHECK(near(session.ants().pairAttract(dead, ctx), 3.0));
+    CHECK(near(session.ants().pairRepel(dead, ctx), 3.75));
+    CHECK(session.ants().pairCount() == 1);
+    const std::vector<AntColony::PairEntry> liveRows = session.ants().pairEntries();
+    CHECK(liveRows.size() == 1);
+    if (liveRows.size() == 1) {
+        CHECK(liveRows[0].kind == SuffixKind::Property);
+        CHECK(liveRows[0].state == dead);
+        CHECK(liveRows[0].residuals == tuple);
+        CHECK(near(liveRows[0].attract, 3.0));
+        CHECK(near(liveRows[0].repel, 3.75));
+    }
+
+    PersistedRun recorded;
+    recorded.initialMarking = "start";
+    recorded.transitions = {"serve"};
+    recorded.outcome = RunOutcome::SutCrashed;
+    recorded.detail = "error transition 'serve': the SUT was crashed for a post-mortem";
+
+    {   // Default 50 percent: the rebuilt property pair is the same key, halved.
+        Session restored(net, cfg);
+        CHECK(restored.restore(recorded).ok);
+        const StateId dead2 = findStateByMarking(restored.graph(), Marking{0, 1, 0});
+        CHECK(dead2 != kNoState);
+        PropertyResidualContext rctx(net);
+        rctx.observeState(restored.graph(), findStateByMarking(restored.graph(), Marking{1, 0, 0}));
+        rctx.observeState(restored.graph(), dead2);
+        CHECK(near(restored.ants().pairAttract(dead2, rctx), 1.5));
+        CHECK(near(restored.ants().pairRepel(dead2, rctx), 1.875));
+        CHECK(restored.ants().pairCount() == 1);
+        const auto rows = restored.ants().pairEntries();
+        CHECK(rows.size() == 1);
+        if (rows.size() == 1) {
+            CHECK(rows[0].kind == SuffixKind::Property);
+            CHECK(rows[0].residuals == tuple);
+            CHECK(near(rows[0].attract, 1.5));
+            CHECK(near(rows[0].repel, 1.875));
+        }
+    }
+    {   // 100 percent replays the live store exactly.
+        SessionConfig full = cfg;
+        full.restoredPheromonePercent = 100;
+        Session restored(net, full);
+        CHECK(restored.restore(recorded).ok);
+        const StateId dead2 = findStateByMarking(restored.graph(), Marking{0, 1, 0});
+        CHECK(dead2 != kNoState);
+        PropertyResidualContext rctx(net);
+        rctx.observeState(restored.graph(), findStateByMarking(restored.graph(), Marking{1, 0, 0}));
+        rctx.observeState(restored.graph(), dead2);
+        CHECK(near(restored.ants().pairAttract(dead2, rctx), 3.0));
+        CHECK(near(restored.ants().pairRepel(dead2, rctx), 3.75));
+        const auto rows = restored.ants().pairEntries();
+        CHECK(rows.size() == liveRows.size());
+        if (rows.size() == 1 && liveRows.size() == 1) {
+            CHECK(rows[0].kind == liveRows[0].kind);
+            CHECK(rows[0].state == liveRows[0].state);
+            CHECK(rows[0].residuals == liveRows[0].residuals);
+            CHECK(near(rows[0].attract, liveRows[0].attract));
+            CHECK(near(rows[0].repel, liveRows[0].repel));
+        }
+    }
+    {   // Trace mode remains unchanged: trace rows only, no property rows.
+        SessionConfig traceCfg = quick();
+        traceCfg.maxRuns = 1;
+        traceCfg.ants.tsuffixLength = 4;
+        Session traceSession(net, traceCfg);
+        FakeSut traceSut(net, FakeSutOptions{});
+        traceSession.runCampaign(traceSut);
+        CHECK(traceSession.ants().propertyInitialResiduals().empty());
+        CHECK(traceSession.ants().pairCount() == 1);
+        const auto rows = traceSession.ants().pairEntries();
+        CHECK(rows.size() == 1);
+        if (rows.size() == 1) {
+            CHECK(rows[0].kind == SuffixKind::Trace);
+            CHECK(rows[0].residuals.empty());
+            CHECK(rows[0].length == 4);
+            CHECK(near(rows[0].attract, 3.0));
+            CHECK(near(rows[0].repel, 3.75));
+        }
+        const StateId deadTrace = findStateByMarking(traceSession.graph(), Marking{0, 1, 0});
+        CHECK(deadTrace != kNoState);
+        PropertyResidualContext pctx(net);
+        pctx.observeState(traceSession.graph(),
+                          findStateByMarking(traceSession.graph(), Marking{1, 0, 0}));
+        pctx.observeState(traceSession.graph(), deadTrace);
+        CHECK(near(traceSession.ants().pairAttract(deadTrace, pctx), 0.0));
+        CHECK(near(traceSession.ants().pairRepel(deadTrace, pctx), 0.0));
+    }
+    {   // Default (both pair layers off): no entries at all.
+        SessionConfig offCfg = quick();
+        offCfg.maxRuns = 1;
+        Session offSession(net, offCfg);
+        FakeSut offSut(net, FakeSutOptions{});
+        offSession.runCampaign(offSut);
+        CHECK(offSession.ants().pairCount() == 0);
+        CHECK(offSession.ants().propertyInitialResiduals().empty());
+    }
+}
+
 // GLM-5.3-Flash: the environment feed (doku section 12, item 3). How often
 // each SUT move was offered versus taken is counted per label and feeds the
 // ants' environment moves and the suggester's robustness estimate.
@@ -3331,6 +3655,10 @@ int main()
         {"preludeAndInterludeStayOutOfThePheromone", testPreludeAndInterludeStayOutOfThePheromone},  // DeepSeek V4.1 Flash
         {"restoredPheromonesAgeBetweenRuns", testRestoredPheromonesAgeBetweenRuns},  // DeepSeek V4.1 Flash
         {"thePairLayerFollowsTheRunAndTheRestore", testThePairLayerFollowsTheRunAndTheRestore},  // GLM-5.3-Flash
+        {"propertySuffixForkSeparatesLiveRoutes",
+         testPropertySuffixForkSeparatesLiveRoutes},  // DeepSeek V4.1 Flash (T23)
+        {"propertyPairLayerFollowsTheRunAndTheRestore",
+         testPropertyPairLayerFollowsTheRunAndTheRestore},  // DeepSeek V4.1 Flash (T23)
         {"theEnvironmentFeedCountsOffersAndTakes", testTheEnvironmentFeedCountsOffersAndTakes},  // GLM-5.3-Flash
         {"aPredictedCrashIsCertainAtFirstHit", testAPredictedCrashIsCertainAtFirstHit},  // GLM-5.3-Flash
         {"anImplicitCrashEntryGrowsToItsBudget", testAnImplicitCrashEntryGrowsToItsBudget},  // GLM-5.3-Flash

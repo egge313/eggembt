@@ -1635,6 +1635,10 @@ JsonValue campaignJson(const Net &net, const Session &session, const CampaignRep
     o.set("tsuffix", JsonValue::number(static_cast<double>(cfg.ants.tsuffixLength)));
     // DeepSeek V4.1 Flash (T3): the P-tail length, 0 when that layer is off.
     o.set("ptail", JsonValue::number(static_cast<double>(cfg.ants.ptailLength)));
+    // DeepSeek V4.1 Flash (T23): the property suffix is opt-in; emit the
+    // non-default choice only, so default output stays byte-identical.
+    if (cfg.ants.suffixKind != SuffixKind::Trace)
+        o.set("suffix_kind", JsonValue::string(toString(cfg.ants.suffixKind)));
     // DeepSeek V4.1 Flash: the ants' deposit on an unexplored marking or an
     // uncovered edge (v0.2.3), always emitted so the report says how strongly
     // the campaign was pushed toward the unresolved coverage frontier.
@@ -1952,6 +1956,8 @@ JsonValue pheromoneJson(const Net &net, const Session &session)
     // the pheromone dump as well.
     o.set("tabu_tenure", JsonValue::number(static_cast<double>(antsCfg.tabuTenure)));
     o.set("tabu_penalty", JsonValue::number(antsCfg.tabuPenalty));
+    if (antsCfg.suffixKind != SuffixKind::Trace)
+        o.set("suffix_kind", JsonValue::string(toString(antsCfg.suffixKind)));
     o.set("ant_temporal_monitor", JsonValue::boolean(antsCfg.temporalMonitor));
     o.set("iterations", JsonValue::number(static_cast<double>(ants.stats().iterations)));
     o.set("ant_walks", JsonValue::number(static_cast<double>(ants.stats().ants)));
@@ -1983,11 +1989,26 @@ JsonValue pheromoneJson(const Net &net, const Session &session)
     for (const AntColony::PairEntry &p : ants.pairEntries()) {
         JsonValue j = JsonValue::object();
         j.set("state", JsonValue::string(formatMarking(net, rg.marking(p.state))));
-        JsonValue list = JsonValue::array();
-        j.set("length", JsonValue::number(static_cast<double>(p.length)));
-        for (std::size_t k = 0; k < p.length && k < kMaxTSuffix; ++k)
-            list.push(JsonValue::number(static_cast<double>(p.tsuffix[k])));
-        j.set("tsuffix", list);
+        if (p.kind == SuffixKind::Property) {
+            // DeepSeek V4.1 Flash (T23): a property row names its kind and
+            // normalized stable residual tuple; no trace suffix fields.
+            j.set("kind", JsonValue::string("property"));
+            JsonValue residuals = JsonValue::array();
+            for (const TemporalResidualEntry &entry : p.residuals) {
+                JsonValue r = JsonValue::object();
+                r.set("property_index",
+                      JsonValue::number(static_cast<double>(entry.propertyIndex)));
+                r.set("id", JsonValue::string(entry.id));
+                residuals.push(std::move(r));
+            }
+            j.set("residuals", residuals);
+        } else {
+            JsonValue list = JsonValue::array();
+            j.set("length", JsonValue::number(static_cast<double>(p.length)));
+            for (std::size_t k = 0; k < p.length && k < kMaxTSuffix; ++k)
+                list.push(JsonValue::number(static_cast<double>(p.tsuffix[k])));
+            j.set("tsuffix", list);
+        }
         j.set("attract", JsonValue::number(p.attract));
         j.set("repel", JsonValue::number(p.repel));
         pairs.push(j);

@@ -137,6 +137,113 @@ inline bool localUpdateRule(AntAlgorithm algorithm)
     return algorithm == AntAlgorithm::Scratch || algorithm == AntAlgorithm::Persistent;
 }
 
+// DeepSeek V4.1 Flash (T23, 26 December 2026): what the pair layer keys on.
+// Trace is the historical T-suffix/P-tail: the stable hashes of the last N
+// transitions. Property keys the pair store on the normalized tuple of stable
+// temporal residual identifiers instead (Phase 4 of
+// docs/eggembt_temporal_logic_plan.md); it needs no --tsuffix/--ptail and uses
+// its own store, so the trace layer stays available as the default.
+enum class SuffixKind { Trace, Property };
+
+inline const char *toString(SuffixKind kind)
+{
+    switch (kind) {
+    case SuffixKind::Trace:    return "trace";
+    case SuffixKind::Property: return "property";
+    }
+    return "trace";
+}
+
+inline bool parseSuffixKind(const std::string &text, SuffixKind &out)
+{
+    if (text == "trace") {
+        out = SuffixKind::Trace;
+        return true;
+    }
+    if (text == "property") {
+        out = SuffixKind::Property;
+        return true;
+    }
+    return false;
+}
+
+// DeepSeek V4.1 Flash (T23): one residual per declared TemporalProperty, in
+// the model's declared order. Invalid/parse-failed slots hold an invalid
+// placeholder so the tuple's declared propertyIndex stays aligned with
+// net.properties. The context advances by observing exact reachability-graph
+// markings (minTokens == maxTokens == tokens, empty == false), and tuple()
+// applies T22's normalizeResidualTuple(): invalid residuals, definite
+// constants and memoryless safety residuals drop out; pending, ordinary
+// Unknown and capped Unknown stay with their stable ids. With no remaining
+// obligation the tuple is empty, so the property pair key reduces to the
+// marking. A memoryless property such as `G NOT q` never contributes a slot,
+// which is why it cannot distinguish routes -- exactly the marking-only key.
+struct PropertyResidualContext {
+    PropertyResidualContext() = default;
+    explicit PropertyResidualContext(const Net &net) { reset(net); }
+
+    void reset(const Net &net)
+    {
+        residuals_.clear();
+        residuals_.reserve(net.properties.size());
+        for (const TemporalProperty &p : net.properties) {
+            TemporalFormula formula;
+            std::string canonical;
+            std::string error;
+            if (!parseTemporalFormula(net, p.formula, formula, canonical, error)) {
+                residuals_.emplace_back();
+                continue;
+            }
+            TemporalResidual residual(formula);
+            if (!residual.valid()) {
+                residuals_.emplace_back();
+                continue;
+            }
+            residuals_.push_back(std::move(residual));
+        }
+    }
+
+    void reset(const std::vector<TemporalResidual> &initial) { residuals_ = initial; }
+
+    void observe(const TemporalValuation &valuation)
+    {
+        for (TemporalResidual &residual : residuals_)
+            if (residual.valid())
+                residual.observe(valuation);
+    }
+
+    void observeState(const ReachabilityGraph &rg, StateId s)
+    {
+        if (s >= rg.numStates())
+            return;
+        TemporalValuation valuation;
+        const PlaceIndex places = static_cast<PlaceIndex>(rg.net().places.size());
+        const TokenCount *tokens = rg.tokens(s);
+        valuation.minTokens.assign(tokens, tokens + places);
+        valuation.maxTokens = valuation.minTokens;
+        valuation.empty = false;
+        observe(valuation);
+    }
+
+    TemporalResidualTuple tuple(const Net &net) const
+    {
+        return normalizeResidualTuple(residuals_, net);
+    }
+
+    const std::vector<TemporalResidual> &residuals() const { return residuals_; }
+    std::size_t size() const { return residuals_.size(); }
+    bool empty() const { return residuals_.empty(); }
+
+    bool operator==(const PropertyResidualContext &other) const
+    {
+        return residuals_ == other.residuals_;
+    }
+    bool operator!=(const PropertyResidualContext &other) const { return !(*this == other); }
+
+private:
+    std::vector<TemporalResidual> residuals_;
+};
+
 // The bounded rules keep the attractive channel in [tauMin, tauMax]. PACS is
 // deliberately outside this set: its population is an extra signal over the
 // same classic channels, not a bounded trail.
@@ -321,7 +428,22 @@ struct AntConfig {
     // exclusive with tsuffixLength, which the command line enforces.
     std::size_t ptailLength = 0;
 
-    bool pairLayerOn() const { return tsuffixLength > 0 || ptailLength > 0; }
+    // DeepSeek V4.1 Flash (T23, 26 December 2026): the property suffix
+    // (--suffix-kind property). It keys the pair layer on the normalized
+    // stable residual tuple instead of the trace cascade. Trace is the
+    // default; property mode ignores tsuffixLength/ptailLength (the CLI
+    // refuses combining them), enables the pair layer on its own, and keeps
+    // its entries in a separate store so a trace-mode run is unchanged.
+    SuffixKind suffixKind = SuffixKind::Trace;
+
+    // The trace pair layer (T-suffix/P-tail) is the historical layer and uses
+    // a TraceCascade key; the property pair layer uses residual tuples.
+    bool tracePairLayerOn() const
+    {
+        return suffixKind == SuffixKind::Trace && (tsuffixLength > 0 || ptailLength > 0);
+    }
+    bool propertyPairLayerOn() const { return suffixKind == SuffixKind::Property; }
+    bool pairLayerOn() const { return tracePairLayerOn() || propertyPairLayerOn(); }
 
     // DeepSeek V4.1 Flash (T19, v0.3.8): ants as temporally aware predictors.
     // When true and the model declares temporal properties, each ant carries
@@ -435,27 +557,67 @@ public:
     // GLM-5.3-Flash: the same weight under the (marking, T-suffix) pair layer
     // (doku section 16): the pair pheromone of the arrival context `trace`
     // extended by this edge's step rides on top of the edge channels. With
-    // the layer off this is inputWeight(e).
+    // the trace layer off (including when the property suffix is selected)
+    // this is inputWeight(e).
     double inputWeight(EdgeId e, const TraceCascade &trace) const;
+
+    // DeepSeek V4.1 Flash (T23): the same weight under the property pair
+    // layer. `context` is the residual context of the current departure
+    // point; the arrival context observes the candidate edge's target
+    // marking, and its normalized stable residual tuple keys the pair store.
+    // With the property layer off this is inputWeight(e). Prelude/interlude
+    // targets are observed too: the residual state advances on every visited
+    // marking, including suppressed steps.
+    double inputWeight(EdgeId e, const PropertyResidualContext &context) const;
 
     // GLM-5.3-Flash: the pair store (doku section 16). Deposits are flat at
     // the arrival pair -- no back-propagation, the edge channels still do the
-    // propagating -- and capped at tauMax like every deposit. With the layer
-    // off (tsuffixLength 0) they do nothing.
+    // propagating -- and capped at tauMax like every deposit. With the trace
+    // layer off (including under --suffix-kind property) they do nothing.
     void depositPairAttract(StateId at, const TraceCascade &arrival, double amount);
     void depositPairRepel(StateId at, const TraceCascade &arrival, double amount);
     double pairAttract(StateId at, const TraceCascade &arrival) const;
     double pairRepel(StateId at, const TraceCascade &arrival) const;
+
+    // DeepSeek V4.1 Flash (T23): the property pair store. Same flat deposit
+    // and [0, tauMax] cap as the trace store; keys are (state, normalized
+    // stable residual tuple). A no-op when suffixKind is not Property. The
+    // context overloads derive the tuple from the context's current residuals
+    // (the caller has observed the arrival marking); the tuple overloads take
+    // normalizeResidualTuple() output directly. Empty tuples are valid keys
+    // and reduce the key to the marking.
+    void depositPairAttract(StateId at, const PropertyResidualContext &context, double amount);
+    void depositPairRepel(StateId at, const PropertyResidualContext &context, double amount);
+    double pairAttract(StateId at, const PropertyResidualContext &context) const;
+    double pairRepel(StateId at, const PropertyResidualContext &context) const;
+    void depositPropertyPairAttract(StateId at, const TemporalResidualTuple &residuals, double amount);
+    void depositPropertyPairRepel(StateId at, const TemporalResidualTuple &residuals, double amount);
+    double propertyPairAttract(StateId at, const TemporalResidualTuple &residuals) const;
+    double propertyPairRepel(StateId at, const TemporalResidualTuple &residuals) const;
     std::size_t tsuffixLength() const { return cfg_.tsuffixLength; }
     std::size_t ptailLength() const { return cfg_.ptailLength; }
+    SuffixKind suffixKind() const { return cfg_.suffixKind; }
+    // DeepSeek V4.1 Flash (T23): the aligned initial residuals (invalid
+    // placeholders for invalid formulas), so the Session can start each run's
+    // property residual context from the same parse the ants use.
+    const std::vector<TemporalResidual> &propertyInitialResiduals() const
+    {
+        return propertyInitials_;
+    }
+    bool tracePairLayerOn() const { return cfg_.tracePairLayerOn(); }
+    bool propertyPairLayerOn() const { return cfg_.propertyPairLayerOn(); }
     // DeepSeek V4.1 Flash (T3): the trace length the live run and the ants
     // keep. Both layers use the same bounded cascade; only the store differs.
     std::size_t traceLength() const
     {
+        // DeepSeek V4.1 Flash (T23): the property suffix ignores the trace
+        // lengths; only the historical trace pair layer keeps a cascade.
+        if (!cfg_.tracePairLayerOn())
+            return 0;
         return cfg_.ptailLength > 0 ? cfg_.ptailLength : cfg_.tsuffixLength;
     }
     bool pairLayerOn() const { return cfg_.pairLayerOn(); }
-    std::size_t pairCount() const { return pairs_.size(); }
+    std::size_t pairCount() const { return pairs_.size() + propertyPairs_.size(); }
 
     // DeepSeek V4.1 Flash: erase the teaching a transition carries (v0.2.5).
     // The edge channels of every edge this transition fires are zeroed, and
@@ -473,11 +635,14 @@ public:
     // DeepSeek V4.1 Flash: the pair store as readable rows, for the pheromone dump
     // (--dump-pheromone, doku section 21). Sorted by (state, list), so the
     // file does not depend on the hash order. `tsuffix` is the key in full; only
-    // the first tsuffixLength() elements are meaningful.
+    // the first tsuffixLength() elements are meaningful. Property rows set
+    // `kind` to Property, leave the trace fields zero, and carry `residuals`.
     struct PairEntry {
+        SuffixKind kind = SuffixKind::Trace;
         StateId state = kNoState;
         std::size_t length = 0;
         std::array<std::uint32_t, kMaxTSuffix> tsuffix{};
+        TemporalResidualTuple residuals;
         double attract = 0.0;
         double repel = 0.0;
     };
@@ -548,6 +713,42 @@ private:
             return static_cast<std::size_t>(h);
         }
     };
+    // DeepSeek V4.1 Flash (T23): property pair key. The residual tuple is
+    // already normalized (stable ids, declared property indices), so it is
+    // independent of interning and survives replay/rebuild.
+    struct PropertyPairKey {
+        StateId state = kNoState;
+        TemporalResidualTuple residuals;
+
+        bool operator==(const PropertyPairKey &other) const
+        {
+            return state == other.state && residuals == other.residuals;
+        }
+    };
+    struct PropertyPairKeyHash {
+        std::size_t operator()(const PropertyPairKey &key) const
+        {
+            // FNV-1a over a deterministic encoding; no std::hash and no
+            // interning index, so two processes hash the same key alike.
+            std::uint64_t h = 1469598103934665603ull;
+            const auto feed = [&](unsigned char b) {
+                h ^= b;
+                h *= 1099511628211ull;
+            };
+            for (unsigned shift = 0; shift < 64; shift += 8)
+                feed(static_cast<unsigned char>((static_cast<std::uint64_t>(key.state) >> shift) & 0xFFu));
+            for (const TemporalResidualEntry &entry : key.residuals) {
+                feed(0xFFu);
+                for (unsigned shift = 0; shift < 64; shift += 8)
+                    feed(static_cast<unsigned char>(
+                        (static_cast<std::uint64_t>(entry.propertyIndex) >> shift) & 0xFFu));
+                feed(0xFEu);
+                for (const char c : entry.id)
+                    feed(static_cast<unsigned char>(c));
+            }
+            return static_cast<std::size_t>(h);
+        }
+    };
     struct PairPheromone {
         float attract = 0.0f;
         float repel = 0.0f;
@@ -565,7 +766,8 @@ private:
     void refreshOffTargetRegionIfGrown();  // GLM-5.3-Flash: doku section 12 item 5
     void runAnt(StateId start);
     bool arrive(StateId s, double *reward = nullptr);
-    EdgeId choose(StateId at, const TraceCascade &trace, const std::vector<EdgeId> &recent);
+    EdgeId choose(StateId at, const TraceCascade &trace, const PropertyResidualContext *propertyContext,
+                  const std::vector<EdgeId> &recent);
     void localUpdate(EdgeId e);
     bool tabuAspires(EdgeId e) const;
     double weight(EdgeId e, double extraAttract, double extraRepel) const;
@@ -579,7 +781,8 @@ private:
     void rebuildPopulationBonus();
     double adaptiveOmega() const;
     void maybeSmoothForStagnation();
-    double choiceWeight(EdgeId e, const TraceCascade &trace);
+    double choiceWeight(EdgeId e, const TraceCascade &trace,
+                        const PropertyResidualContext *propertyContext);
     void forwardView(StateId start, bool &good, bool &bad);
 
     // DeepSeek V4.1 Flash (T19, v0.3.8): the parsed temporal properties the
@@ -591,6 +794,9 @@ private:
         TemporalResidual initial;
     };
     std::vector<TemporalPropertyResidual> temporalProps_;
+    // DeepSeek V4.1 Flash (T23): aligned initial residuals for the property
+    // suffix; parsed when the monitor is on OR the property pair layer is on.
+    std::vector<TemporalResidual> propertyInitials_;
 
     ReachabilityGraph &rg_;
     const CoverageDb &db_;
@@ -612,6 +818,7 @@ private:
     std::size_t regionEdgesSeen_ = 0;
     std::size_t expansionsLeft_ = 0;
     std::unordered_map<PairKey, PairPheromone, PairKeyHash> pairs_;  // GLM-5.3-Flash
+    std::unordered_map<PropertyPairKey, PairPheromone, PropertyPairKeyHash> propertyPairs_;  // T23
     std::vector<std::uint32_t> stepHashes_;  // GLM-5.3-Flash: per transition, see ensure()
     AntStats stats_;
 

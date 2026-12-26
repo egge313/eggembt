@@ -338,7 +338,7 @@ Suggestion Suggester::suggest(const BeliefTracker &tracker)
                 // GLM-5.3-Flash: the (marking, T-suffix) pair pheromone of the
                 // arrival context this edge would create (doku section 16):
                 // the run's trace so far, extended by the edge's own step.
-                if (trace_ && ants_->pairLayerOn()) {
+                if (trace_ && ants_->tracePairLayerOn()) {
                     // DeepSeek V4.1 Flash: a prelude/interlude step does not
                     // extend the cascade (doku section 45).
                     const Transition &edgeTransition = net.transitions[ed.transition];
@@ -347,6 +347,18 @@ Suggestion Suggester::suggest(const BeliefTracker &tracker)
                                                      : trace_->extended(stepHashOf(edgeTransition));
                     pairAttractSum += ants_->pairAttract(ed.target, arrival);
                     pairRepelSum += ants_->pairRepel(ed.target, arrival);
+                }
+                // DeepSeek V4.1 Flash (T23): the (marking, normalized residual
+                // tuple) pair pheromone of the arrival context this edge would
+                // create. The residual context advances on every visited
+                // marking -- including a prelude/interlude step -- so the
+                // candidate target is observed regardless of suppression.
+                if (propertyContext_ && ants_->propertyPairLayerOn()) {
+                    PropertyResidualContext arrival = *propertyContext_;
+                    arrival.observeState(rg_, ed.target);
+                    const TemporalResidualTuple tuple = arrival.tuple(rg_.net());
+                    pairAttractSum += ants_->propertyPairAttract(ed.target, tuple);
+                    pairRepelSum += ants_->propertyPairRepel(ed.target, tuple);
                 }
             }
 

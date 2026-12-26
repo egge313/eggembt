@@ -13,21 +13,35 @@ AntColony::AntColony(ReachabilityGraph &rg, const CoverageDb &db, AntConfig conf
     // DeepSeek V4.1 Flash (T19, v0.3.8): parse the model's temporal
     // properties once. A formula the loader would have refused simply has no
     // residual here; the loaders reject invalid formulas before a Session.
-    if (cfg_.temporalMonitor) {
+    // DeepSeek V4.1 Flash (T23): the property suffix parses its aligned
+    // residual context even when the temporal ant monitor is off
+    // (--no-ant-monitor). Invalid slots keep an invalid placeholder so the
+    // declared property index is the slot's own index.
+    const bool propertySuffix = cfg_.suffixKind == SuffixKind::Property;
+    if (cfg_.temporalMonitor || propertySuffix) {
+        if (propertySuffix)
+            propertyInitials_.reserve(rg_.net().properties.size());
         for (const TemporalProperty &p : rg_.net().properties) {
             TemporalFormula formula;
             std::string canonical;
             std::string error;
-            if (!parseTemporalFormula(rg_.net(), p.formula, formula, canonical, error))
+            TemporalResidual initial;
+            if (parseTemporalFormula(rg_.net(), p.formula, formula, canonical, error))
+                initial = TemporalResidual(formula);
+            if (!initial.valid()) {
+                if (propertySuffix)
+                    propertyInitials_.emplace_back();
                 continue;
-            TemporalResidual initial(formula);
-            if (!initial.valid())
-                continue;
-            TemporalPropertyResidual watch;
-            watch.name = p.name;
-            watch.kind = p.kind;
-            watch.initial = std::move(initial);
-            temporalProps_.push_back(std::move(watch));
+            }
+            if (cfg_.temporalMonitor) {
+                TemporalPropertyResidual watch;
+                watch.name = p.name;
+                watch.kind = p.kind;
+                watch.initial = initial;
+                temporalProps_.push_back(std::move(watch));
+            }
+            if (propertySuffix)
+                propertyInitials_.push_back(std::move(initial));
         }
     }
 
@@ -38,12 +52,14 @@ AntColony::AntColony(ReachabilityGraph &rg, const CoverageDb &db, AntConfig conf
 
 std::vector<AntColony::PairEntry> AntColony::pairEntries() const
 {
-    // DeepSeek V4.1 Flash: a read-only view of the (marking, T-suffix) store for the
-    // pheromone dump. Sorted, because the hash map's order is not a contract.
+    // DeepSeek V4.1 Flash: a read-only view of the (marking, T-suffix) and
+    // property pair stores for the pheromone dump. Sorted, because the hash
+    // map's order is not a contract.
     std::vector<PairEntry> rows;
-    rows.reserve(pairs_.size());
+    rows.reserve(pairs_.size() + propertyPairs_.size());
     for (const auto &kv : pairs_) {
         PairEntry e;
+        e.kind = SuffixKind::Trace;
         e.state = kv.first.state;
         e.length = kv.first.length;
         e.tsuffix = kv.first.tsuffix;
@@ -51,12 +67,38 @@ std::vector<AntColony::PairEntry> AntColony::pairEntries() const
         e.repel = kv.second.repel;
         rows.push_back(e);
     }
-    std::sort(rows.begin(), rows.end(), [](const PairEntry &a, const PairEntry &b) {
+    for (const auto &kv : propertyPairs_) {
+        PairEntry e;
+        e.kind = SuffixKind::Property;
+        e.state = kv.first.state;
+        e.residuals = kv.first.residuals;
+        e.attract = kv.second.attract;
+        e.repel = kv.second.repel;
+        rows.push_back(e);
+    }
+    const auto residualLess = [](const TemporalResidualTuple &a,
+                                 const TemporalResidualTuple &b) {
+        return std::lexicographical_compare(
+            a.begin(), a.end(), b.begin(), b.end(),
+            [](const TemporalResidualEntry &x, const TemporalResidualEntry &y) {
+                if (x.propertyIndex != y.propertyIndex)
+                    return x.propertyIndex < y.propertyIndex;
+                return x.id < y.id;
+            });
+    };
+    std::sort(rows.begin(), rows.end(), [&](const PairEntry &a, const PairEntry &b) {
         if (a.state != b.state)
             return a.state < b.state;
-        if (a.length != b.length)
-            return a.length < b.length;
-        return a.tsuffix < b.tsuffix;
+        if (a.kind != b.kind)
+            return a.kind < b.kind;
+        if (a.kind == SuffixKind::Trace) {
+            if (a.length != b.length)
+                return a.length < b.length;
+            return a.tsuffix < b.tsuffix;
+        }
+        if (a.residuals != b.residuals)
+            return residualLess(a.residuals, b.residuals);
+        return false;
     });
     return rows;
 }
@@ -427,15 +469,26 @@ void AntColony::forwardView(StateId start, bool &good, bool &bad)
 // DeepSeek V4.1 Flash: the weight used by choose(), including the pair layer,
 // the PACS population (inside weight()) and the T3 forward view. The public
 // inputWeight() stays the pure pheromone view used by tests and callers.
-double AntColony::choiceWeight(EdgeId e, const TraceCascade &trace)
+double AntColony::choiceWeight(EdgeId e, const TraceCascade &trace,
+                               const PropertyResidualContext *propertyContext)
 {
     double extraAttract = 0.0;
     double extraRepel = 0.0;
-    if (cfg_.pairLayerOn()) {
+    if (cfg_.tracePairLayerOn()) {
         const StateId target = rg_.edge(e).target;
         const TraceCascade arrival = pheromoneEdge(e) ? trace.extended(edgeStepHash(e)) : trace;
         extraAttract = pairAttract(target, arrival);
         extraRepel = pairRepel(target, arrival);
+    } else if (cfg_.propertyPairLayerOn() && propertyContext) {
+        const StateId target = rg_.edge(e).target;
+        // The property residual context advances on every visited marking,
+        // including a prelude/interlude step (the pair lookup observes the
+        // candidate target regardless of suppression).
+        PropertyResidualContext arrival = *propertyContext;
+        arrival.observeState(rg_, target);
+        const TemporalResidualTuple tuple = arrival.tuple(rg_.net());
+        extraAttract = propertyPairAttract(target, tuple);
+        extraRepel = propertyPairRepel(target, tuple);
     }
     if (cfg_.lookaheadSteps > 0) {
         bool good = false;
@@ -456,7 +509,7 @@ double AntColony::choiceWeight(EdgeId e, const TraceCascade &trace)
 // what they already say.
 void AntColony::depositPairAttract(StateId at, const TraceCascade &arrival, double amount)
 {
-    if (!cfg_.pairLayerOn())
+    if (!cfg_.tracePairLayerOn())
         return;
 
     // CoPilot: the sparse pair store keeps its own [0, tauMax] rule; MMAS
@@ -480,7 +533,7 @@ void AntColony::depositPairAttract(StateId at, const TraceCascade &arrival, doub
 
 void AntColony::depositPairRepel(StateId at, const TraceCascade &arrival, double amount)
 {
-    if (!cfg_.pairLayerOn())
+    if (!cfg_.tracePairLayerOn())
         return;
     // CoPilot: a repel deposit must never touch the attract channel.
     const auto lay = [&](std::size_t length) {
@@ -494,6 +547,86 @@ void AntColony::depositPairRepel(StateId at, const TraceCascade &arrival, double
     }
     for (std::size_t n = 1; n <= cfg_.ptailLength; ++n)
         lay(n);
+}
+
+// DeepSeek V4.1 Flash (T23): the property pair store. Same flat deposit and
+// [0, tauMax] cap as the trace store; keys are (marking, normalized stable
+// residual tuple). The residual tuple is built from the stable ids, never
+// from pool pointers or interning indices, so a rebuilt store matches live.
+void AntColony::depositPropertyPairAttract(StateId at, const TemporalResidualTuple &residuals,
+                                           double amount)
+{
+    if (!cfg_.propertyPairLayerOn())
+        return;
+    PropertyPairKey key;
+    key.state = at;
+    key.residuals = residuals;
+    PairPheromone &p = propertyPairs_[std::move(key)];
+    p.attract = static_cast<float>(
+        std::clamp(static_cast<double>(p.attract) + amount, 0.0, cfg_.tauMax));
+}
+
+void AntColony::depositPropertyPairRepel(StateId at, const TemporalResidualTuple &residuals,
+                                         double amount)
+{
+    if (!cfg_.propertyPairLayerOn())
+        return;
+    PropertyPairKey key;
+    key.state = at;
+    key.residuals = residuals;
+    PairPheromone &p = propertyPairs_[std::move(key)];
+    p.repel = static_cast<float>(
+        std::clamp(static_cast<double>(p.repel) + amount, 0.0, cfg_.tauMax));
+}
+
+void AntColony::depositPairAttract(StateId at, const PropertyResidualContext &context, double amount)
+{
+    if (!cfg_.propertyPairLayerOn())
+        return;
+    depositPropertyPairAttract(at, context.tuple(rg_.net()), amount);
+}
+
+void AntColony::depositPairRepel(StateId at, const PropertyResidualContext &context, double amount)
+{
+    if (!cfg_.propertyPairLayerOn())
+        return;
+    depositPropertyPairRepel(at, context.tuple(rg_.net()), amount);
+}
+
+double AntColony::propertyPairAttract(StateId at, const TemporalResidualTuple &residuals) const
+{
+    if (!cfg_.propertyPairLayerOn())
+        return 0.0;
+    PropertyPairKey key;
+    key.state = at;
+    key.residuals = residuals;
+    const auto it = propertyPairs_.find(key);
+    return it == propertyPairs_.end() ? 0.0 : static_cast<double>(it->second.attract);
+}
+
+double AntColony::propertyPairRepel(StateId at, const TemporalResidualTuple &residuals) const
+{
+    if (!cfg_.propertyPairLayerOn())
+        return 0.0;
+    PropertyPairKey key;
+    key.state = at;
+    key.residuals = residuals;
+    const auto it = propertyPairs_.find(key);
+    return it == propertyPairs_.end() ? 0.0 : static_cast<double>(it->second.repel);
+}
+
+double AntColony::pairAttract(StateId at, const PropertyResidualContext &context) const
+{
+    if (!cfg_.propertyPairLayerOn())
+        return 0.0;
+    return propertyPairAttract(at, context.tuple(rg_.net()));
+}
+
+double AntColony::pairRepel(StateId at, const PropertyResidualContext &context) const
+{
+    if (!cfg_.propertyPairLayerOn())
+        return 0.0;
+    return propertyPairRepel(at, context.tuple(rg_.net()));
 }
 
 AntColony::EraseResult AntColony::eraseTransition(TransitionIndex t)
@@ -512,13 +645,19 @@ AntColony::EraseResult AntColony::eraseTransition(TransitionIndex t)
         attract_[e] = static_cast<float>(boundedTrail(cfg_.algorithm) ? cfg_.tauMin() : 0.0);
         repel_[e] = 0.0f;
     }
-    const std::uint32_t first = mix(kTraceSeed, stepHashOf(rg_.net().transitions[t]));
-    for (auto it = pairs_.begin(); it != pairs_.end();) {
-        if (it->first.tsuffix[0] == first) {
-            it = pairs_.erase(it);
-            ++result.pairs;
-        } else {
-            ++it;
+    // DeepSeek V4.1 Flash (T23): a property pair entry has no trace-last-step
+    // component (its key is the normalized residual tuple), so the property
+    // store has nothing to drop here; only the edge channels are wiped. In
+    // trace mode the historical arrival-context erase is unchanged.
+    if (cfg_.tracePairLayerOn()) {
+        const std::uint32_t first = mix(kTraceSeed, stepHashOf(rg_.net().transitions[t]));
+        for (auto it = pairs_.begin(); it != pairs_.end();) {
+            if (it->first.tsuffix[0] == first) {
+                it = pairs_.erase(it);
+                ++result.pairs;
+            } else {
+                ++it;
+            }
         }
     }
     return result;
@@ -530,7 +669,7 @@ AntColony::EraseResult AntColony::eraseTransition(TransitionIndex t)
 // the lesson; the exact N-step key, when present, is one of those matches.
 double AntColony::pairAttract(StateId at, const TraceCascade &arrival) const
 {
-    if (!cfg_.pairLayerOn())
+    if (!cfg_.tracePairLayerOn())
         return 0.0;
     if (cfg_.ptailLength == 0) {
         const auto it = pairs_.find(PairKey{at, cfg_.tsuffixLength, arrival.elements()});
@@ -547,7 +686,7 @@ double AntColony::pairAttract(StateId at, const TraceCascade &arrival) const
 
 double AntColony::pairRepel(StateId at, const TraceCascade &arrival) const
 {
-    if (!cfg_.pairLayerOn())
+    if (!cfg_.tracePairLayerOn())
         return 0.0;
     if (cfg_.ptailLength == 0) {
         const auto it = pairs_.find(PairKey{at, cfg_.tsuffixLength, arrival.elements()});
@@ -575,7 +714,7 @@ std::uint32_t AntColony::edgeStepHash(EdgeId e) const
 // the power, the repulsion joins the exponent of the decay.
 double AntColony::inputWeight(EdgeId e, const TraceCascade &trace) const
 {
-    if (!cfg_.pairLayerOn())
+    if (!cfg_.tracePairLayerOn())
         return inputWeight(e);
     const StateId target = rg_.edge(e).target;
     // DeepSeek V4.1 Flash: a prelude/interlude step does not extend the
@@ -583,6 +722,17 @@ double AntColony::inputWeight(EdgeId e, const TraceCascade &trace) const
     // current one.
     const TraceCascade arrival = pheromoneEdge(e) ? trace.extended(edgeStepHash(e)) : trace;
     return weight(e, pairAttract(target, arrival), pairRepel(target, arrival));
+}
+
+double AntColony::inputWeight(EdgeId e, const PropertyResidualContext &context) const
+{
+    if (!cfg_.propertyPairLayerOn())
+        return inputWeight(e);
+    const StateId target = rg_.edge(e).target;
+    PropertyResidualContext arrival = context;
+    arrival.observeState(rg_, target);
+    const TemporalResidualTuple tuple = arrival.tuple(rg_.net());
+    return weight(e, propertyPairAttract(target, tuple), propertyPairRepel(target, tuple));
 }
 
 double AntColony::weight(EdgeId e, double extraAttract, double extraRepel) const
@@ -612,6 +762,7 @@ double AntColony::inputWeight(EdgeId e) const
 }
 
 EdgeId AntColony::choose(StateId at, const TraceCascade &trace,
+                         const PropertyResidualContext *propertyContext,
                          const std::vector<EdgeId> &recent)
 {
     const Net &net = rg_.net();
@@ -647,7 +798,7 @@ EdgeId AntColony::choose(StateId at, const TraceCascade &trace,
         std::vector<std::pair<double, EdgeId>> ranked;
         ranked.reserve(pool.size());
         for (const EdgeId e : pool)
-            ranked.emplace_back(choiceWeight(e, trace), e);
+            ranked.emplace_back(choiceWeight(e, trace, propertyContext), e);
         const auto keep = static_cast<std::ptrdiff_t>(cfg_.gacsCandidates);
         std::nth_element(ranked.begin(), ranked.begin() + keep, ranked.end(),
                          [](const std::pair<double, EdgeId> &a, const std::pair<double, EdgeId> &b) {
@@ -668,7 +819,7 @@ EdgeId AntColony::choose(StateId at, const TraceCascade &trace,
         // have no arrival context an input trace could describe.
         double w = takeEnvironment
                        ? (cfg_.environmentWeight ? cfg_.environmentWeight(e) : 1.0)
-                       : choiceWeight(e, trace);
+                       : choiceWeight(e, trace, propertyContext);
         // DeepSeek V4.1 Flash (T9, v0.3.5): Tabu's short-term memory applies
         // to input choices only. A candidate edge in the ant's recent list is
         // penalised unless the aspiration criterion excused it; count both
@@ -841,7 +992,19 @@ void AntColony::runAnt(StateId start)
     // the ant's own arrival history, exactly the trace from which it arrived
     // wherever it stands.
     TraceCascade trace;
-    trace.setLength(cfg_.ptailLength > 0 ? cfg_.ptailLength : cfg_.tsuffixLength);
+    trace.setLength(cfg_.tracePairLayerOn()
+                        ? (cfg_.ptailLength > 0 ? cfg_.ptailLength : cfg_.tsuffixLength)
+                        : 0);
+    // DeepSeek V4.1 Flash (T23): the ant's property residual context. It is
+    // independent of temporalMonitor (--no-ant-monitor turns off the ants'
+    // temporal verdicts, not the property suffix's residual state) and
+    // advances on the exact marking of every visited state, including a
+    // prelude/interlude step.
+    PropertyResidualContext propertyContext;
+    if (cfg_.propertyPairLayerOn()) {
+        propertyContext.reset(propertyInitials_);
+        propertyContext.observeState(rg_, start);
+    }
     // DeepSeek V4.1 Flash (T9, v0.3.5): this ant's short-term memory: the
     // edge ids it traversed most recently, oldest first. It is per ant, so a
     // fresh walk starts with an empty list.
@@ -934,7 +1097,7 @@ void AntColony::runAnt(StateId start)
             --expansionsLeft_;
         }
         ensure();
-        const EdgeId chosen = choose(cur, trace, recent);
+        const EdgeId chosen = choose(cur, trace, &propertyContext, recent);
         if (chosen == kNoEdge)
             break;  // a dead end: nothing to learn here
         // DeepSeek V4.1 Flash (T12, v0.3.4): local update right after an
@@ -953,6 +1116,10 @@ void AntColony::runAnt(StateId start)
         }
         path.push_back(chosen);
         cur = rg_.edge(chosen).target;
+        // DeepSeek V4.1 Flash (T23): the property residual context observes
+        // every arrived marking, including a prelude/interlude step.
+        if (cfg_.propertyPairLayerOn())
+            propertyContext.observeState(rg_, cur);
         // DeepSeek V4.1 Flash: prelude/interlude steps stay out of the
         // pheromone history (doku section 45).
         if (pheromoneEdge(chosen))
@@ -1081,8 +1248,8 @@ void AntColony::age(bool spareMatureTargets)
     // rates as the edge channels (doku section 16); an entry whose both
     // channels fell below the floor is pruned. A pair at a matured target is
     // spared for the same reason its incoming edges are.
+    constexpr double kPairFloor = 1e-4;
     if (!pairs_.empty()) {
-        constexpr double kPairFloor = 1e-4;
         for (auto it = pairs_.begin(); it != pairs_.end();) {
             if (spared.empty() || it->first.state >= spared.size() || spared[it->first.state] == 0) {
                 it->second.attract = static_cast<float>(it->second.attract * keepAttract);
@@ -1090,6 +1257,20 @@ void AntColony::age(bool spareMatureTargets)
             }
             if (it->second.attract < kPairFloor && it->second.repel < kPairFloor)
                 it = pairs_.erase(it);
+            else
+                ++it;
+        }
+    }
+    // DeepSeek V4.1 Flash (T23): the property pair store evaporates and
+    // prunes exactly like the trace pair store.
+    if (!propertyPairs_.empty()) {
+        for (auto it = propertyPairs_.begin(); it != propertyPairs_.end();) {
+            if (spared.empty() || it->first.state >= spared.size() || spared[it->first.state] == 0) {
+                it->second.attract = static_cast<float>(it->second.attract * keepAttract);
+                it->second.repel = static_cast<float>(it->second.repel * keepRepel);
+            }
+            if (it->second.attract < kPairFloor && it->second.repel < kPairFloor)
+                it = propertyPairs_.erase(it);
             else
                 ++it;
         }
