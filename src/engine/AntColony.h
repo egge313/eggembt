@@ -456,6 +456,12 @@ struct AntConfig {
     // experiment. Off means no temporal verdict is computed by the ants.
     bool temporalMonitor = true;
 
+    // DeepSeek V4.1 Flash (T20 lane C, --property-coverage): record per-run
+    // residual coverage and use the count of (edge, normalized residual
+    // tuple) pairs instead of edge visits in the Scratch/Persistent
+    // count-based novelty. Off keeps the historical edge term.
+    bool propertyCoverage = false;
+
     // DeepSeek V4.1 Flash (T2, v0.3.1): the transitions whose incoming edge
     // channels are watched for saturation. The command line fills this from
     // --edge-channel-saturation-detection; the report names the transitions.
@@ -569,6 +575,16 @@ public:
     // targets are observed too: the residual state advances on every visited
     // marking, including suppressed steps.
     double inputWeight(EdgeId e, const PropertyResidualContext &context) const;
+
+    // DeepSeek V4.1 Flash (T20 lane C): record one definite real-run visit of
+    // `e` arriving with the normalized residual tuple. Empty tuples carry no
+    // nontrivial obligation and are ignored (the weight falls back to the
+    // ordinary edge count, which is identical). The colony also counts its
+    // own virtual visits per iteration; both maps are bounded.
+    void notePropertyCoverageVisit(EdgeId e, const TemporalResidualTuple &residuals);
+    std::uint64_t propertyCoverageVisits(EdgeId e, const TemporalResidualTuple &residuals) const;
+    std::uint32_t propertyCoverageAntVisits(EdgeId e, const TemporalResidualTuple &residuals) const;
+    bool propertyCoverageOn() const { return cfg_.propertyCoverage; }
 
     // GLM-5.3-Flash: the pair store (doku section 16). Deposits are flat at
     // the arrival pair -- no back-propagation, the edge channels still do the
@@ -753,6 +769,40 @@ private:
         float attract = 0.0f;
         float repel = 0.0f;
     };
+    // DeepSeek V4.1 Flash (T20 lane C): count key for the optional
+    // (edge, residual tuple) novelty. Same deterministic encoding as the
+    // property pair key, with the edge replacing the marking.
+    struct CoveragePairKey {
+        EdgeId edge = kNoEdge;
+        TemporalResidualTuple residuals;
+        bool operator==(const CoveragePairKey &other) const
+        {
+            return edge == other.edge && residuals == other.residuals;
+        }
+    };
+    struct CoveragePairKeyHash {
+        std::size_t operator()(const CoveragePairKey &key) const
+        {
+            std::uint64_t h = 1469598103934665603ull;
+            const auto feed = [&](unsigned char b) {
+                h ^= b;
+                h *= 1099511628211ull;
+            };
+            for (unsigned shift = 0; shift < 64; shift += 8)
+                feed(static_cast<unsigned char>((static_cast<std::uint64_t>(key.edge) >> shift) & 0xFFu));
+            for (const TemporalResidualEntry &entry : key.residuals) {
+                feed(0xFFu);
+                for (unsigned shift = 0; shift < 64; shift += 8)
+                    feed(static_cast<unsigned char>(
+                        (static_cast<std::uint64_t>(entry.propertyIndex) >> shift) & 0xFFu));
+                feed(0xFEu);
+                for (const char c : entry.id)
+                    feed(static_cast<unsigned char>(c));
+            }
+            return static_cast<std::size_t>(h);
+        }
+    };
+    static constexpr std::size_t kMaxPropertyCoveragePairs = 65536;
 
     // CoPilot: `attractive` selects the MMAS floor for an attractive deposit;
     // a repellent deposit is always bounded by [0, tauMax].
@@ -768,9 +818,10 @@ private:
     bool arrive(StateId s, double *reward = nullptr);
     EdgeId choose(StateId at, const TraceCascade &trace, const PropertyResidualContext *propertyContext,
                   const std::vector<EdgeId> &recent);
-    void localUpdate(EdgeId e);
+    void localUpdate(EdgeId e, const TemporalResidualTuple *arrivalResiduals = nullptr);
     bool tabuAspires(EdgeId e) const;
-    double weight(EdgeId e, double extraAttract, double extraRepel) const;
+    double weight(EdgeId e, double extraAttract, double extraRepel,
+                  const TemporalResidualTuple *arrivalResiduals = nullptr) const;
     std::uint32_t edgeStepHash(EdgeId e) const;
     double uniform01();
 
@@ -814,6 +865,10 @@ private:
     std::vector<unsigned char> satWatched_;  // per transition, 1 when watched
     std::vector<float> region_;         // GLM-5.3-Flash: the static off-target region
     std::vector<std::uint32_t> antVisits_;  // DeepSeek V4.1 Flash (T12): n_ant(e), reset per iteration
+    // DeepSeek V4.1 Flash (T20 lane C): real-run and per-iteration virtual
+    // visit counts keyed by (edge, normalized residual tuple).
+    std::unordered_map<CoveragePairKey, std::uint64_t, CoveragePairKeyHash> propertyCoverageVisits_;
+    std::unordered_map<CoveragePairKey, std::uint32_t, CoveragePairKeyHash> propertyCoverageAntVisits_;
     std::size_t regionStatesSeen_ = 0;  // graph size at the last region refresh
     std::size_t regionEdgesSeen_ = 0;
     std::size_t expansionsLeft_ = 0;

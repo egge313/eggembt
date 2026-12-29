@@ -21,9 +21,11 @@ struct RunStep;
 
 class TemporalMonitor {
 public:
-    TemporalMonitor(const Net &net, const ReachabilityGraph &rg);
+    TemporalMonitor(const Net &net, const ReachabilityGraph &rg,
+                    bool propertyCoverage = false);
 
     bool active() const { return active_; }
+    bool propertyCoverage() const { return coverage_; }
 
     void beginRun(const std::vector<StateId> &belief);
 
@@ -52,6 +54,8 @@ public:
 private:
     TemporalValuation valuation(const std::vector<StateId> &belief) const;
     TemporalValuation valuationOfState(StateId s) const;
+    void syncCoverage();
+    void refreshCoverageResults();
 
     const Net &net_;
     const ReachabilityGraph &rg_;
@@ -60,6 +64,18 @@ private:
     std::vector<TemporalValuation> trace_;
     std::uint32_t steps_ = 0;
     bool active_ = false;
+
+    // DeepSeek V4.1 Flash (T20 lane C): residual coverage tracking, active
+    // only when --property-coverage is on. progression_[i] holds the residual
+    // after consuming trace positions 0..k-1 at index k, so index 0 is the
+    // initial residual. coverageConsumed_ counts trace positions already
+    // consumed into every progression_ vector.
+    bool coverage_ = false;
+    std::vector<TemporalResidual> initials_;
+    std::vector<TemporalFormula> antecedents_;
+    std::vector<char> antecedentApplicable_;
+    std::vector<std::vector<TemporalResidual>> progression_;
+    std::size_t coverageConsumed_ = 0;
 };
 
 }  // namespace pn

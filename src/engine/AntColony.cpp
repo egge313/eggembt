@@ -18,8 +18,9 @@ AntColony::AntColony(ReachabilityGraph &rg, const CoverageDb &db, AntConfig conf
     // (--no-ant-monitor). Invalid slots keep an invalid placeholder so the
     // declared property index is the slot's own index.
     const bool propertySuffix = cfg_.suffixKind == SuffixKind::Property;
-    if (cfg_.temporalMonitor || propertySuffix) {
-        if (propertySuffix)
+    const bool needInitials = propertySuffix || cfg_.propertyCoverage;
+    if (cfg_.temporalMonitor || needInitials) {
+        if (needInitials)
             propertyInitials_.reserve(rg_.net().properties.size());
         for (const TemporalProperty &p : rg_.net().properties) {
             TemporalFormula formula;
@@ -29,7 +30,7 @@ AntColony::AntColony(ReachabilityGraph &rg, const CoverageDb &db, AntConfig conf
             if (parseTemporalFormula(rg_.net(), p.formula, formula, canonical, error))
                 initial = TemporalResidual(formula);
             if (!initial.valid()) {
-                if (propertySuffix)
+                if (needInitials)
                     propertyInitials_.emplace_back();
                 continue;
             }
@@ -40,7 +41,7 @@ AntColony::AntColony(ReachabilityGraph &rg, const CoverageDb &db, AntConfig conf
                 watch.initial = initial;
                 temporalProps_.push_back(std::move(watch));
             }
-            if (propertySuffix)
+            if (needInitials)
                 propertyInitials_.push_back(std::move(initial));
         }
     }
@@ -627,6 +628,39 @@ double AntColony::pairRepel(StateId at, const PropertyResidualContext &context) 
     if (!cfg_.propertyPairLayerOn())
         return 0.0;
     return propertyPairRepel(at, context.tuple(rg_.net()));
+}
+
+void AntColony::notePropertyCoverageVisit(EdgeId e, const TemporalResidualTuple &residuals)
+{
+    if (!cfg_.propertyCoverage || e >= rg_.numEdges() || residuals.empty())
+        return;
+    CoveragePairKey key{e, residuals};
+    const auto it = propertyCoverageVisits_.find(key);
+    if (it != propertyCoverageVisits_.end()) {
+        ++it->second;
+        return;
+    }
+    if (propertyCoverageVisits_.size() >= kMaxPropertyCoveragePairs)
+        return;  // bounded product space: ignore new keys past the cap
+    ++propertyCoverageVisits_[key];
+}
+
+std::uint64_t AntColony::propertyCoverageVisits(EdgeId e,
+                                                const TemporalResidualTuple &residuals) const
+{
+    if (!cfg_.propertyCoverage || residuals.empty())
+        return 0;
+    const auto it = propertyCoverageVisits_.find(CoveragePairKey{e, residuals});
+    return it == propertyCoverageVisits_.end() ? 0 : it->second;
+}
+
+std::uint32_t AntColony::propertyCoverageAntVisits(EdgeId e,
+                                                   const TemporalResidualTuple &residuals) const
+{
+    if (!cfg_.propertyCoverage || residuals.empty())
+        return 0;
+    const auto it = propertyCoverageAntVisits_.find(CoveragePairKey{e, residuals});
+    return it == propertyCoverageAntVisits_.end() ? 0 : it->second;
 }
 
 AntColony::EraseResult AntColony::eraseTransition(TransitionIndex t)

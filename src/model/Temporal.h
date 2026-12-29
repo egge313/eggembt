@@ -59,6 +59,23 @@ struct TemporalResult {
     std::string formula;
     TemporalStatus status = TemporalStatus::Pending;
     std::uint32_t step = 0;  // credited step when the verdict became definite
+
+    // DeepSeek V4.1 Flash (T20 lane C, --property-coverage): optional
+    // per-run coverage facts. They stay unset (and unpersisted) when the
+    // flag is off, so the historical output is unchanged.
+    bool coverageRecorded = false;
+    // Sorted, distinct stable residual ids reached from the initial residual
+    // and after every trace position consumed in this run. Stable ids, never
+    // pool/intern indices, so the log survives a new process.
+    std::vector<std::string> residualsReached;
+    // True when no consumed residual differed from the initial residual.
+    bool vacuous = true;
+    // True for a response-shaped formula G(A -> B) or G(NOT A OR B) whose
+    // antecedent is propositional.
+    bool antecedentApplicable = false;
+    // True when the antecedent was definitely true at some trace position
+    // (Unknown never triggers).
+    bool antecedentTriggered = false;
 };
 
 enum class TemporalOp {
