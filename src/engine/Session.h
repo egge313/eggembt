@@ -143,6 +143,13 @@ struct SessionConfig {
     // transition still has attempts left. Off is the historical behaviour.
     bool huntRare = false;
 
+    // DeepSeek V4.1 Flash (T20 lane C / T24 C.a): record per-property
+    // residual coverage on real runs (--property-coverage). Off leaves the
+    // monitor and every persisted field at the historical shape. The resolved
+    // switch is copied to ants.propertyCoverage; setting either field is
+    // enough for direct API callers.
+    bool propertyCoverage = false;
+
     // GLM-5.3-Flash: seed for the suggester's tie-breaks. 0 (the default)
     // keeps the fully deterministic choice: among equally scored inputs the
     // more robust one wins, then the lower transition index. A non-zero seed

@@ -769,7 +769,8 @@ double AntColony::inputWeight(EdgeId e, const PropertyResidualContext &context) 
     return weight(e, propertyPairAttract(target, tuple), propertyPairRepel(target, tuple));
 }
 
-double AntColony::weight(EdgeId e, double extraAttract, double extraRepel) const
+double AntColony::weight(EdgeId e, double extraAttract, double extraRepel,
+                         const TemporalResidualTuple * /*arrivalResiduals*/) const
 {
     // DeepSeek V4.1 Flash (T12, v0.3.4): Scratch and Persistent replace the
     // saturating novelty with the count-based formula of the question
@@ -900,7 +901,7 @@ EdgeId AntColony::choose(StateId at, const TraceCascade &trace,
 // increments that edge's virtual visit count for the current iteration.
 // PERSISTENT also pulls the attractive channel toward a0; SCRATCH leaves the
 // learned channels untouched, and neither mode ever touches the repel channel.
-void AntColony::localUpdate(EdgeId e)
+void AntColony::localUpdate(EdgeId e, const TemporalResidualTuple * /*arrivalResiduals*/)
 {
     if (!localUpdateRule(cfg_.algorithm) || e >= rg_.numEdges())
         return;

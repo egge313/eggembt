@@ -42,7 +42,6 @@ TemporalMonitor::TemporalMonitor(const Net &net, const ReachabilityGraph &rg,
         r.kind = p.kind;
         r.formula = canonical.empty() ? p.formula : canonical;
         r.status = TemporalStatus::Pending;
-        r.antecedentApplicable = coverage_ && antecedentApplicable_.back() != 0;
         results_.push_back(std::move(r));
     }
 }
@@ -131,7 +130,6 @@ void TemporalMonitor::refreshCoverageResults()
     // Bounded distinct-residual record per property. A formula's residual
     // pool has its own cap (Temporal.cpp); this cap also bounds the persisted
     // set when many different residuals appear over a long campaign.
-    constexpr std::size_t kMaxReachedResiduals = 4096;
     for (std::size_t i = 0; i < results_.size(); ++i) {
         TemporalResult &r = results_[i];
         r.coverageRecorded = true;
@@ -141,9 +139,13 @@ void TemporalMonitor::refreshCoverageResults()
         std::set<std::string> ids;
         TemporalVacuityTracker vacuity(i < initials_.size() ? initials_[i] : TemporalResidual{});
         for (std::size_t k = 0; k < states.size(); ++k) {
-            const std::string id = states[k].stableId(net_);
-            if (ids.size() < kMaxReachedResiduals || ids.find(id) != ids.end())
-                ids.insert(id);
+            // DeepSeek V4.1 Flash (T24 C.a): an invalid formula has no
+            // residual; its placeholder is not a reached residual id.
+            if (states[k].valid()) {
+                const std::string id = states[k].stableId(net_);
+                if (ids.size() < kMaxCoverageResiduals || ids.find(id) != ids.end())
+                    ids.insert(id);
+            }
             if (k > 0)
                 vacuity.observe(states[k]);
         }

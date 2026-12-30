@@ -469,6 +469,20 @@ JsonValue temporalResultJson(const TemporalResult &r)
     o.set("formula", JsonValue::string(r.formula));
     o.set("status", JsonValue::string(toString(r.status)));
     o.set("step", JsonValue::number(static_cast<double>(r.step)));
+    // DeepSeek V4.1 Flash (T24 C.a): additive per-run residual coverage
+    // facts; omitted when the run did not record coverage so default output
+    // stays unchanged.
+    if (r.coverageRecorded) {
+        JsonValue reached = JsonValue::array();
+        for (const std::string &id : r.residualsReached)
+            reached.push(JsonValue::string(id));
+        o.set("residuals_reached", std::move(reached));
+        o.set("distinct_residuals",
+              JsonValue::number(static_cast<double>(r.residualsReached.size())));
+        o.set("vacuous", JsonValue::boolean(r.vacuous));
+        o.set("antecedent_applicable", JsonValue::boolean(r.antecedentApplicable));
+        o.set("antecedent_triggered", JsonValue::boolean(r.antecedentTriggered));
+    }
     return o;
 }
 
@@ -1639,6 +1653,10 @@ JsonValue campaignJson(const Net &net, const Session &session, const CampaignRep
     // non-default choice only, so default output stays byte-identical.
     if (cfg.ants.suffixKind != SuffixKind::Trace)
         o.set("suffix_kind", JsonValue::string(toString(cfg.ants.suffixKind)));
+    // DeepSeek V4.1 Flash (T24 C.a): emit the opt-in coverage switch only
+    // when it is on, so the default report stays byte-identical.
+    if (cfg.propertyCoverage)
+        o.set("property_coverage", JsonValue::boolean(true));
     // DeepSeek V4.1 Flash: the ants' deposit on an unexplored marking or an
     // uncovered edge (v0.2.3), always emitted so the report says how strongly
     // the campaign was pushed toward the unresolved coverage frontier.
@@ -1958,6 +1976,8 @@ JsonValue pheromoneJson(const Net &net, const Session &session)
     o.set("tabu_penalty", JsonValue::number(antsCfg.tabuPenalty));
     if (antsCfg.suffixKind != SuffixKind::Trace)
         o.set("suffix_kind", JsonValue::string(toString(antsCfg.suffixKind)));
+    if (antsCfg.propertyCoverage)
+        o.set("property_coverage", JsonValue::boolean(true));
     o.set("ant_temporal_monitor", JsonValue::boolean(antsCfg.temporalMonitor));
     o.set("iterations", JsonValue::number(static_cast<double>(ants.stats().iterations)));
     o.set("ant_walks", JsonValue::number(static_cast<double>(ants.stats().ants)));

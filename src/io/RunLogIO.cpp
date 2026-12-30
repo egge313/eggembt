@@ -194,6 +194,20 @@ std::string runLine(const PersistedRun &r, unsigned long long attempt,
             pobj.set("formula", JsonValue::string(p.formula));
             pobj.set("status", JsonValue::string(toString(p.status)));
             pobj.set("step", JsonValue::number(static_cast<double>(p.step)));
+            // DeepSeek V4.1 Flash (T24 C.a): optional per-run residual
+            // coverage facts travel as additive fields with the verdict;
+            // only stable residual ids are stored, never pool indices.
+            if (p.coverageRecorded) {
+                JsonValue reached = JsonValue::array();
+                for (const std::string &id : p.residualsReached)
+                    reached.push(JsonValue::string(id));
+                pobj.set("residuals_reached", std::move(reached));
+                pobj.set("distinct_residuals",
+                         JsonValue::number(static_cast<double>(p.residualsReached.size())));
+                pobj.set("vacuous", JsonValue::boolean(p.vacuous));
+                pobj.set("antecedent_applicable", JsonValue::boolean(p.antecedentApplicable));
+                pobj.set("antecedent_triggered", JsonValue::boolean(p.antecedentTriggered));
+            }
             properties.push(std::move(pobj));
         }
         o.set("properties", properties);
@@ -345,6 +359,33 @@ bool runFromJson(const JsonValue &o, PersistedRun &r, std::string *err)
             }
             if (const JsonValue *step = pv.find("step"))
                 rec.step = static_cast<std::uint32_t>(step->asNumber());
+            // DeepSeek V4.1 Flash (T24 C.a): an older log has none of these
+            // keys and reads as a run without recorded coverage. The stable
+            // id list is the marker; sort/unique keeps replay canonical.
+            if (const JsonValue *reached = pv.find("residuals_reached")) {
+                if (!reached->isArray()) {
+                    *err = "property \"residuals_reached\" is not an array";
+                    return false;
+                }
+                rec.coverageRecorded = true;
+                for (const JsonValue &id : reached->items()) {
+                    if (!id.isString()) {
+                        *err = "property \"residuals_reached\" holds a non-string";
+                        return false;
+                    }
+                    rec.residualsReached.push_back(id.asString());
+                }
+                std::sort(rec.residualsReached.begin(), rec.residualsReached.end());
+                rec.residualsReached.erase(
+                    std::unique(rec.residualsReached.begin(), rec.residualsReached.end()),
+                    rec.residualsReached.end());
+                if (const JsonValue *v = pv.find("vacuous"))
+                    rec.vacuous = v->asBool(rec.vacuous);
+                if (const JsonValue *v = pv.find("antecedent_applicable"))
+                    rec.antecedentApplicable = v->asBool(rec.antecedentApplicable);
+                if (const JsonValue *v = pv.find("antecedent_triggered"))
+                    rec.antecedentTriggered = v->asBool(rec.antecedentTriggered);
+            }
             r.temporal.push_back(std::move(rec));
         }
     }

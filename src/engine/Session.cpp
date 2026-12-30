@@ -72,6 +72,11 @@ SessionConfig normalized(SessionConfig c, const Net &net)
     c.suggester.tieBreakSeed = c.selectionSeed;  // GLM-5.3-Flash
     c.suggester.huntRare = c.huntRare;  // DeepSeek V4.1 Flash: the rare hunt
     c.ants.targets = c.targets;
+    // DeepSeek V4.1 Flash (T24 C.a): either spelling in the API enables the
+    // shared coverage switch; the monitor and the colony read the resolved
+    // copy.
+    c.propertyCoverage = c.propertyCoverage || c.ants.propertyCoverage;
+    c.ants.propertyCoverage = c.propertyCoverage;
     // GLM-5.3-Flash: the carry-over factor of the restored pheromones
     // (doku section 16), kept in 0..100 for direct API users.
     c.restoredPheromonePercent = std::clamp(c.restoredPheromonePercent, 0u, 100u);
@@ -104,7 +109,7 @@ Session::Session(const Net &net, SessionConfig config)
     : net_(net),
       cfg_(normalized(std::move(config), net)),  // DeepSeek V4.1 Flash: the net's strategy
       rg_(net_, cfg_.graph),
-      temporal_(net_, rg_),
+      temporal_(net_, rg_, cfg_.propertyCoverage),
       db_(rg_, cfg_.coverage),
       tracker_(rg_, &db_, cfg_.tracker),
       suggester_(rg_, db_, cfg_.suggester),

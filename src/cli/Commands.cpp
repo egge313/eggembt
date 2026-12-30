@@ -837,6 +837,8 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             << "    --no-ant-monitor      let the ants ignore temporal properties\n"
             << "                          (default: each ant carries the property\n"
             << "                          residuals and deposits definite predictions)\n"
+            << "    --property-coverage   record per-property residual coverage on real\n"
+            << "                          runs (default off)\n"
             << "    --ant-seed N          seed of the ants' random choices\n"
             << "    --ant-algorithm A     classic | mmas | pacs | gacs | scratch |\n"
             << "                          persistent | tabu: the colony's rule; mmas\n"
@@ -1018,7 +1020,7 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             << "              [--coverage-elements]\n"
             << "              [--transitions] [--dump-pheromone FILE] [--tsuffix N]\n"
             << "              [--ptail N] [--suffix-kind K] [--ant-algorithm A]\n"
-            << "              [--mmas-tau-min-ratio R]\n"
+            << "              [--mmas-tau-min-ratio R] [--property-coverage]\n"
             << "              [--edge-channel-saturation-detection T...]\n\n"
             << "Replays the run log into the model and shows the coverage reached, what is still uncovered,\n"
             << "the error markings with their budgets, the crash kinds, and the findings of the recorded\n"
@@ -1064,6 +1066,8 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             << "                         give the campaign's --ptail (default 3)\n"
             << "  --suffix-kind K        rebuild property pairs (property) instead of trace\n"
             << "                         pairs (trace, default); give the campaign's choice\n"
+            << "  --property-coverage    rebuild the colony with the campaign's opt-in\n"
+            << "                         per-property residual coverage (default off)\n"
             << "  --ant-algorithm A      rebuild the edge channels with classic (default),\n"
             << "                         mmas, pacs, gacs, scratch, persistent or tabu; give\n"
             << "                         the campaign's rule\n"
@@ -1912,7 +1916,8 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
     // DeepSeek V4.1 Flash: the inspection views (doku section 21).
     // `--transitions` shows the file log's timings without MariaDB (v0.1.5
     // item 1, the file-log statistics suggestion).
-    spec.flags.insert({"runs", "trace-to-error", "coverage-elements", "transitions"});
+    spec.flags.insert({"runs", "trace-to-error", "coverage-elements", "transitions",
+                       "property-coverage"});  // DeepSeek V4.1 Flash (T24 C.a)
     spec.valued.insert({"log", "campaign-log", "json", "trace", "dot", "net-dot", "net-coverage",
                         "dump-pheromone", "tsuffix", "suffix-kind", "ant-algorithm",
                         "mmas-tau-min-ratio", "attempt", "since", "until"});
@@ -1944,6 +1949,8 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
             if (args.given(option))
                 return usageError(con, std::string("--") + option + " needs --log", "report");
         }
+        if (args.has("property-coverage"))
+            return usageError(con, "--property-coverage needs --log", "report");
     }
     if ((args.given("since") || args.given("until")) && !args.has("transitions"))
         return usageError(con, "--since and --until need --transitions", "report");
@@ -2080,6 +2087,10 @@ int cmdReport(const std::vector<std::string> &argv, std::ostream &out, std::ostr
     cfg.ants.algorithm = antAlgorithm;
     cfg.ants.mmasTauMinRatio = mmasTauMinRatio;
     cfg.ants.saturationWatch = saturationWatch;
+    // DeepSeek V4.1 Flash (T24 C.a): report adopts recorded per-run coverage
+    // from the log regardless; the switch rebuilds the colony's opt-in
+    // configuration (and its pheromone-dump echo) on replay.
+    cfg.propertyCoverage = args.has("property-coverage");
     Session session(*net, cfg);
     // DeepSeek V4.1 Flash: the report's static findings (v0.2.9, TODO.md item
     // 9) need the whole graph. Expanding it before the replay also makes the
@@ -2789,6 +2800,7 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
                        "require-complete", "strict",
                        "flat-catastrophe", "sync-events", "coverage-elements",
                        "evaporate-between-runs", "evaporate-restored-pheromones", "hunt-rare",
+                       "property-coverage",
                        "merge-good-only", "merge-bad-only"});  // DeepSeek V4.1 Flash
     // DeepSeek V4.1 Flash (T2): one option, one or more transition ids.
     spec.multiValued.insert("edge-channel-saturation-detection");
@@ -3040,6 +3052,9 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
     // DeepSeek V4.1 Flash (T19, v0.3.8): ants as temporal predictors; the
     // flag is the ants-without-monitor control of the first experiment.
     cfg.ants.temporalMonitor = !args.has("no-ant-monitor");
+    // DeepSeek V4.1 Flash (T20 lane C / T24 C.a): record per-run residual
+    // coverage when asked; normalized() also copies it to the colony.
+    cfg.propertyCoverage = args.has("property-coverage");
     // DeepSeek V4.1 Flash (T4, v0.3.3): a marking cap counts fresh markings,
     // not graph size (--max-states).
     cfg.maxMarkings = static_cast<std::size_t>(maxMarkings);

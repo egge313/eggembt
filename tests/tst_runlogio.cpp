@@ -850,8 +850,16 @@ struct TstRunLogIO {
                 T_COMPARE(back.temporal[1].status, TemporalStatus::Unfinished);
                 T_COMPARE(back.temporal[2].kind, TemporalKind::Forbid);
                 T_COMPARE(back.temporal[2].status, TemporalStatus::Satisfied);
+                // A log from before coverage fields records no coverage.
+                for (const TemporalResult &p : back.temporal) {
+                    T_VERIFY(!p.coverageRecorded);
+                    T_VERIFY(p.residualsReached.empty());
+                    T_VERIFY(!p.antecedentApplicable);
+                    T_VERIFY(!p.antecedentTriggered);
+                }
             }
         }
+        T_VERIFY(readFileText(path).find("residuals_reached") == std::string::npos);
 
         // The campaign log names the violation as a failure and carries the
         // same per-property verdicts in every run entry.
@@ -916,6 +924,183 @@ struct TstRunLogIO {
         const RunLogReadResult badStatus = readRunLog(dir.filePath("badstatus.jsonl"));
         T_VERIFY(!badStatus.ok);
         T_VERIFY(minitest::contains(badStatus.error, "unknown property \"status\""));
+    }
+
+    // DeepSeek V4.1 Flash (T24 C.a): optional per-run residual coverage
+    // fields survive the run log and campaign log; legacy entries without
+    // them stay unrecorded, and malformed id arrays are refused.
+    void temporalCoverageRoundTrip()
+    {
+        TempDir dir;
+        const std::string path = dir.filePath("temporal-coverage.jsonl");
+        PersistedRun run = sampleRun("coverage", RunOutcome::PropertyViolated);
+        run.detail = "temporal property 'never' violated: G NOT q";
+        TemporalResult covered;
+        covered.name = "never";
+        covered.kind = TemporalKind::Require;
+        covered.formula = "G NOT q";
+        covered.status = TemporalStatus::Violated;
+        covered.step = 1;
+        covered.coverageRecorded = true;
+        covered.residualsReached = {"r1:a", "r1:z"};
+        covered.vacuous = false;
+        covered.antecedentApplicable = true;
+        covered.antecedentTriggered = true;
+        TemporalResult legacy;
+        legacy.name = "goal";
+        legacy.kind = TemporalKind::Seek;
+        legacy.formula = "F q";
+        legacy.status = TemporalStatus::Unfinished;
+        legacy.step = 1;
+        run.temporal = {covered, legacy};
+
+        RunLogWriter w;
+        std::string err;
+        T_VERIFY2(w.open(path, "0123456789abcdef", &err), minitest::cstr(err));
+        T_VERIFY2(w.append(run, &err), minitest::cstr(err));
+        w.close();
+
+        const RunLogReadResult r = readRunLog(path);
+        T_VERIFY2(r.ok, minitest::cstr(r.error));
+        T_COMPARE(r.contents.runs.size(), std::size_t(1));
+        if (r.contents.runs.size() == 1) {
+            const PersistedRun &back = r.contents.runs[0];
+            T_COMPARE(back.temporal.size(), std::size_t(2));
+            if (back.temporal.size() == 2) {
+                T_VERIFY(back.temporal[0].coverageRecorded);
+                T_COMPARE(back.temporal[0].residualsReached.size(), std::size_t(2));
+                T_COMPARE(back.temporal[0].residualsReached[0], std::string("r1:a"));
+                T_COMPARE(back.temporal[0].residualsReached[1], std::string("r1:z"));
+                T_VERIFY(!back.temporal[0].vacuous);
+                T_VERIFY(back.temporal[0].antecedentApplicable);
+                T_VERIFY(back.temporal[0].antecedentTriggered);
+                T_VERIFY(!back.temporal[1].coverageRecorded);
+                T_VERIFY(back.temporal[1].residualsReached.empty());
+                T_VERIFY(back.temporal[1].vacuous);
+                T_VERIFY(!back.temporal[1].antecedentApplicable);
+                T_VERIFY(!back.temporal[1].antecedentTriggered);
+            }
+        }
+
+        // The on-disk shape is additive: the covered property has all five
+        // fields, the unrecorded one has none of them.
+        const std::string text = readFileText(path);
+        std::istringstream lines(text);
+        std::string line;
+        std::getline(lines, line);  // header
+        std::getline(lines, line);  // session
+        std::getline(lines, line);  // run
+        JsonValue entry;
+        std::string parseError;
+        T_VERIFY2(JsonValue::parse(line, entry, &parseError), minitest::cstr(parseError));
+        const JsonValue *properties = entry.find("properties");
+        T_VERIFY(properties && properties->isArray());
+        if (properties && properties->isArray())
+            T_COMPARE(properties->items().size(), std::size_t(2));
+        if (properties && properties->items().size() == 2) {
+            const JsonValue &first = properties->items()[0];
+            const JsonValue *reached = first.find("residuals_reached");
+            T_VERIFY(reached && reached->isArray());
+            if (reached && reached->isArray()) {
+                T_COMPARE(reached->items().size(), std::size_t(2));
+                T_COMPARE(reached->items()[0].asString(), std::string("r1:a"));
+                T_COMPARE(reached->items()[1].asString(), std::string("r1:z"));
+            }
+            T_COMPARE(first.find("distinct_residuals")->asNumber(), 2.0);
+            T_VERIFY(!first.find("vacuous")->asBool());
+            T_VERIFY(first.find("antecedent_applicable")->asBool());
+            T_VERIFY(first.find("antecedent_triggered")->asBool());
+            const JsonValue &second = properties->items()[1];
+            T_VERIFY(second.find("residuals_reached") == nullptr);
+            T_VERIFY(second.find("distinct_residuals") == nullptr);
+            T_VERIFY(second.find("vacuous") == nullptr);
+            T_VERIFY(second.find("antecedent_applicable") == nullptr);
+            T_VERIFY(second.find("antecedent_triggered") == nullptr);
+        }
+
+        // The reader canonicalizes an unordered/duplicated id list from a
+        // hand-written or future log.
+        dir.append("temporal-coverage-legacy.jsonl",
+                   "{\"type\":\"header\",\"format\":\"eggembt-runlog\",\"version\":1,"
+                   "\"graph\":\"g\"}\n"
+                   "{\"type\":\"run\",\"initial\":\"s\",\"steps\":[],\"outcome\":\"completed\","
+                   "\"properties\":[{\"name\":\"p\",\"kind\":\"require\",\"formula\":\"p\","
+                   "\"status\":\"satisfied\",\"step\":0,"
+                   "\"residuals_reached\":[\"r1:b\",\"r1:a\",\"r1:b\"],"
+                   "\"distinct_residuals\":3,\"vacuous\":false,"
+                   "\"antecedent_applicable\":false,\"antecedent_triggered\":true}]}\n");
+        const RunLogReadResult unsorted = readRunLog(dir.filePath("temporal-coverage-legacy.jsonl"));
+        T_VERIFY2(unsorted.ok, minitest::cstr(unsorted.error));
+        T_COMPARE(unsorted.contents.runs.size(), std::size_t(1));
+        if (unsorted.contents.runs.size() == 1
+            && unsorted.contents.runs[0].temporal.size() == 1) {
+            const TemporalResult &back = unsorted.contents.runs[0].temporal[0];
+            T_VERIFY(back.coverageRecorded);
+            T_COMPARE(back.residualsReached.size(), std::size_t(2));
+            T_COMPARE(back.residualsReached[0], std::string("r1:a"));
+            T_COMPARE(back.residualsReached[1], std::string("r1:b"));
+            T_VERIFY(!back.vacuous);
+            T_VERIFY(!back.antecedentApplicable);
+            T_VERIFY(back.antecedentTriggered);
+        }
+
+        // Malformed coverage ids are load errors, never silently dropped.
+        dir.append("temporal-coverage-bad-array.jsonl",
+                   "{\"type\":\"header\",\"format\":\"eggembt-runlog\",\"version\":1,"
+                   "\"graph\":\"g\"}\n"
+                   "{\"type\":\"run\",\"initial\":\"s\",\"steps\":[],\"outcome\":\"completed\","
+                   "\"properties\":[{\"name\":\"p\",\"kind\":\"require\",\"formula\":\"p\","
+                   "\"status\":\"satisfied\",\"residuals_reached\":\"r1:a\"}]}\n");
+        const RunLogReadResult badArray =
+            readRunLog(dir.filePath("temporal-coverage-bad-array.jsonl"));
+        T_VERIFY(!badArray.ok);
+        T_VERIFY(minitest::contains(badArray.error, "residuals_reached"));
+        dir.append("temporal-coverage-bad-id.jsonl",
+                   "{\"type\":\"header\",\"format\":\"eggembt-runlog\",\"version\":1,"
+                   "\"graph\":\"g\"}\n"
+                   "{\"type\":\"run\",\"initial\":\"s\",\"steps\":[],\"outcome\":\"completed\","
+                   "\"properties\":[{\"name\":\"p\",\"kind\":\"require\",\"formula\":\"p\","
+                   "\"status\":\"satisfied\",\"residuals_reached\":[42]}]}\n");
+        const RunLogReadResult badId =
+            readRunLog(dir.filePath("temporal-coverage-bad-id.jsonl"));
+        T_VERIFY(!badId.ok);
+        T_VERIFY(minitest::contains(badId.error, "residuals_reached"));
+
+        // The campaign log carries the same additive fields per run.
+        const std::string diary = dir.filePath("temporal-coverage-campaign.jsonl");
+        Net net;
+        net.name = "n";
+        CampaignLog log;
+        T_VERIFY2(log.open(diary, net, "eggembt run n", {}, &err), minitest::cstr(err));
+        RunReport report;
+        report.outcome = RunOutcome::PropertyViolated;
+        report.detail = run.detail;
+        report.temporal = run.temporal;
+        T_VERIFY2(log.appendRun(report, &err), minitest::cstr(err));
+        log.close();
+
+        const std::vector<JsonValue> campaignLines = readCampaignLog(diary);
+        T_COMPARE(campaignLines.size(), std::size_t(2));
+        if (campaignLines.size() == 2) {
+            const JsonValue *props = campaignLines[1].find("properties");
+            T_VERIFY(props && props->isArray());
+            if (props && props->isArray())
+                T_COMPARE(props->items().size(), std::size_t(2));
+            if (props && props->items().size() == 2) {
+                const JsonValue *reached = props->items()[0].find("residuals_reached");
+                T_VERIFY(reached && reached->isArray());
+                if (reached && reached->isArray()) {
+                    T_COMPARE(reached->items().size(), std::size_t(2));
+                    T_COMPARE(reached->items()[0].asString(), std::string("r1:a"));
+                    T_COMPARE(reached->items()[1].asString(), std::string("r1:z"));
+                }
+                T_COMPARE(props->items()[0].find("distinct_residuals")->asNumber(), 2.0);
+                T_VERIFY(!props->items()[0].find("vacuous")->asBool());
+                T_VERIFY(props->items()[0].find("antecedent_triggered")->asBool());
+                T_VERIFY(props->items()[1].find("residuals_reached") == nullptr);
+                T_VERIFY(props->items()[1].find("vacuous") == nullptr);
+            }
+        }
     }
 
     void rejectsGarbageAndUnknownOutcome()
@@ -1368,6 +1553,7 @@ int main()
     T_RUN(TstRunLogIO, toleratesTruncatedLastLine);
     T_RUN(TstRunLogIO, damagedLineInTheMiddleIsAnError);
     T_RUN(TstRunLogIO, temporalPropertiesRoundTrip);  // DeepSeek V4.1 Flash
+    T_RUN(TstRunLogIO, temporalCoverageRoundTrip);  // DeepSeek V4.1 Flash (T24 C.a)
     T_RUN(TstRunLogIO, rejectsGarbageAndUnknownOutcome);
     T_RUN(TstRunLogIO, mariaDbUrlParsing);  // DeepSeek V4.1 Flash
     T_RUN(TstRunLogIO, redactsDatabasePasswords);  // DeepSeek V4.1 Flash

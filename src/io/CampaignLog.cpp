@@ -243,6 +243,19 @@ bool CampaignLog::appendRun(const RunReport &run, std::string *error)
         po.set("formula", JsonValue::string(p.formula));
         po.set("status", JsonValue::string(toString(p.status)));
         po.set("step", JsonValue::number(static_cast<double>(p.step)));
+        // DeepSeek V4.1 Flash (T24 C.a): additive per-run residual coverage
+        // facts, present only when the run recorded coverage.
+        if (p.coverageRecorded) {
+            JsonValue reached = JsonValue::array();
+            for (const std::string &id : p.residualsReached)
+                reached.push(JsonValue::string(id));
+            po.set("residuals_reached", std::move(reached));
+            po.set("distinct_residuals",
+                   JsonValue::number(static_cast<double>(p.residualsReached.size())));
+            po.set("vacuous", JsonValue::boolean(p.vacuous));
+            po.set("antecedent_applicable", JsonValue::boolean(p.antecedentApplicable));
+            po.set("antecedent_triggered", JsonValue::boolean(p.antecedentTriggered));
+        }
         properties.push(std::move(po));
     }
     entry.set("properties", std::move(properties));

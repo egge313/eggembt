@@ -11,6 +11,7 @@
 #include "model/NetBuilder.h"
 #include "model/Temporal.h"
 
+#include <algorithm>
 #include <chrono>
 #include <string>
 #include <vector>
@@ -203,6 +204,32 @@ TemporalResidual makeCappedResidual(const Net &net)
         residual.observe(val({1, 0}));
     T_VERIFY(residual.capped());
     return residual;
+}
+
+std::vector<std::string> sortedUniqueIds(std::vector<std::string> ids)
+{
+    std::sort(ids.begin(), ids.end());
+    ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+    return ids;
+}
+
+// DeepSeek V4.1 Flash (T24 C.a): the stable residual ids a run reaches when
+// it starts from the initial residual and observes the given valuations in
+// order (the monitor also keeps the initial residual itself).
+std::vector<std::string> residualIdsFor(const Net &net, const std::string &text,
+                                        const std::vector<TemporalValuation> &observations)
+{
+    std::vector<std::string> ids;
+    TemporalResidual residual = makeResidual(net, text);
+    if (residual.valid())
+        ids.push_back(residual.stableId(net));
+    for (const TemporalValuation &observation : observations) {
+        if (residual.valid())
+            residual.observe(observation);
+        if (residual.valid())
+            ids.push_back(residual.stableId(net));
+    }
+    return sortedUniqueIds(ids);
 }
 
 }  // namespace
@@ -846,6 +873,423 @@ struct TstTemporal {
         }
     }
 
+    // DeepSeek V4.1 Flash (T24 C.a): the monitor's property-coverage core
+    // records reached residuals, vacuity and response antecedents on real
+    // beliefs while leaving the default monitor output untouched.
+    void monitorCoverageRecordsResidualsAndVacuity()
+    {
+        const Net net = monitorNet({
+            {"find-q", TemporalKind::Seek, "F q"},
+            {"never-q", TemporalKind::Require, "G NOT q"},
+            {"respond", TemporalKind::Require, "G (p IMPLIES F q)"},
+            {"plain", TemporalKind::Require, "p"},
+        });
+        ReachabilityGraph rg(net);
+        const StateId s0 = rg.addInitial(0);
+        rg.expand(s0);
+        const auto goEdge = rg.findEdge(s0, *net.findTransition("go"));
+        T_VERIFY(goEdge.has_value());
+        const StateId s1 = rg.edge(*goEdge).target;
+        const TemporalValuation atP = val({1, 0});
+        const TemporalValuation atQ = val({0, 1});
+
+        TemporalMonitor monitor(net, rg, true);
+        T_VERIFY(monitor.propertyCoverage());
+        T_COMPARE(monitor.results().size(), std::size_t(4));
+        for (const TemporalResult &r : monitor.results()) {
+            T_VERIFY(!r.coverageRecorded);
+            T_VERIFY(r.residualsReached.empty());
+            T_VERIFY(r.vacuous);
+            T_VERIFY(!r.antecedentApplicable);
+            T_VERIFY(!r.antecedentTriggered);
+        }
+        // Coverage off stays at the historical defaults, including for a
+        // response-shaped property.
+        TemporalMonitor off(net, rg);
+        T_VERIFY(!off.propertyCoverage());
+        off.beginRun({s0});
+        for (const TemporalResult &r : off.results()) {
+            T_VERIFY(!r.coverageRecorded);
+            T_VERIFY(r.residualsReached.empty());
+            T_VERIFY(r.vacuous);
+            T_VERIFY(!r.antecedentApplicable);
+            T_VERIFY(!r.antecedentTriggered);
+        }
+
+        monitor.beginRun({s0});
+        {
+            const std::vector<TemporalResult> &rows = monitor.results();
+            T_COMPARE(rows[0].residualsReached,
+                      residualIdsFor(net, "F q", {atP}));
+            T_VERIFY(rows[0].coverageRecorded);
+            T_VERIFY(rows[0].vacuous);
+            T_VERIFY(!rows[0].antecedentApplicable);
+            T_VERIFY(!rows[0].antecedentTriggered);
+
+            T_COMPARE(rows[1].residualsReached,
+                      residualIdsFor(net, "G NOT q", {atP}));
+            T_VERIFY(rows[1].vacuous);
+            T_VERIFY(!rows[1].antecedentApplicable);
+
+            T_COMPARE(rows[2].residualsReached,
+                      residualIdsFor(net, "G (p IMPLIES F q)", {atP}));
+            T_VERIFY(rows[2].residualsReached.size() >= 2);
+            T_VERIFY(!rows[2].vacuous);
+            T_VERIFY(rows[2].antecedentApplicable);
+            T_VERIFY(rows[2].antecedentTriggered);
+
+            T_COMPARE(rows[3].residualsReached, residualIdsFor(net, "p", {atP}));
+            T_VERIFY(!rows[3].vacuous);
+            T_VERIFY(!rows[3].antecedentApplicable);
+            T_VERIFY(!rows[3].antecedentTriggered);
+        }
+
+        // The coverage-on monitor must give the same verdicts as coverage-off.
+        TemporalMonitor::Update onUpdate = monitor.check(false);
+        TemporalMonitor::Update offUpdate = off.check(false);
+        T_COMPARE(onUpdate.results.size(), offUpdate.results.size());
+        T_COMPARE(onUpdate.violated, offUpdate.violated);
+        T_COMPARE(onUpdate.satisfied, offUpdate.satisfied);
+        for (std::size_t i = 0; i < onUpdate.results.size() && i < offUpdate.results.size(); ++i) {
+            T_COMPARE(onUpdate.results[i].status, offUpdate.results[i].status);
+            T_COMPARE(onUpdate.results[i].step, offUpdate.results[i].step);
+            T_COMPARE(onUpdate.results[i].name, offUpdate.results[i].name);
+            T_COMPARE(onUpdate.results[i].formula, offUpdate.results[i].formula);
+        }
+        T_COMPARE(onUpdate.results[3].status, TemporalStatus::Satisfied);
+
+        RunStep step;
+        step.edge = *goEdge;
+        step.target = s1;
+        monitor.observe({step}, {s1});
+        off.observe({step}, {s1});
+        onUpdate = monitor.check(false);
+        offUpdate = off.check(false);
+        T_COMPARE(onUpdate.violated, offUpdate.violated);
+        T_COMPARE(onUpdate.satisfied, offUpdate.satisfied);
+        for (std::size_t i = 0; i < onUpdate.results.size() && i < offUpdate.results.size(); ++i) {
+            T_COMPARE(onUpdate.results[i].status, offUpdate.results[i].status);
+            T_COMPARE(onUpdate.results[i].step, offUpdate.results[i].step);
+        }
+        {
+            const std::vector<TemporalResult> &rows = monitor.results();
+            T_COMPARE(rows[0].residualsReached,
+                      residualIdsFor(net, "F q", {atP, atQ}));
+            T_VERIFY(!rows[0].vacuous);
+            T_COMPARE(rows[1].residualsReached,
+                      residualIdsFor(net, "G NOT q", {atP, atQ}));
+            T_VERIFY(!rows[1].vacuous);
+            T_COMPARE(rows[2].residualsReached,
+                      residualIdsFor(net, "G (p IMPLIES F q)", {atP, atQ}));
+            T_VERIFY(!rows[2].vacuous);
+            T_VERIFY(rows[2].antecedentTriggered);
+            T_COMPARE(rows[3].residualsReached,
+                      residualIdsFor(net, "p", {atP, atQ}));
+            T_VERIFY(!rows[3].vacuous);
+        }
+        // The response residual leaves its initial state at p and returns to
+        // it at q; the vacuity tracker latches non-vacuous.
+        {
+            TemporalResidual initial = makeResidual(net, "G (p IMPLIES F q)");
+            TemporalResidual afterP = initial;
+            afterP.observe(atP);
+            T_VERIFY(!(afterP == initial));
+            TemporalResidual afterQ = afterP;
+            afterQ.observe(atQ);
+            T_VERIFY(afterQ == initial);
+        }
+
+        // A new run resets the reached set and the vacuity latch.
+        monitor.beginRun({s0});
+        const std::vector<TemporalResult> &fresh = monitor.results();
+        T_COMPARE(fresh[0].residualsReached, residualIdsFor(net, "F q", {atP}));
+        T_VERIFY(fresh[0].vacuous);
+        T_COMPARE(fresh[1].residualsReached,
+                  residualIdsFor(net, "G NOT q", {atP}));
+        T_VERIFY(fresh[1].vacuous);
+    }
+
+    void monitorCoverageAntecedentNeedsDefiniteTrue()
+    {
+        const Net net = monitorNet({
+            {"resp-implies", TemporalKind::Require, "G (p IMPLIES F q)"},
+            {"resp-or", TemporalKind::Require, "G (NOT p OR F q)"},
+            {"safety", TemporalKind::Require, "G NOT q"},
+        });
+        ReachabilityGraph rg(net);
+        const StateId s0 = rg.addInitial(0);
+        rg.expand(s0);
+        const auto goEdge = rg.findEdge(s0, *net.findTransition("go"));
+        T_VERIFY(goEdge.has_value());
+        const StateId s1 = rg.edge(*goEdge).target;
+        const TemporalValuation amb = range({0, 0}, {1, 1});
+        const TemporalValuation atP = val({1, 0});
+        const TemporalValuation atQ = val({0, 1});
+
+        TemporalMonitor monitor(net, rg, true);
+        monitor.beginRun({s0, s1});
+        {
+            const std::vector<TemporalResult> &rows = monitor.results();
+            T_VERIFY(rows[0].coverageRecorded);
+            T_VERIFY(rows[0].antecedentApplicable);
+            T_VERIFY(!rows[0].antecedentTriggered);  // p is Unknown, never True
+            T_VERIFY(rows[1].antecedentApplicable);
+            T_VERIFY(!rows[1].antecedentTriggered);
+            T_VERIFY(!rows[2].antecedentApplicable);
+            T_VERIFY(!rows[2].antecedentTriggered);
+            T_COMPARE(rows[0].residualsReached,
+                      residualIdsFor(net, "G (p IMPLIES F q)", {amb}));
+            T_COMPARE(rows[1].residualsReached,
+                      residualIdsFor(net, "G (NOT p OR F q)", {amb}));
+        }
+        // Same-step refinement replaces the last trace position and evaluates
+        // the antecedent on the refined valuation: now p is definitely True.
+        monitor.observe({}, {s0});
+        {
+            const std::vector<TemporalResult> &rows = monitor.results();
+            T_VERIFY(rows[0].antecedentTriggered);
+            T_VERIFY(rows[1].antecedentTriggered);
+            T_VERIFY(!rows[0].vacuous);
+            // The refined position replaces the ambiguous last residual.
+            T_COMPARE(rows[0].residualsReached,
+                      residualIdsFor(net, "G (p IMPLIES F q)", {atP}));
+            T_COMPARE(rows[1].residualsReached,
+                      residualIdsFor(net, "G (NOT p OR F q)", {atP}));
+        }
+
+        // At the q marking p is definitely false: applicable, not triggered,
+        // and the residual does not move, so the run is vacuous so far.
+        monitor.beginRun({s1});
+        {
+            const std::vector<TemporalResult> &rows = monitor.results();
+            T_VERIFY(rows[0].antecedentApplicable);
+            T_VERIFY(!rows[0].antecedentTriggered);
+            T_VERIFY(rows[0].vacuous);
+            T_COMPARE(rows[0].residualsReached,
+                      residualIdsFor(net, "G (p IMPLIES F q)", {atQ}));
+        }
+        RunStep step;
+        step.edge = *goEdge;
+        step.target = s0;
+        monitor.observe({step}, {s0});
+        {
+            const std::vector<TemporalResult> &rows = monitor.results();
+            T_VERIFY(rows[0].antecedentTriggered);
+            T_VERIFY(rows[1].antecedentTriggered);
+            T_VERIFY(!rows[0].vacuous);
+            T_VERIFY(!rows[2].antecedentApplicable);
+            T_VERIFY(!rows[2].antecedentTriggered);
+        }
+    }
+
+    void monitorCoverageRefinesLastPositionAndHandlesInvalid()
+    {
+        const Net net = monitorNet({
+            {"need-q", TemporalKind::Require, "q"},
+            {"never-q", TemporalKind::Require, "G NOT q"},
+        });
+        ReachabilityGraph rg(net);
+        const StateId s0 = rg.addInitial(0);
+        rg.expand(s0);
+        const auto goEdge = rg.findEdge(s0, *net.findTransition("go"));
+        T_VERIFY(goEdge.has_value());
+        const StateId s1 = rg.edge(*goEdge).target;
+        const TemporalValuation amb = range({0, 0}, {1, 1});
+        const TemporalValuation atP = val({1, 0});
+        const TemporalValuation atQ = val({0, 1});
+
+        TemporalMonitor monitor(net, rg, true);
+        monitor.beginRun({s0, s1});
+        // Refine the initial step's belief at the same step count: the last
+        // residual must be recomputed from the initial residual, not from the
+        // transient ambiguous residual.
+        monitor.observe({}, {s0});
+        TemporalResidual exactQ = makeResidual(net, "q");
+        exactQ.observe(atP);
+        T_COMPARE(exactQ.constantTruth(), TemporalTruth::False);
+        TemporalResidual ambQ = makeResidual(net, "q");
+        ambQ.observe(amb);
+        T_COMPARE(ambQ.constantTruth(), TemporalTruth::Unknown);
+        {
+            const std::vector<TemporalResult> &rows = monitor.results();
+            // The refinement replaces the ambiguous last position: only the
+            // initial residual and the recomputed definite one were reached.
+            T_COMPARE(rows[0].residualsReached,
+                      residualIdsFor(net, "q", {atP}));
+            T_VERIFY(!rows[0].vacuous);
+        }
+        // The refined trace is definite: q is absent, so Require q violates.
+        TemporalMonitor::Update update = monitor.check(false);
+        T_VERIFY(update.violated);
+        T_COMPARE(update.violatedName, std::string("need-q"));
+        T_VERIFY(update.results[0].status == TemporalStatus::Violated);
+
+        // A new step progresses from the recomputed residual: G NOT q at q=0
+        // stays initial, then at q=1 becomes FALSE. A stale UNKNOWN residual
+        // could not recover to FALSE.
+        RunStep step;
+        step.edge = *goEdge;
+        step.target = s1;
+        monitor.observe({step}, {s1});
+        TemporalResidual falseResidual = makeResidual(net, "G NOT q");
+        falseResidual.observe(atQ);
+        T_VERIFY(falseResidual.constantTruth() == TemporalTruth::False);
+        const std::vector<TemporalResult> &rows = monitor.results();
+        const std::string falseId = falseResidual.stableId(net);
+        T_VERIFY(std::find(rows[1].residualsReached.begin(),
+                           rows[1].residualsReached.end(), falseId)
+                 != rows[1].residualsReached.end());
+        {
+            // The final trace is [atP, atQ]: G NOT q stays initial at s0
+            // (where q is absent) and becomes FALSE at q.
+            T_COMPARE(rows[1].residualsReached,
+                      residualIdsFor(net, "G NOT q", {atP, atQ}));
+        }
+
+        // An unparsable formula has no residual: the run is still marked as
+        // coverage-recorded with no reached ids and the vacuous default.
+        Net bad = monitorNet({{"bad", TemporalKind::Require, "q AND"}});
+        ReachabilityGraph badRg(bad);
+        const StateId bs = badRg.addInitial(0);
+        TemporalMonitor badMonitor(bad, badRg, true);
+        badMonitor.beginRun({bs});
+        const std::vector<TemporalResult> &badRows = badMonitor.results();
+        T_COMPARE(badRows.size(), std::size_t(1));
+        T_VERIFY(badRows[0].coverageRecorded);
+        T_VERIFY(badRows[0].residualsReached.empty());
+        T_VERIFY(badRows[0].vacuous);
+        T_VERIFY(!badRows[0].antecedentApplicable);
+        T_VERIFY(!badRows[0].antecedentTriggered);
+    }
+
+    // DeepSeek V4.1 Flash (T24 C.a): a real run records per-property residual
+    // coverage only with --property-coverage; the recorded facts travel with
+    // the persisted run and replay/adopt keeps them unchanged.
+    void sessionCoverageRecordsRealRunsAndRestoreAdopts()
+    {
+        const Net net = goNet({
+            {"find-q", TemporalKind::Seek, "F q"},
+            {"respond", TemporalKind::Require, "G (p IMPLIES F q)"},
+            {"never-q", TemporalKind::Require, "G NOT q"},
+        });
+        const TemporalValuation atP = val({1, 0});
+        const TemporalValuation atQ = val({0, 1});
+        const std::vector<std::string> expectedSeek = residualIdsFor(net, "F q", {atP, atQ});
+        const std::vector<std::string> expectedRespond =
+            residualIdsFor(net, "G (p IMPLIES F q)", {atP, atQ});
+        const std::vector<std::string> expectedNever =
+            residualIdsFor(net, "G NOT q", {atP, atQ});
+
+        {   // Default off: no run records coverage fields.
+            SessionConfig cfg = temporalConfig();
+            std::vector<PersistedRun> saved;
+            cfg.runSink = [&saved](const PersistedRun &r) { saved.push_back(r); };
+            Session session(net, cfg);
+            FakeSut sut(net);
+            const RunReport rep = session.runOnce(sut);
+            T_COMPARE(rep.temporal.size(), std::size_t(3));
+            for (const TemporalResult &r : rep.temporal) {
+                T_VERIFY(!r.coverageRecorded);
+                T_VERIFY(r.residualsReached.empty());
+                T_VERIFY(r.vacuous);
+                T_VERIFY(!r.antecedentApplicable);
+                T_VERIFY(!r.antecedentTriggered);
+            }
+            T_COMPARE(saved.size(), std::size_t(1));
+            if (saved.size() == 1)
+                for (const TemporalResult &r : saved[0].temporal)
+                    T_VERIFY(!r.coverageRecorded);
+        }
+
+        std::vector<PersistedRun> saved;
+        {
+            SessionConfig cfg = temporalConfig();
+            cfg.propertyCoverage = true;
+            cfg.runSink = [&saved](const PersistedRun &r) { saved.push_back(r); };
+            Session session(net, cfg);
+            T_VERIFY(session.config().propertyCoverage);
+            T_VERIFY(session.ants().propertyCoverageOn());
+            FakeSut sut(net);
+            const RunReport rep = session.runOnce(sut);
+            T_COMPARE(rep.outcome, RunOutcome::PropertyViolated);
+            T_COMPARE(rep.temporal.size(), std::size_t(3));
+            if (rep.temporal.size() == 3) {
+                const TemporalResult &findQ = rep.temporal[0];
+                T_VERIFY(findQ.coverageRecorded);
+                T_COMPARE(findQ.residualsReached, expectedSeek);
+                T_VERIFY(!findQ.vacuous);
+                T_VERIFY(!findQ.antecedentApplicable);
+                T_VERIFY(!findQ.antecedentTriggered);
+
+                const TemporalResult &respond = rep.temporal[1];
+                T_VERIFY(respond.coverageRecorded);
+                T_COMPARE(respond.residualsReached, expectedRespond);
+                T_VERIFY(!respond.vacuous);
+                T_VERIFY(respond.antecedentApplicable);
+                T_VERIFY(respond.antecedentTriggered);
+
+                const TemporalResult &neverQ = rep.temporal[2];
+                T_VERIFY(neverQ.coverageRecorded);
+                T_COMPARE(neverQ.residualsReached, expectedNever);
+                T_VERIFY(!neverQ.vacuous);
+                T_VERIFY(!neverQ.antecedentApplicable);
+                T_VERIFY(!neverQ.antecedentTriggered);
+            }
+            const RunRecord &recorded = session.coverage().run(rep.id);
+            T_COMPARE(recorded.temporal.size(), rep.temporal.size());
+            if (recorded.temporal.size() == rep.temporal.size()) {
+                for (std::size_t i = 0; i < rep.temporal.size(); ++i) {
+                    T_COMPARE(recorded.temporal[i].coverageRecorded,
+                              rep.temporal[i].coverageRecorded);
+                    T_COMPARE(recorded.temporal[i].residualsReached,
+                              rep.temporal[i].residualsReached);
+                    T_COMPARE(recorded.temporal[i].vacuous, rep.temporal[i].vacuous);
+                    T_COMPARE(recorded.temporal[i].antecedentApplicable,
+                              rep.temporal[i].antecedentApplicable);
+                    T_COMPARE(recorded.temporal[i].antecedentTriggered,
+                              rep.temporal[i].antecedentTriggered);
+                }
+            }
+        }
+        T_COMPARE(saved.size(), std::size_t(1));
+        if (saved.size() == 1) {
+            T_COMPARE(saved[0].temporal.size(), std::size_t(3));
+            if (saved[0].temporal.size() == 3) {
+                T_VERIFY(saved[0].temporal[0].coverageRecorded);
+                T_COMPARE(saved[0].temporal[0].residualsReached, expectedSeek);
+                T_VERIFY(!saved[0].temporal[0].vacuous);
+                T_COMPARE(saved[0].temporal[1].residualsReached, expectedRespond);
+                T_VERIFY(saved[0].temporal[1].antecedentApplicable);
+                T_VERIFY(saved[0].temporal[1].antecedentTriggered);
+                T_COMPARE(saved[0].temporal[2].residualsReached, expectedNever);
+            }
+            // Replaying the persisted run adopts the recorded coverage even
+            // when the restoring session leaves the flag off.
+            Session restored(net, temporalConfig());
+            const ReplayResult rr = restored.restore(saved[0]);
+            T_VERIFY(rr.ok);
+            if (rr.ok) {
+                const RunRecord &rec = restored.coverage().run(0);
+                T_COMPARE(rec.temporal.size(), std::size_t(3));
+                if (rec.temporal.size() == 3) {
+                    T_COMPARE(rec.temporal[0].residualsReached, expectedSeek);
+                    T_VERIFY(!rec.temporal[0].vacuous);
+                    T_COMPARE(rec.temporal[1].residualsReached, expectedRespond);
+                    T_VERIFY(rec.temporal[1].antecedentApplicable);
+                    T_VERIFY(rec.temporal[1].antecedentTriggered);
+                    T_COMPARE(rec.temporal[2].residualsReached, expectedNever);
+                }
+            }
+        }
+
+        // Setting the colony's spelling alone also enables the shared switch.
+        SessionConfig antsCfg = temporalConfig();
+        antsCfg.ants.propertyCoverage = true;
+        Session antsSession(net, antsCfg);
+        T_VERIFY(antsSession.config().propertyCoverage);
+        T_VERIFY(antsSession.ants().propertyCoverageOn());
+    }
+
     void sessionViolationOnRequireEndsPropertyViolated()
     {
         const Net net = goNet({{"never-q", TemporalKind::Require, "G NOT q"}});
@@ -1365,6 +1809,10 @@ int main()
     T_RUN(TstTemporal, vacuityAndAntecedentHelpers);
     T_RUN(TstTemporal, monitorLatchesVerdictsAtTheCreditedStep);
     T_RUN(TstTemporal, monitorDecidesForbidAndFinishesUnresolvedAtEnd);
+    T_RUN(TstTemporal, monitorCoverageRecordsResidualsAndVacuity);  // DeepSeek V4.1 Flash (T24 C.a)
+    T_RUN(TstTemporal, monitorCoverageAntecedentNeedsDefiniteTrue);
+    T_RUN(TstTemporal, monitorCoverageRefinesLastPositionAndHandlesInvalid);
+    T_RUN(TstTemporal, sessionCoverageRecordsRealRunsAndRestoreAdopts);  // DeepSeek V4.1 Flash (T24 C.a)
     T_RUN(TstTemporal, sessionViolationOnRequireEndsPropertyViolated);
     T_RUN(TstTemporal, sessionForbidIsTheDualAndFiresAtTheStart);
     T_RUN(TstTemporal, sessionSatisfiesSeekAndDepositsTheTargetBonus);

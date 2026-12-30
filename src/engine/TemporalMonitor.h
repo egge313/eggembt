@@ -11,6 +11,7 @@
 #include "engine/ReachabilityGraph.h"
 #include "model/Temporal.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -26,6 +27,11 @@ public:
 
     bool active() const { return active_; }
     bool propertyCoverage() const { return coverage_; }
+
+    // DeepSeek V4.1 Flash (T20 lane C / T24 C.a): bound on the persisted
+    // distinct-residual set per property. Together with the residual pool cap
+    // it keeps additive coverage data finite on long campaigns.
+    static constexpr std::size_t kMaxCoverageResiduals = 4096;
 
     void beginRun(const std::vector<StateId> &belief);
 

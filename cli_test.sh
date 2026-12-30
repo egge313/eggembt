@@ -2148,6 +2148,110 @@ grep -qF '"temporal_properties":[{"name":"must-visit","kind":"require","formula"
     "$TMP/specs/temporal-campaign.json" \
     || fail "the campaign JSON lacks the temporal summary"
 
+begin property-coverage
+# DeepSeek V4.1 Flash (T24 C.a): --property-coverage records per-run residual
+# coverage, vacuity and response antecedents in the run log, campaign log and
+# per-run report JSON. The switch is echoed only when on; default output stays
+# at the historical shape.
+run 0 "$EGGEMBT" help run && has "--property-coverage" \
+    && has "record per-property residual coverage on real"
+run 0 "$EGGEMBT" help campaign && has "--property-coverage"
+run 0 "$EGGEMBT" help report && has "--property-coverage" \
+    && has "per-property residual coverage"
+cat >"$TMP/specs/property-coverage.json" <<'EOF'
+{"version":1,"name":"property-coverage","spec_version":"1.0","sut_version":"sut-t",
+ "places":[{"id":"s0"},{"id":"s1"},{"id":"q"}],
+ "transitions":[{"id":"go","kind":"controllable","label":"go"}],
+ "arcs":[{"from":"s0","to":"go"},{"from":"go","to":"s1"}],
+ "markings":{"initial":[{"name":"start","tokens":{"s0":1}}],
+             "target":[{"name":"done","tokens":{"s1":1},"intentional":true}]},
+ "properties":[{"name":"respond","kind":"require","formula":"G (s0 IMPLIES F s1)"},
+               {"name":"vacuous-safety","kind":"require","formula":"G NOT q"},
+               {"name":"unfinished","kind":"seek","formula":"F q"}]}
+EOF
+rm -f "$TMP/specs/pcov.log" "$TMP/specs/pcov.campaign.jsonl" \
+    "$TMP/specs/pcov.report.json" "$TMP/specs/pcov.pheromone.json" \
+    "$TMP/specs/pcov.replay.json" "$TMP/specs/pcov-off.log" \
+    "$TMP/specs/pcov-off.report.json" "$TMP/specs/pcov-off.pheromone.json" \
+    "$TMP/specs/pcov-campaign.report.json" "$TMP/specs/pcov-campaign.jsonl"
+run 0 "$EGGEMBT" run "$TMP/specs/property-coverage.json" --simulate --quiescence 40 \
+    --no-color --property-coverage --log "$TMP/specs/pcov.log" \
+    --log-file "$TMP/specs/pcov.campaign.jsonl" \
+    --json "$TMP/specs/pcov.report.json" \
+    --dump-pheromone "$TMP/specs/pcov.pheromone.json" \
+    && has "Temporal properties" && has "G (s0 IMPLIES F s1)"
+grep -qF '"property_coverage":true' "$TMP/specs/pcov.report.json" \
+    || fail "the coverage run JSON does not echo the switch"
+grep -qE '"name":"respond"[^}]*"vacuous":false,"antecedent_applicable":true,"antecedent_triggered":true' \
+    "$TMP/specs/pcov.report.json" \
+    || fail "the covered response property lacks its vacuity/antecedent facts"
+grep -qE '"name":"vacuous-safety"[^}]*"vacuous":true,"antecedent_applicable":false,"antecedent_triggered":false' \
+    "$TMP/specs/pcov.report.json" \
+    || fail "the vacuous safety property lacks its coverage facts"
+grep -qF '"residuals_reached":["r1:' "$TMP/specs/pcov.report.json" \
+    || fail "the coverage run JSON lacks stable residual ids"
+grep -qF '"distinct_residuals":2' "$TMP/specs/pcov.report.json" \
+    || fail "the coverage run JSON lacks the distinct residual count"
+grep -qF '"residuals_reached"' "$TMP/specs/pcov.log" \
+    || fail "the run log lacks the coverage fields"
+grep -qF '"vacuous":true' "$TMP/specs/pcov.campaign.jsonl" \
+    || fail "the campaign log lacks the per-run coverage fields"
+grep -qF '"property_coverage":true' "$TMP/specs/pcov.pheromone.json" \
+    || fail "the pheromone dump does not echo the coverage switch"
+
+# A report rebuilt from the run log adopts the recorded coverage unchanged.
+run 0 "$EGGEMBT" report "$TMP/specs/property-coverage.json" \
+    --log "$TMP/specs/pcov.log" --no-color --json "$TMP/specs/pcov.replay.json" \
+    && has "Temporal properties" && has "unfinished"
+grep -qE '"name":"respond"[^}]*"vacuous":false,"antecedent_applicable":true,"antecedent_triggered":true' \
+    "$TMP/specs/pcov.replay.json" \
+    || fail "the replayed report lost the response coverage facts"
+grep -qE '"name":"vacuous-safety"[^}]*"vacuous":true' \
+    "$TMP/specs/pcov.replay.json" \
+    || fail "the replayed report lost the vacuous safety facts"
+grep -qF '"distinct_residuals":2' "$TMP/specs/pcov.replay.json" \
+    || fail "the replayed report lost the distinct residual count"
+
+# report accepts the switch for its rebuilt configuration and pheromone dump.
+run 0 "$EGGEMBT" report "$TMP/specs/property-coverage.json" \
+    --log "$TMP/specs/pcov.log" --no-color --property-coverage \
+    --dump-pheromone "$TMP/specs/pcov.report-pheromone.json"
+grep -qF '"property_coverage":true' "$TMP/specs/pcov.report-pheromone.json" \
+    || fail "the report pheromone dump does not echo the coverage switch"
+run 2 "$EGGEMBT" report "$TMP/specs/property-coverage.json" \
+    --campaign-log "$TMP/specs/pcov.campaign.jsonl" --property-coverage --no-color \
+    && has "--property-coverage needs --log"
+
+# With the flag off every new key is absent from report, log and dump.
+run 0 "$EGGEMBT" run "$TMP/specs/property-coverage.json" --simulate --quiescence 40 \
+    --no-color --log "$TMP/specs/pcov-off.log" \
+    --json "$TMP/specs/pcov-off.report.json" \
+    --dump-pheromone "$TMP/specs/pcov-off.pheromone.json"
+if grep -qE '"residuals_reached"|"distinct_residuals"|"vacuous"|"antecedent_applicable"|"antecedent_triggered"|"property_coverage"' \
+    "$TMP/specs/pcov-off.report.json"; then
+    fail "the default-off report carries coverage fields"
+fi
+if grep -qE '"residuals_reached"|"distinct_residuals"|"vacuous"|"antecedent_applicable"|"antecedent_triggered"' \
+    "$TMP/specs/pcov-off.log"; then
+    fail "the default-off run log carries coverage fields"
+fi
+if grep -qF '"property_coverage"' "$TMP/specs/pcov-off.pheromone.json"; then
+    fail "the default-off pheromone dump echoes the coverage switch"
+fi
+
+# The campaign command accepts the same opt-in switch and log fields.
+run 0 "$EGGEMBT" campaign "$TMP/specs/property-coverage.json" --simulate --quiescence 40 \
+    --max-runs 1 --no-color --property-coverage \
+    --log-file "$TMP/specs/pcov-campaign.jsonl" \
+    --json "$TMP/specs/pcov-campaign.report.json" \
+    && has "Temporal properties"
+grep -qF '"property_coverage":true' "$TMP/specs/pcov-campaign.report.json" \
+    || fail "the coverage campaign JSON does not echo the switch"
+grep -qF '"residuals_reached"' "$TMP/specs/pcov-campaign.report.json" \
+    || fail "the coverage campaign JSON lacks the residual ids"
+grep -qF '"residuals_reached"' "$TMP/specs/pcov-campaign.jsonl" \
+    || fail "the coverage campaign log lacks the residual ids"
+
 begin ant-temporal-monitor
 # DeepSeek V4.1 Flash: T19 (v0.3.8) -- each ant carries the property residuals
 # and deposits definite predictions. The console line, the run report and the

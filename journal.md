@@ -7587,3 +7587,87 @@ default output carried `suffix_kind`.  Changed files are
 `cli_test.sh`, and this journal.  Phase 5 (`--suggest-property-goals`)
 and T20 items C--H remain pending.  `TODO.md`, `TODO-done.md`, backups,
 lock files, run logs, and untracked artifacts were not edited or staged.
+
+## 78. Update: 30 December 2026 (DeepSeek V4.1 Flash)
+
+The task in `TODO.md` for this round was:
+
+> T24: [New] Subdivide task C of 'deepseek-temporal-plan.md' into at
+> least three manageable parts: a, b, and c, etc. Do C.a.
+
+### T24: lane C split; C.a real-run coverage core and persistence
+
+`deepseek-temporal-plan.md` section C is split into three parts.  C.a is
+the real-run coverage core and additive per-run persistence, implemented
+here.  C.b is the campaign aggregate report: columns in the console
+`Temporal properties` table and additive fields in `temporal_properties`
+JSON.  C.c is ant virtual visits plus the bounded `(edge, residual)`
+count-based novelty for Scratch/Persistent.  C.b and C.c remain pending.
+The HEAD skeleton in `AntColony` is unchanged apart from repairing the
+optional residual-pointer parameters of `localUpdate` and `weight` in
+the `.cpp` so the tree compiles again; they are unused until C.c.
+
+`TemporalMonitor` now records coverage only when constructed with the
+opt-in switch: per property it tracks the initial residual and the
+residual after every consumed trace position (refining the latest
+position in place when a same-step settle narrows the belief), emits
+sorted distinct stable residual ids (never pool or interning indices),
+latches vacuity through `TemporalVacuityTracker`, and marks response
+shapes `G (A -> B)` / `G (NOT A OR B)` with propositional A as
+antecedent-applicable and triggered only on a definite True belief.
+Invalid formulas contribute no residual id (not the `invalid`
+placeholder) and stay vacuous.  The reached set is capped at 4096 ids.
+Verdicts, latched steps, and deposits are unchanged on and off.
+
+`SessionConfig::propertyCoverage` (also settable through
+`AntConfig::propertyCoverage`) enables the monitor and is copied to the
+colony during normalization.  The CLI accepts `--property-coverage` on
+`run`, `campaign`, and `report` (report requires `--log`), rejects
+unknown values as flags, documents it in the help texts, and echoes
+`"property_coverage":true` only when on in the campaign/report JSON and
+pheromone dump.  Real-run `TemporalResult` coverage travels in
+`PersistedRun` through replay and `adoptTemporalResults`.  Run logs,
+campaign logs, campaign/report JSON `properties`, and report
+`temporal_runs` carry additive per-property fields only when a run
+recorded coverage: `residuals_reached`, `distinct_residuals`, `vacuous`,
+`antecedent_applicable`, and `antecedent_triggered`.  The run-log format
+and database schema versions stay 1/2 because the keys are optional;
+older logs read as coverage-unrecorded, and an unordered or duplicated
+`residuals_reached` array is canonicalized on load while malformed
+arrays are refused.  With the switch off every new field and config key
+is absent.
+
+Tests added `monitorCoverageRecordsResidualsAndVacuity`,
+`monitorCoverageAntecedentNeedsDefiniteTrue`,
+`monitorCoverageRefinesLastPositionAndHandlesInvalid`, and
+`sessionCoverageRecordsRealRunsAndRestoreAdopts` (with a
+`residualIdsFor` oracle) in `tests/tst_temporal.cpp`; they cover the
+default-off monitor and session, residual sets and vacuity, definite
+antecedents, same-step refinement, invalid formulas, real-run recording,
+run-sink persistence, restore/adopt parity, and the two config
+spellings.  `tests/tst_runlogio.cpp` gained
+`temporalCoverageRoundTrip` (run-log round trip, additive on-disk shape,
+legacy entries, id canonicalization, malformed arrays, campaign log) and
+checks that the pre-existing legacy temporal log has no recorded
+coverage.  `cli_test.sh` gained the `property-coverage` block covering
+help for all three commands, run/campaign flags, report replay and
+report `--property-coverage` dump echo, `--property-coverage needs
+--log`, config echo, residual/vacuity/antecedent JSON and log fields,
+and absence of every new key when the flag is off.
+
+Verification: full CTest passed 23 of 23 tests in 65.63 seconds
+(including `tst_temporal`, `tst_runlogio`, `tst_session`, `cli_test`,
+`publication_build`, and `mariadb_backend`); standalone `sh cli_test.sh`
+reported 81 tests, 0 failures.  Against a clean build of HEAD `3e07090`
+with only the `AntColony.cpp` compile-signature repair, default-off
+plain, `--tsuffix 4`, `--ptail 3` runs, a campaign, and a report replay
+matched console, JSON, run-log, and campaign-log outputs after masking
+only timing values, timestamps, and event times; pheromone dumps were
+identical and no default output carried `property_coverage` or any
+coverage field.  Changed files are `deepseek-temporal-plan.md`,
+`src/engine/TemporalMonitor.h/.cpp`, `src/engine/Session.h/.cpp`,
+`src/engine/AntColony.cpp`, `src/io/RunLogIO.cpp`,
+`src/io/CampaignLog.cpp`, `src/cli/Commands.cpp`, `src/cli/Report.cpp`,
+`tests/tst_temporal.cpp`, `tests/tst_runlogio.cpp`, `cli_test.sh`, and
+this journal.  `TODO.md`, `TODO-done.md`, backups, lock files, run logs,
+and untracked artifacts were not edited or staged.
