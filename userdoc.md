@@ -1174,6 +1174,28 @@ and the campaign log, so `report` rebuilds them after the model has run
 and the campaign diary retains them (§10.5, §10.7). A violated property
 is a fault, not an infrastructure error; `unfinished` is not a fault.
 
+**Residual coverage (`--property-coverage`).** With this opt-in switch on
+`run` or `campaign`, each real run also records, per property, the bounded
+set of stable residual ids it reached from the initial residual through
+every consumed trace position, whether the run was vacuous (never left the
+initial residual), and for a response shape `G (A -> B)` or
+`G (NOT A OR B)` with propositional `A` whether the antecedent applied and
+was definitely true at some position. Ants are never counted as real
+coverage; `report` replays the recorded facts regardless and accepts the
+switch for rebuilding its colony configuration. The facts are additive and
+appear only for recorded runs: the per-run and per-property JSON entries
+gain `residuals_reached`, `distinct_residuals`, `vacuous`,
+`antecedent_applicable`, and `antecedent_triggered`, and travel through the
+run log, campaign log, restore and replay. A campaign aggregates the
+recorded runs per property:
+the sorted union of reached residuals, `distinct_residuals`, `vacuous` true
+only when no recorded run left the initial residual, and the OR of
+`antecedent_applicable` and `antecedent_triggered`. When at least one run
+recorded coverage, the console table adds `distinct`, `vacuous`, and
+`antecedent` columns and `temporal_properties` carries the same five fields;
+with no recorded coverage both are unchanged and omit them. With the switch
+off, no coverage field or config key is written.
+
 ---
 
 ## 7. The ant colony
@@ -1769,7 +1791,7 @@ install it — prerequisites, `cmake --install`, platform notes, troubleshooting
 ### 8.1 The commands
 
 ```
-eggembt v0.3.8 - model-based testing with Petri-net specifications
+eggembt v0.4.3 - model-based testing with Petri-net specifications
 
 Usage: eggembt <command> [options]
 
@@ -1982,6 +2004,7 @@ Guidance (the ant colony, §7):
 |--------|---------|---------|
 | `--no-ants` | off | switch the colony off |
 | `--no-ant-monitor` | off | let the ants ignore temporal properties; the default carries the residuals and deposits definite predictions (§6.13) |
+| `--property-coverage` | off | record and aggregate per-property real-run residual coverage, vacuity and response antecedents (§6.13) |
 | `--ant-seed N` | 1 | seed of the colony's walks |
 | `--ant-algorithm A` | classic | `classic` \| `mmas` \| `pacs` \| `gacs` \| `scratch` \| `persistent` \| `tabu`; MMAS starts the attractive channel at `tauMax` and keeps it above the floor, PACS adds a population of elite walks, GACS adds a candidate list, adaptive deposits and stagnation smoothing, Scratch/Persistent use count-based novelty and a local update, Tabu adds a recent-edge memory and aspiration to input choices (§7.1) |
 | `--mmas-tau-min-ratio R` | 0.05 | the MMAS/GACS floor as a fraction of `tauMax`, 0–1 (§7.1) |
@@ -2178,6 +2201,7 @@ Inspection (`report` only; §10.5):
 | `--tsuffix N` | rebuild the pair store at the campaign's `--tsuffix`, so `--dump-pheromone` can show it |
 | `--ant-algorithm A` | rebuild the edge channels with the campaign's trail rule (`classic`, `mmas`, `pacs`, `gacs`, `scratch`, `persistent` or `tabu`) |
 | `--mmas-tau-min-ratio R` | the MMAS floor used by that rebuild, 0–1 |
+| `--property-coverage` | rebuild the colony with the campaign's residual-coverage switch; recorded per-run coverage replays regardless (§6.13) |
 
 `report` also accepts `--coverage-elements` and `--dump-pheromone` from the
 output table above — the same switches, applied to the rebuilt campaign.
@@ -2938,7 +2962,9 @@ Time  campaign 25.5 ms, mean run 25.4 ms (longest 25.4 ms), 313.7 events/s
 - **Temporal properties** — when the model declares temporal properties
   (§6.13), a **Temporal properties** table lists each property's name,
   kind, canonical formula, and counts of satisfied, violated, unfinished,
-  and pending verdicts; a **Temporal property reports** block then lists
+  and pending verdicts; when any run recorded `--property-coverage` facts
+  it also shows `distinct` residuals, `vacuous`, and `antecedent`; a
+  **Temporal property reports** block then lists
   every non-satisfied verdict with its run, status, property, step, and
   formula.
 - **Fixed claims disproved** — when a spontaneous crash refuted a transition's
@@ -3057,8 +3083,11 @@ script can select the trace to cut (§6.2, §10.5). Every run also carries
 `{name, kind, formula, status, step}` temporal verdicts with `status` one of
 `satisfied`, `violated`, `unfinished`, or `pending`; the top-level
 `temporal_properties` aggregates them per property as
-`{name, kind, formula, satisfied, violated, unfinished, pending}` (§6.13).
-A `report --json` view of a replayed log carries `temporal_runs` instead of
+`{name, kind, formula, satisfied, violated, unfinished, pending}` (§6.13),
+and adds `{residuals_reached, distinct_residuals, vacuous,
+antecedent_applicable, antecedent_triggered}` when at least one recorded
+run carried `--property-coverage` facts for that property. A
+`report --json` view of a replayed log carries `temporal_runs` instead of
 a live run array, one `{run, properties[]}` object per run with verdicts.
 
 ### 10.3 Backtraces — the textual report

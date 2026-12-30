@@ -58,7 +58,7 @@ hasnt() { ! grep -q -- "$1" "$TMP/out" || fail "output unexpectedly has \"$1\"";
 
 begin version
 # DeepSeek V4.1 Flash: the version follows the git branch (doku section 20).
-run 0 "$EGGEMBT" version && has "^eggembt v0[.]3[.]8$"
+run 0 "$EGGEMBT" version && has "^eggembt v0[.]4[.]3$"
 
 # GLM-5.3-Flash: the credits, byte for byte as Egge asked for them.
 begin credits
@@ -974,11 +974,11 @@ run 0 "$EGGEMBT" compare "$ELEVATOR" "$TMP/cmp-a.jsonl" "$TMP/cmp-b.jsonl" --no-
     --json "$TMP/cmp.json" \
     && has "Overlap" && has "run against run" && has "transition overlap" \
     && has "Timing split" && has "in-out" && has "e2e" \
-    && has "tool v0.3.8" && has "command eggembt campaign"
+    && has "tool v0.4.3" && has "command eggembt campaign"
 grep -q '^group,i,j,transitions,states,edges' "$TMP/ov.csv" || fail "csv lacks its header"
 grep -q '^cross,0,0,' "$TMP/ov.csv" || fail "csv lacks cross rows"
 grep -q '^within-a,0,1,' "$TMP/ov.csv" || fail "csv lacks within rows"
-grep -q '"tool":"v0.3.8","command":"eggembt campaign' "$TMP/cmp.json" \
+grep -q '"tool":"v0.4.3","command":"eggembt campaign' "$TMP/cmp.json" \
     || fail "compare json lacks the session metadata"
 grep -q '"timing":{"upper":{"measured":[1-9]' "$TMP/cmp.json" \
     || fail "compare json lacks the timing split"
@@ -2226,7 +2226,8 @@ run 2 "$EGGEMBT" report "$TMP/specs/property-coverage.json" \
 run 0 "$EGGEMBT" run "$TMP/specs/property-coverage.json" --simulate --quiescence 40 \
     --no-color --log "$TMP/specs/pcov-off.log" \
     --json "$TMP/specs/pcov-off.report.json" \
-    --dump-pheromone "$TMP/specs/pcov-off.pheromone.json"
+    --dump-pheromone "$TMP/specs/pcov-off.pheromone.json" \
+    && has "Temporal properties" && hasnt "distinct  vacuous  antecedent"
 if grep -qE '"residuals_reached"|"distinct_residuals"|"vacuous"|"antecedent_applicable"|"antecedent_triggered"|"property_coverage"' \
     "$TMP/specs/pcov-off.report.json"; then
     fail "the default-off report carries coverage fields"
@@ -2251,6 +2252,86 @@ grep -qF '"residuals_reached"' "$TMP/specs/pcov-campaign.report.json" \
     || fail "the coverage campaign JSON lacks the residual ids"
 grep -qF '"residuals_reached"' "$TMP/specs/pcov-campaign.jsonl" \
     || fail "the coverage campaign log lacks the residual ids"
+grep -qE '"temporal_properties":\[\{"name":"respond".*"distinct_residuals":2,"vacuous":false,"antecedent_applicable":true,"antecedent_triggered":true\}' \
+    "$TMP/specs/pcov-campaign.report.json" \
+    || fail "the coverage campaign JSON lacks the aggregate coverage fields"
+
+begin property-coverage-campaign
+# DeepSeek V4.1 Flash (T26 C.b): a campaign aggregates the recorded real-run
+# coverage per property -- sorted union of residuals, vacuous only when no
+# recorded run left the initial residual, and ORed response antecedent
+# applicability/triggering -- in the console table and temporal_properties.
+# Live and replayed reports agree, unrecorded properties/runs are ignored, and
+# output without any recorded coverage stays at the historical shape.
+rm -f "$TMP/specs/pcov-cb.live.log" "$TMP/specs/pcov-cb.live.json" \
+    "$TMP/specs/pcov-cb.replay.json" "$TMP/specs/pcov-synth.log" \
+    "$TMP/specs/pcov-synth.json" "$TMP/specs/pcov-mixed.log" \
+    "$TMP/specs/pcov-mixed.json" "$TMP/specs/pcov-legacy.json"
+run 0 "$EGGEMBT" run "$TMP/specs/property-coverage.json" --simulate --quiescence 40 \
+    --no-color --property-coverage --log "$TMP/specs/pcov-cb.live.log" \
+    --json "$TMP/specs/pcov-cb.live.json" \
+    && cp "$TMP/out" "$TMP/specs/pcov-cb.live.txt" \
+    && has "distinct  vacuous  antecedent" && has "2         no       triggered" \
+    && has "1         yes      -"
+run 0 "$EGGEMBT" report "$TMP/specs/property-coverage.json" \
+    --log "$TMP/specs/pcov-cb.live.log" --no-color \
+    --json "$TMP/specs/pcov-cb.replay.json" \
+    && cp "$TMP/out" "$TMP/specs/pcov-cb.replay.txt"
+sed -n '/^Temporal properties$/,/^$/p' "$TMP/specs/pcov-cb.live.txt" \
+    >"$TMP/specs/pcov-cb.live.table"
+sed -n '/^Temporal properties$/,/^$/p' "$TMP/specs/pcov-cb.replay.txt" \
+    >"$TMP/specs/pcov-cb.replay.table"
+cmp -s "$TMP/specs/pcov-cb.live.table" "$TMP/specs/pcov-cb.replay.table" \
+    || fail "the replayed Temporal properties table differs from the live run"
+live_agg=$(sed -n 's/.*\("temporal_properties":\[.*\]\),"crash_kinds":.*/\1/p' \
+    "$TMP/specs/pcov-cb.live.json")
+replay_agg=$(sed -n 's/.*\("temporal_properties":\[.*\]\),"temporal_runs":.*/\1/p' \
+    "$TMP/specs/pcov-cb.replay.json")
+[ -n "$live_agg" ] || fail "the live report JSON lacks temporal_properties"
+[ "$live_agg" = "$replay_agg" ] \
+    || fail "the replayed temporal_properties differs from the live report"
+
+# Two recorded runs: the union is sorted and deduplicated, vacuous is true
+# only when every recorded run stayed vacuous, and antecedent triggering is
+# ORed across runs.
+head -1 "$TMP/specs/pcov-cb.live.log" >"$TMP/specs/pcov-synth.log"
+cat >>"$TMP/specs/pcov-synth.log" <<'EOF'
+{"type":"run","initial":"start","steps":[],"outcome":"completed","properties":[{"name":"respond","kind":"require","formula":"G (s0 IMPLIES F s1)","status":"satisfied","step":1,"residuals_reached":["r1:B","r1:A"],"vacuous":false,"antecedent_applicable":true,"antecedent_triggered":true},{"name":"vacuous-safety","kind":"require","formula":"G NOT q","status":"satisfied","step":1,"residuals_reached":["r1:V"],"vacuous":true,"antecedent_applicable":false,"antecedent_triggered":false},{"name":"unfinished","kind":"seek","formula":"F q","status":"unfinished","step":1,"residuals_reached":["r1:U"],"vacuous":true,"antecedent_applicable":false,"antecedent_triggered":false}]}
+{"type":"run","initial":"start","steps":[],"outcome":"completed","properties":[{"name":"respond","kind":"require","formula":"G (s0 IMPLIES F s1)","status":"satisfied","step":1,"residuals_reached":["r1:B","r1:C"],"vacuous":false,"antecedent_applicable":true,"antecedent_triggered":false},{"name":"vacuous-safety","kind":"require","formula":"G NOT q","status":"satisfied","step":1,"residuals_reached":["r1:V","r1:W"],"vacuous":false,"antecedent_applicable":false,"antecedent_triggered":false},{"name":"unfinished","kind":"seek","formula":"F q","status":"unfinished","step":1,"residuals_reached":["r1:U"],"vacuous":true,"antecedent_applicable":false,"antecedent_triggered":false}]}
+EOF
+run 0 "$EGGEMBT" report "$TMP/specs/property-coverage.json" \
+    --log "$TMP/specs/pcov-synth.log" --no-color \
+    --json "$TMP/specs/pcov-synth.json" \
+    && has "distinct  vacuous  antecedent" && has "3         no       triggered"
+grep -qF '"temporal_properties":[{"name":"respond","kind":"require","formula":"G (s0 IMPLIES F s1)","satisfied":2,"violated":0,"unfinished":0,"pending":0,"residuals_reached":["r1:A","r1:B","r1:C"],"distinct_residuals":3,"vacuous":false,"antecedent_applicable":true,"antecedent_triggered":true},{"name":"vacuous-safety","kind":"require","formula":"G NOT q","satisfied":2,"violated":0,"unfinished":0,"pending":0,"residuals_reached":["r1:V","r1:W"],"distinct_residuals":2,"vacuous":false,"antecedent_applicable":false,"antecedent_triggered":false},{"name":"unfinished","kind":"seek","formula":"F q","satisfied":0,"violated":0,"unfinished":2,"pending":0,"residuals_reached":["r1:U"],"distinct_residuals":1,"vacuous":true,"antecedent_applicable":false,"antecedent_triggered":false}]' \
+    "$TMP/specs/pcov-synth.json" \
+    || fail "the aggregate coverage facts do not match the recorded runs"
+
+# Mixed runs: a legacy run without coverage is ignored, a property with no
+# recorded coverage keeps no additive JSON fields, and an applicable response
+# antecedent that never fired stays false in both console and JSON.
+head -1 "$TMP/specs/pcov-cb.live.log" >"$TMP/specs/pcov-mixed.log"
+cat >>"$TMP/specs/pcov-mixed.log" <<'EOF'
+{"type":"run","initial":"start","steps":[],"outcome":"completed","properties":[{"name":"respond","kind":"require","formula":"G (s0 IMPLIES F s1)","status":"satisfied","step":1,"residuals_reached":["r1:A"],"vacuous":true,"antecedent_applicable":true,"antecedent_triggered":false},{"name":"vacuous-safety","kind":"require","formula":"G NOT q","status":"satisfied","step":1},{"name":"unfinished","kind":"seek","formula":"F q","status":"unfinished","step":1,"residuals_reached":["r1:U2","r1:U1"],"vacuous":false,"antecedent_applicable":false,"antecedent_triggered":false}]}
+{"type":"run","initial":"start","steps":[],"outcome":"completed","properties":[{"name":"respond","kind":"require","formula":"G (s0 IMPLIES F s1)","status":"satisfied","step":1},{"name":"vacuous-safety","kind":"require","formula":"G NOT q","status":"satisfied","step":1},{"name":"unfinished","kind":"seek","formula":"F q","status":"unfinished","step":1}]}
+EOF
+run 0 "$EGGEMBT" report "$TMP/specs/property-coverage.json" \
+    --log "$TMP/specs/pcov-mixed.log" --no-color \
+    --json "$TMP/specs/pcov-mixed.json" \
+    && has "distinct  vacuous  antecedent" && has "not triggered"
+grep -qF '"temporal_properties":[{"name":"respond","kind":"require","formula":"G (s0 IMPLIES F s1)","satisfied":2,"violated":0,"unfinished":0,"pending":0,"residuals_reached":["r1:A"],"distinct_residuals":1,"vacuous":true,"antecedent_applicable":true,"antecedent_triggered":false},{"name":"vacuous-safety","kind":"require","formula":"G NOT q","satisfied":2,"violated":0,"unfinished":0,"pending":0},{"name":"unfinished","kind":"seek","formula":"F q","satisfied":0,"violated":0,"unfinished":2,"pending":0,"residuals_reached":["r1:U1","r1:U2"],"distinct_residuals":2,"vacuous":false,"antecedent_applicable":false,"antecedent_triggered":false}]' \
+    "$TMP/specs/pcov-mixed.json" \
+    || fail "the mixed-run aggregate coverage facts are wrong"
+
+# A log without any recorded coverage keeps the historical table and JSON.
+run 0 "$EGGEMBT" report "$TMP/specs/temporal-ok.json" \
+    --log "$TMP/specs/temporal-ok.log" --no-color \
+    --json "$TMP/specs/pcov-legacy.json" \
+    && has "Temporal properties" && hasnt "distinct  vacuous  antecedent"
+if grep -qE '"residuals_reached"|"distinct_residuals"|"vacuous"|"antecedent_applicable"|"antecedent_triggered"' \
+    "$TMP/specs/pcov-legacy.json"; then
+    fail "the legacy report carries aggregate coverage fields"
+fi
 
 begin ant-temporal-monitor
 # DeepSeek V4.1 Flash: T19 (v0.3.8) -- each ant carries the property residuals

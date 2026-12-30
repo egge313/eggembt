@@ -427,6 +427,15 @@ namespace {
 struct TemporalAggregate {
     TemporalResult sample;
     std::size_t counts[4] = {};  // Pending, Satisfied, Violated, Unfinished
+
+    // DeepSeek V4.1 Flash (T26 C.b): additive campaign coverage facts,
+    // aggregated only from runs that recorded them. `vacuous` starts true so
+    // the aggregate stays vacuous only when every recorded run did.
+    bool coverageRecorded = false;
+    bool vacuous = true;
+    bool antecedentApplicable = false;
+    bool antecedentTriggered = false;
+    std::set<std::string> residualsReached;  // sorted union of stable ids
 };
 
 std::size_t temporalStatusIndex(TemporalStatus status)
@@ -456,6 +465,19 @@ std::vector<TemporalAggregate> temporalAggregates(const CoverageDb &db)
                 it = out.end() - 1;
             }
             ++it->counts[temporalStatusIndex(r.status)];
+            // DeepSeek V4.1 Flash (T26 C.b): older runs (and runs made with
+            // --property-coverage off) carry no coverage facts and are ignored
+            // here; a campaign with none keeps the historical table and JSON.
+            if (r.coverageRecorded) {
+                it->coverageRecorded = true;
+                it->residualsReached.insert(r.residualsReached.begin(),
+                                            r.residualsReached.end());
+                it->vacuous = it->vacuous && r.vacuous;
+                it->antecedentApplicable =
+                    it->antecedentApplicable || r.antecedentApplicable;
+                it->antecedentTriggered =
+                    it->antecedentTriggered || r.antecedentTriggered;
+            }
         }
     }
     return out;
@@ -491,13 +513,42 @@ void printTemporalProperties(const Console &con, const CoverageDb &db)
     const std::vector<TemporalAggregate> aggs = temporalAggregates(db);
     if (aggs.empty())
         return;
+    // DeepSeek V4.1 Flash (T26 C.b): add coverage columns only when at least
+    // one run recorded coverage, so a default or legacy campaign prints the
+    // historical table byte for byte.
+    bool anyCoverage = false;
+    for (const TemporalAggregate &a : aggs)
+        anyCoverage = anyCoverage || a.coverageRecorded;
     con.out << "\n" << con.bold("Temporal properties") << "\n";
     std::vector<std::vector<std::string>> rows = {
         {"name", "kind", "formula", "satisfied", "violated", "unfinished", "pending"}};
+    if (anyCoverage) {
+        rows[0].push_back("distinct");
+        rows[0].push_back("vacuous");
+        rows[0].push_back("antecedent");
+    }
     for (const TemporalAggregate &a : aggs) {
-        rows.push_back({a.sample.name, toString(a.sample.kind), a.sample.formula,
-                        std::to_string(a.counts[1]), std::to_string(a.counts[2]),
-                        std::to_string(a.counts[3]), std::to_string(a.counts[0])});
+        std::vector<std::string> row = {
+            a.sample.name, toString(a.sample.kind), a.sample.formula,
+            std::to_string(a.counts[1]), std::to_string(a.counts[2]),
+            std::to_string(a.counts[3]), std::to_string(a.counts[0])};
+        if (anyCoverage) {
+            if (!a.coverageRecorded) {
+                row.push_back("-");
+                row.push_back("-");
+                row.push_back("-");
+            } else {
+                row.push_back(std::to_string(a.residualsReached.size()));
+                row.push_back(a.vacuous ? "yes" : "no");
+                if (a.antecedentTriggered)
+                    row.push_back("triggered");
+                else if (a.antecedentApplicable)
+                    row.push_back("not triggered");
+                else
+                    row.push_back("-");
+            }
+        }
+        rows.push_back(std::move(row));
     }
     printTable(con, rows);
 
@@ -531,6 +582,20 @@ JsonValue temporalPropertiesJson(const CoverageDb &db)
         o.set("violated", JsonValue::number(static_cast<double>(a.counts[2])));
         o.set("unfinished", JsonValue::number(static_cast<double>(a.counts[3])));
         o.set("pending", JsonValue::number(static_cast<double>(a.counts[0])));
+        // DeepSeek V4.1 Flash (T26 C.b): additive campaign coverage summary;
+        // omitted when no run recorded coverage so the historical JSON stays
+        // unchanged.
+        if (a.coverageRecorded) {
+            JsonValue reached = JsonValue::array();
+            for (const std::string &id : a.residualsReached)
+                reached.push(JsonValue::string(id));
+            o.set("residuals_reached", std::move(reached));
+            o.set("distinct_residuals",
+                  JsonValue::number(static_cast<double>(a.residualsReached.size())));
+            o.set("vacuous", JsonValue::boolean(a.vacuous));
+            o.set("antecedent_applicable", JsonValue::boolean(a.antecedentApplicable));
+            o.set("antecedent_triggered", JsonValue::boolean(a.antecedentTriggered));
+        }
         arr.push(std::move(o));
     }
     return arr;

@@ -28,7 +28,7 @@ Split into three manageable parts; C.a is the first and lands alone:
 TemporalMonitor, Temporal result types, Session.cpp, RunLogIO.cpp, CampaignLog.cpp, Report.cpp, Commands.cpp.
 On real runs only (definite beliefs; ant visits are never real coverage), record per property the bounded set of reached stable residual ids (initial residual plus every consumed trace position, never pool/intern indices), vacuity (never left the initial residual), and for response shapes `G (A -> B)` / `G (NOT A OR B)` the antecedent applicability and definite-True triggered flag. Wire the opt-in `--property-coverage` through `run`, `campaign`, and `report`; default-off output stays byte-identical. Persist the facts additively per run in run logs, campaign logs, and report JSON with replay/adopt parity and no format break for older logs.
 
-### C.b — campaign aggregate reporting
+### C.b — campaign aggregate reporting (done in T26, journal.md §79)
 
 Report.cpp, CoverageDb.{h,cpp} if needed.
 Aggregate the persisted real-run facts per property across a campaign: union of distinct residuals reached, vacuity when no run left the initial residual, and whether a response antecedent was ever triggered. Add the figures to the console "Temporal properties" table and as additive fields to `temporal_properties` in the JSON, keeping replay/report parity and unchanged output when no coverage was recorded.

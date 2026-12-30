@@ -7671,3 +7671,75 @@ coverage field.  Changed files are `deepseek-temporal-plan.md`,
 `tests/tst_temporal.cpp`, `tests/tst_runlogio.cpp`, `cli_test.sh`, and
 this journal.  `TODO.md`, `TODO-done.md`, backups, lock files, run logs,
 and untracked artifacts were not edited or staged.
+
+## 79. Update: 30 December 2026 (DeepSeek V4.1 Flash)
+
+The task in `TODO.md` for this round was:
+
+> T26. [New] Do C.b of 'deepseek-temporal-plan.md'.
+
+### T26: C.b campaign aggregate coverage
+
+`temporalAggregates()` in `src/cli/Report.cpp` now accumulates the
+persisted real-run coverage facts per property across the campaign while
+keeping the existing grouping by name, kind, and canonical formula.  Only
+runs whose `TemporalResult` has `coverageRecorded` contribute: older logs
+and runs made with `--property-coverage` off are ignored, so a campaign
+with no recorded coverage keeps the historical aggregation and output.
+For each property the aggregate keeps the sorted, deduplicated union of
+the per-run stable `residuals_reached`, its `distinct_residuals` count,
+`vacuous` true only when every recorded run stayed vacuous, and the OR of
+`antecedent_applicable` and `antecedent_triggered`.
+
+When at least one run recorded coverage, the console **Temporal
+properties** table gains three columns: `distinct` (the union count),
+`vacuous` (`yes` or `no`), and `antecedent` (`triggered`, `not
+triggered`, or `-` when no response antecedent applies).  A property with
+no recorded coverage in a mixed campaign shows `-` in all three columns.
+`temporalPropertiesJson()` adds the five matching fields
+`residuals_reached`, `distinct_residuals`, `vacuous`,
+`antecedent_applicable`, and `antecedent_triggered` to a property's
+`temporal_properties` object only when that property has recorded
+coverage.  With no recorded coverage the table has its original seven
+columns and the JSON objects keep exactly the original seven keys, so
+default-off, legacy, live, and replayed reports stay unchanged and
+in parity.
+
+`userdoc.md` documents the per-run and aggregate coverage behavior, the
+new console columns, and the additive JSON fields, and adds the
+`--property-coverage` rows to the run and report option tables.
+`deepseek-temporal-plan.md` marks C.b done.  `src/Version.h` is now
+`v0.4.3` (with the historical `v0.3.8` comment preserved), and the
+version references in `README.md`, `INSTALL.md`, `userdoc.md`, and the
+`cli_test.sh` pins plus the publication title block (`Version v0.4.3`,
+`Draft of 30 December 2026`) were updated.
+
+Tests: `cli_test.sh` gained the `property-coverage-campaign` block.  It
+compares the live `Temporal properties` table and extracted
+`temporal_properties` JSON against a run-log replay; replays two
+synthetic recorded runs to check the sorted residual union, count,
+vacuous AND, and antecedent OR; replays mixed recorded and legacy runs to
+check ignored facts, per-property omission, the `not triggered` console
+state, and the `-` columns; and replays a log with no recorded coverage
+to check the historical table and JSON.  The existing default-off block
+also asserts the new console columns are absent.  The C.a campaign JSON
+now asserts its aggregate coverage fields.
+
+Verification: full CTest passed 23 of 23 tests in 71.33 seconds
+(including `cli_test`, `publication_build`, and `mariadb_backend`);
+standalone `sh cli_test.sh` (without the optional agent variables)
+reported 82 tests, 0 failures.  Against a clean build of HEAD `c520183`,
+default-off run, campaign, and report outputs for the coverage model and
+the drink-machine model matched after masking only timing values
+(`duration_ms`, `mean_run_ms`, `wall_ms`, `cpu_ms`, `events_per_s`,
+split transition timings, the timing-driven quiescence-check selection,
+and console times), timestamps/event times, and the intentional version
+string change from `v0.3.8` to `v0.4.3`; pheromone dumps were identical
+and no default output carried coverage fields, coverage columns, or
+`property_coverage`.  The publication build passed its title/version
+check.  Changed files are `src/cli/Report.cpp`, `src/Version.h`,
+`README.md`, `INSTALL.md`, `userdoc.md`, `deepseek-temporal-plan.md`,
+`publication/kettunen2026.tex`, `cli_test.sh`, and this journal.
+C.c (ant virtual visits and `(edge, residual)` novelty) remains pending.
+`TODO.md`, `TODO-done.md`, backups, lock files, run logs, and untracked
+artifacts were not edited or staged.

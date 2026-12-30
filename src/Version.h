@@ -159,6 +159,10 @@
 // (T19): each ant carries the property residuals along its virtual walk and
 // deposits definite predictions before real runs meet them, with
 // --no-ant-monitor as the ants-without-monitor control (journal T19).
+//
+// v0.4.3 (30 December 2026): task C.b (T26): campaign aggregate residual
+// coverage in the console temporal table and temporal_properties JSON
+// (journal §79).
 #pragma once
 
-#define EGGEMBT_VERSION "v0.3.8"
+#define EGGEMBT_VERSION "v0.4.3"
