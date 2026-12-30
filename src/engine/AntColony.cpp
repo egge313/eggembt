@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace pn {
 
@@ -480,16 +481,24 @@ double AntColony::choiceWeight(EdgeId e, const TraceCascade &trace,
         const TraceCascade arrival = pheromoneEdge(e) ? trace.extended(edgeStepHash(e)) : trace;
         extraAttract = pairAttract(target, arrival);
         extraRepel = pairRepel(target, arrival);
-    } else if (cfg_.propertyPairLayerOn() && propertyContext) {
+    }
+    TemporalResidualTuple arrivalResiduals;
+    const TemporalResidualTuple *arrivalResidualsPtr = nullptr;
+    if ((cfg_.propertyPairLayerOn() || cfg_.propertyCoverage) && propertyContext) {
         const StateId target = rg_.edge(e).target;
         // The property residual context advances on every visited marking,
-        // including a prelude/interlude step (the pair lookup observes the
-        // candidate target regardless of suppression).
+        // including a prelude/interlude step (the pair lookup and the
+        // coverage key observe the candidate target regardless of
+        // suppression). It is computed once for both uses.
         PropertyResidualContext arrival = *propertyContext;
         arrival.observeState(rg_, target);
-        const TemporalResidualTuple tuple = arrival.tuple(rg_.net());
-        extraAttract = propertyPairAttract(target, tuple);
-        extraRepel = propertyPairRepel(target, tuple);
+        arrivalResiduals = arrival.tuple(rg_.net());
+        if (cfg_.propertyPairLayerOn()) {
+            extraAttract = propertyPairAttract(target, arrivalResiduals);
+            extraRepel = propertyPairRepel(target, arrivalResiduals);
+        }
+        if (cfg_.propertyCoverage)
+            arrivalResidualsPtr = &arrivalResiduals;
     }
     if (cfg_.lookaheadSteps > 0) {
         bool good = false;
@@ -500,7 +509,7 @@ double AntColony::choiceWeight(EdgeId e, const TraceCascade &trace,
         if (bad)
             extraRepel += cfg_.lookaheadRepulsion;
     }
-    return weight(e, extraAttract, extraRepel);
+    return weight(e, extraAttract, extraRepel, arrivalResidualsPtr);
 }
 
 // GLM-5.3-Flash: the pair store (doku section 16). A deposit lands flat under
@@ -760,25 +769,42 @@ double AntColony::inputWeight(EdgeId e, const TraceCascade &trace) const
 
 double AntColony::inputWeight(EdgeId e, const PropertyResidualContext &context) const
 {
-    if (!cfg_.propertyPairLayerOn())
+    if (!cfg_.propertyPairLayerOn() && !cfg_.propertyCoverage)
         return inputWeight(e);
     const StateId target = rg_.edge(e).target;
     PropertyResidualContext arrival = context;
     arrival.observeState(rg_, target);
     const TemporalResidualTuple tuple = arrival.tuple(rg_.net());
-    return weight(e, propertyPairAttract(target, tuple), propertyPairRepel(target, tuple));
+    double extraAttract = 0.0;
+    double extraRepel = 0.0;
+    if (cfg_.propertyPairLayerOn()) {
+        extraAttract = propertyPairAttract(target, tuple);
+        extraRepel = propertyPairRepel(target, tuple);
+    }
+    return weight(e, extraAttract, extraRepel,
+                  cfg_.propertyCoverage ? &tuple : nullptr);
 }
 
 double AntColony::weight(EdgeId e, double extraAttract, double extraRepel,
-                         const TemporalResidualTuple * /*arrivalResiduals*/) const
+                         const TemporalResidualTuple *arrivalResiduals) const
 {
     // DeepSeek V4.1 Flash (T12, v0.3.4): Scratch and Persistent replace the
     // saturating novelty with the count-based formula of the question
     // document, including the current iteration's virtual ant visits.
-    const double definite = static_cast<double>(db_.edge(e).definite);
+    // DeepSeek V4.1 Flash (T27 C.c): with --property-coverage on and a
+    // non-empty normalized residual tuple, the coverage count is the count of
+    // this (edge, tuple) pair, for real and virtual visits alike. An empty
+    // tuple carries no non-trivially-constant obligation and keeps the
+    // historical edge count. Off, the historical term is untouched.
+    double definite = static_cast<double>(db_.edge(e).definite);
+    double virtualVisits = static_cast<double>(antVisits(e));
+    if (localUpdateRule(cfg_.algorithm) && cfg_.propertyCoverage
+        && arrivalResiduals && !arrivalResiduals->empty()) {
+        definite = static_cast<double>(propertyCoverageVisits(e, *arrivalResiduals));
+        virtualVisits = static_cast<double>(propertyCoverageAntVisits(e, *arrivalResiduals));
+    }
     const double novelty = localUpdateRule(cfg_.algorithm)
-                               ? std::pow(1.0 + definite
-                                              + cfg_.eta * static_cast<double>(antVisits(e)),
+                               ? std::pow(1.0 + definite + cfg_.eta * virtualVisits,
                                           -cfg_.kappa)
                                : (db_.isSaturatedEdge(e) ? 0.01 : 1.0 / (1.0 + definite));
     // GLM-5.3-Flash: the static off-target region rides with the learned repel
@@ -901,13 +927,23 @@ EdgeId AntColony::choose(StateId at, const TraceCascade &trace,
 // increments that edge's virtual visit count for the current iteration.
 // PERSISTENT also pulls the attractive channel toward a0; SCRATCH leaves the
 // learned channels untouched, and neither mode ever touches the repel channel.
-void AntColony::localUpdate(EdgeId e, const TemporalResidualTuple * /*arrivalResiduals*/)
+void AntColony::localUpdate(EdgeId e, const TemporalResidualTuple *arrivalResiduals)
 {
     if (!localUpdateRule(cfg_.algorithm) || e >= rg_.numEdges())
         return;
     if (antVisits_.size() < rg_.numEdges() || attract_.size() < rg_.numEdges())
         ensure();
     ++antVisits_[e];
+    if (cfg_.propertyCoverage && arrivalResiduals && !arrivalResiduals->empty()) {
+        CoveragePairKey key{e, *arrivalResiduals};
+        const auto it = propertyCoverageAntVisits_.find(key);
+        if (it != propertyCoverageAntVisits_.end()) {
+            if (it->second < std::numeric_limits<std::uint32_t>::max())
+                ++it->second;
+        } else if (propertyCoverageAntVisits_.size() < kMaxPropertyCoveragePairs) {
+            propertyCoverageAntVisits_.emplace(std::move(key), 1u);
+        }
+    }
     ++stats_.localUpdates;
     if (cfg_.algorithm != AntAlgorithm::Persistent || e >= attract_.size())
         return;
@@ -1036,7 +1072,8 @@ void AntColony::runAnt(StateId start)
     // advances on the exact marking of every visited state, including a
     // prelude/interlude step.
     PropertyResidualContext propertyContext;
-    if (cfg_.propertyPairLayerOn()) {
+    const bool trackPropertyContext = cfg_.propertyPairLayerOn() || cfg_.propertyCoverage;
+    if (trackPropertyContext) {
         propertyContext.reset(propertyInitials_);
         propertyContext.observeState(rg_, start);
     }
@@ -1135,11 +1172,22 @@ void AntColony::runAnt(StateId start)
         const EdgeId chosen = choose(cur, trace, &propertyContext, recent);
         if (chosen == kNoEdge)
             break;  // a dead end: nothing to learn here
+        cur = rg_.edge(chosen).target;
+        // DeepSeek V4.1 Flash (T23/T27): the property residual context
+        // observes every arrived marking, including a prelude/interlude step.
+        // The arrival tuple is the coverage key of this virtual visit and the
+        // pair key used by subsequent weight queries.
+        TemporalResidualTuple arrivalResiduals;
+        if (trackPropertyContext) {
+            propertyContext.observeState(rg_, cur);
+            if (cfg_.propertyCoverage)
+                arrivalResiduals = propertyContext.tuple(rg_.net());
+        }
         // DeepSeek V4.1 Flash (T12, v0.3.4): local update right after an
         // input edge is traversed; an environment move gets neither the
         // virtual visit nor the persistent pull.
         if (rg_.net().transitions[rg_.edge(chosen).transition].kind == TransitionKind::Controllable)
-            localUpdate(chosen);
+            localUpdate(chosen, cfg_.propertyCoverage ? &arrivalResiduals : nullptr);
         // DeepSeek V4.1 Flash (T9, v0.3.5): append the chosen edge to the
         // ant's recent list and keep at most tabuTenure entries. The SUT's
         // moves occupy slots in the walk's history too, but only input edges
@@ -1150,11 +1198,6 @@ void AntColony::runAnt(StateId start)
                 recent.erase(recent.begin());
         }
         path.push_back(chosen);
-        cur = rg_.edge(chosen).target;
-        // DeepSeek V4.1 Flash (T23): the property residual context observes
-        // every arrived marking, including a prelude/interlude step.
-        if (cfg_.propertyPairLayerOn())
-            propertyContext.observeState(rg_, cur);
         // DeepSeek V4.1 Flash: prelude/interlude steps stay out of the
         // pheromone history (doku section 45).
         if (pheromoneEdge(chosen))
@@ -1199,6 +1242,10 @@ void AntColony::iterate(const std::vector<StateId> &starts, bool evaporate)
         ensure();
         std::fill(antVisits_.begin(), antVisits_.end(), 0u);
     }
+    // DeepSeek V4.1 Flash (T27 C.c): the (edge, residual) virtual counts are
+    // per iteration too, and never touch the real-run coverage map.
+    if (cfg_.propertyCoverage)
+        propertyCoverageAntVisits_.clear();
 
     // GLM-5.3-Flash: keep the static off-target region current before anything
     // walks or chooses (a no-op unless the graph grew).

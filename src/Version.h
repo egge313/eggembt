@@ -163,6 +163,10 @@
 // v0.4.3 (30 December 2026): task C.b (T26): campaign aggregate residual
 // coverage in the console temporal table and temporal_properties JSON
 // (journal §79).
+//
+// v0.4.4 (30 December 2026): task C.c (T27): bounded (edge, residual) pair
+// coverage counts, virtual-only ant pair visits, and the property-coverage
+// pair count in Scratch/Persistent novelty with replay parity (journal §80).
 #pragma once
 
-#define EGGEMBT_VERSION "v0.4.3"
+#define EGGEMBT_VERSION "v0.4.4"

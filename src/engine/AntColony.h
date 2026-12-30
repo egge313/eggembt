@@ -585,6 +585,8 @@ public:
     std::uint64_t propertyCoverageVisits(EdgeId e, const TemporalResidualTuple &residuals) const;
     std::uint32_t propertyCoverageAntVisits(EdgeId e, const TemporalResidualTuple &residuals) const;
     bool propertyCoverageOn() const { return cfg_.propertyCoverage; }
+    // Upper bound on distinct (edge, residual tuple) keys in each coverage map.
+    static constexpr std::size_t kMaxPropertyCoveragePairs = 65536;
 
     // GLM-5.3-Flash: the pair store (doku section 16). Deposits are flat at
     // the arrival pair -- no back-propagation, the edge channels still do the
@@ -802,7 +804,6 @@ private:
             return static_cast<std::size_t>(h);
         }
     };
-    static constexpr std::size_t kMaxPropertyCoveragePairs = 65536;
 
     // CoPilot: `attractive` selects the MMAS floor for an attractive deposit;
     // a repellent deposit is always bounded by [0, tauMax].

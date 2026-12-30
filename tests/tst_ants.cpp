@@ -2946,6 +2946,179 @@ static void testPropertyPairsEvaporatePruneSpareAndErase()
 }
 
 // ---------------------------------------------------------------------------
+// DeepSeek V4.1 Flash (T27 C.c, 30 December 2026): property coverage pairs
+// and the Scratch/Persistent novelty term
+// ---------------------------------------------------------------------------
+
+static void testPropertyCoveragePairNoveltyAndVirtualVisits()
+{
+    Net net = makeChain(false);
+    net.properties = {{"find-end", TemporalKind::Seek, "F p7"}};
+    ReachabilityGraph rg(net);
+    const StateId start = rg.addInitial(0);
+    rg.exploreAll();
+    CoverageConfig ccfg;
+    ccfg.threshold = 100;
+    CoverageDb db(rg, ccfg);
+    pathRun(db, rg, 0, {"t0"});
+    const TransitionIndex t0 = *net.findTransition("t0");
+    const EdgeId e0 = *rg.findEdge(start, t0);
+    const StateId s1 = rg.edge(e0).target;
+    CHECK(db.edge(e0).definite == 1);
+
+    PropertyResidualContext atStart(net);
+    atStart.observeState(rg, start);
+    PropertyResidualContext atArrival = atStart;
+    atArrival.observeState(rg, s1);
+    const TemporalResidualTuple tuple = atArrival.tuple(net);
+    CHECK(!tuple.empty());
+
+    AntConfig cfg;
+    cfg.algorithm = AntAlgorithm::Scratch;
+    cfg.antsPerIteration = 2;
+    cfg.maxSteps = 1;
+    cfg.seed = 1;
+    cfg.q0 = 1.0;
+    cfg.eta = 2.0;
+    cfg.kappa = 2.0;
+    cfg.propertyCoverage = true;
+    AntColony colony(rg, db, cfg);
+    CHECK(colony.propertyCoverageOn());
+    CHECK(colony.propertyCoverageVisits(e0, tuple) == 0);
+    CHECK(colony.propertyCoverageAntVisits(e0, tuple) == 0);
+
+    const auto expected = [&](double nCov, double nAnt) {
+        const double novelty = std::pow(1.0 + nCov + cfg.eta * nAnt, -cfg.kappa);
+        return std::pow(colony.attract(e0) + 0.1, cfg.alpha)
+               * std::pow(novelty, cfg.beta)
+               * std::exp(-cfg.lambda * (colony.repel(e0) + colony.region(e0)));
+    };
+
+    // With coverage on and a non-empty arrival tuple, the pair count (not
+    // the historical edge count) drives the Scratch weight. A pair at another
+    // tuple on the same edge does not leak into this one.
+    CHECK(near(colony.inputWeight(e0, atStart), expected(0.0, 0.0), 1e-9));
+    colony.notePropertyCoverageVisit(e0, tuple);
+    colony.notePropertyCoverageVisit(e0, tuple);
+    TemporalResidualTuple other = tuple;
+    other[0].id += ":other";
+    colony.notePropertyCoverageVisit(e0, other);
+    CHECK(colony.propertyCoverageVisits(e0, tuple) == 2);
+    CHECK(colony.propertyCoverageVisits(e0, other) == 1);
+    CHECK(near(colony.inputWeight(e0, atStart), expected(2.0, 0.0), 1e-9));
+
+    // Ant traversals increment only the per-iteration virtual pair count;
+    // the real-run count is untouched. The next iterate() resets it.
+    colony.iterate({start}, /*evaporate=*/false);
+    CHECK(colony.stats().localUpdates == 2);
+    CHECK(colony.antVisits(e0) == 2);
+    CHECK(colony.propertyCoverageVisits(e0, tuple) == 2);
+    CHECK(colony.propertyCoverageAntVisits(e0, tuple) == 2);
+    CHECK(near(colony.inputWeight(e0, atStart), expected(2.0, 2.0), 1e-9));
+    colony.iterate({start}, /*evaporate=*/false);
+    CHECK(colony.stats().localUpdates == 4);
+    CHECK(colony.propertyCoverageVisits(e0, tuple) == 2);
+    CHECK(colony.propertyCoverageAntVisits(e0, tuple) == 2);  // reset, not 4
+    CHECK(near(colony.inputWeight(e0, atStart), expected(2.0, 2.0), 1e-9));
+
+    // Off: the historical edge term is unchanged and the pair API is inert.
+    AntConfig offCfg = cfg;
+    offCfg.propertyCoverage = false;
+    AntColony offColony(rg, db, offCfg);
+    CHECK(!offColony.propertyCoverageOn());
+    offColony.notePropertyCoverageVisit(e0, tuple);
+    CHECK(offColony.propertyCoverageVisits(e0, tuple) == 0);
+    CHECK(offColony.propertyCoverageAntVisits(e0, tuple) == 0);
+    const double historical = std::pow(offColony.attract(e0) + 0.1, offCfg.alpha)
+                              * std::pow(1.0 + 1.0, -offCfg.kappa * offCfg.beta)
+                              * std::exp(-offCfg.lambda
+                                         * (offColony.repel(e0) + offColony.region(e0)));
+    CHECK(near(offColony.inputWeight(e0, atStart), historical, 1e-9));
+    CHECK(near(offColony.inputWeight(e0), historical, 1e-9));
+}
+
+static void testPropertyCoverageEmptyTupleFallsBackToEdgeCount()
+{
+    // A memoryless safety property has no normalized residual obligation, so
+    // the tuple is empty even with coverage on; the historical edge count is
+    // still used for both real and virtual visits.
+    Net net = makeChain(false);
+    net.properties = {{"never-end", TemporalKind::Require, "G NOT p7"}};
+    ReachabilityGraph rg(net);
+    const StateId start = rg.addInitial(0);
+    rg.exploreAll();
+    CoverageDb db(rg);
+    pathRun(db, rg, 0, {"t0"});
+    const EdgeId e0 = *rg.findEdge(start, *net.findTransition("t0"));
+    CHECK(db.edge(e0).definite == 1);
+    PropertyResidualContext ctx(net);
+    ctx.observeState(rg, start);
+    CHECK(ctx.tuple(net).empty());
+
+    AntConfig cfg;
+    cfg.algorithm = AntAlgorithm::Scratch;
+    cfg.antsPerIteration = 2;
+    cfg.maxSteps = 1;
+    cfg.seed = 1;
+    cfg.q0 = 1.0;
+    cfg.propertyCoverage = true;
+    AntColony colony(rg, db, cfg);
+    const double before = std::pow(colony.attract(e0) + 0.1, cfg.alpha)
+                          * std::pow(1.0 + 1.0, -cfg.kappa * cfg.beta)
+                          * std::exp(-cfg.lambda * (colony.repel(e0) + colony.region(e0)));
+    CHECK(near(colony.inputWeight(e0, ctx), before, 1e-9));
+    colony.iterate({start}, /*evaporate=*/false);
+    CHECK(colony.antVisits(e0) == 2);
+    CHECK(colony.propertyCoverageVisits(e0, ctx.tuple(net)) == 0);
+    CHECK(colony.propertyCoverageAntVisits(e0, ctx.tuple(net)) == 0);
+    const double after = std::pow(colony.attract(e0) + 0.1, cfg.alpha)
+                         * std::pow(1.0 + 1.0 + cfg.eta * 2.0, -cfg.kappa * cfg.beta)
+                         * std::exp(-cfg.lambda * (colony.repel(e0) + colony.region(e0)));
+    CHECK(near(colony.inputWeight(e0, ctx), after, 1e-9));
+}
+
+static void testPropertyCoveragePairsAreBounded()
+{
+    Net net = makeChain(false);
+    net.properties = {{"find-end", TemporalKind::Seek, "F p7"}};
+    ReachabilityGraph rg(net);
+    const StateId start = rg.addInitial(0);
+    rg.exploreAll();
+    CoverageDb db(rg);
+    const EdgeId e0 = *rg.findEdge(start, *net.findTransition("t0"));
+    AntConfig cfg;
+    cfg.antsPerIteration = 0;
+    cfg.propertyCoverage = true;
+    AntColony colony(rg, db, cfg);
+    const std::size_t cap = AntColony::kMaxPropertyCoveragePairs;
+
+    auto tupleFor = [](std::size_t i) {
+        TemporalResidualTuple t;
+        TemporalResidualEntry entry;
+        entry.propertyIndex = 0;
+        entry.id = "r1:bounded:" + std::to_string(i);
+        t.push_back(std::move(entry));
+        return t;
+    };
+    for (std::size_t i = 0; i < cap; ++i) {
+        const TemporalResidualTuple t = tupleFor(i);
+        colony.notePropertyCoverageVisit(e0, t);
+    }
+    const TemporalResidualTuple first = tupleFor(0);
+    const TemporalResidualTuple last = tupleFor(cap - 1);
+    const TemporalResidualTuple overflow = tupleFor(cap);
+    CHECK(colony.propertyCoverageVisits(e0, first) == 1);
+    CHECK(colony.propertyCoverageVisits(e0, last) == 1);
+    colony.notePropertyCoverageVisit(e0, overflow);
+    CHECK(colony.propertyCoverageVisits(e0, overflow) == 0);  // new key past cap ignored
+    colony.notePropertyCoverageVisit(e0, first);
+    CHECK(colony.propertyCoverageVisits(e0, first) == 2);     // existing key still counts
+    const TemporalResidualTuple empty;
+    colony.notePropertyCoverageVisit(e0, empty);
+    CHECK(colony.propertyCoverageVisits(e0, empty) == 0);
+}
+
+// ---------------------------------------------------------------------------
 
 int main()
 {
@@ -3018,6 +3191,12 @@ int main()
          testPropertyPairSlotAlignmentAndCappedResidual},  // DeepSeek V4.1 Flash (T23)
         {"propertyPairsEvaporatePruneSpareAndErase",
          testPropertyPairsEvaporatePruneSpareAndErase},  // DeepSeek V4.1 Flash (T23)
+        {"propertyCoveragePairNoveltyAndVirtualVisits",
+         testPropertyCoveragePairNoveltyAndVirtualVisits},  // DeepSeek V4.1 Flash (T27 C.c)
+        {"propertyCoverageEmptyTupleFallsBackToEdgeCount",
+         testPropertyCoverageEmptyTupleFallsBackToEdgeCount},  // DeepSeek V4.1 Flash (T27 C.c)
+        {"propertyCoveragePairsAreBounded",
+         testPropertyCoveragePairsAreBounded},  // DeepSeek V4.1 Flash (T27 C.c)
     };
     for (const auto &t : tests) {
         const int before = g_failures;

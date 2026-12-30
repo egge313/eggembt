@@ -403,7 +403,11 @@ private:
 
     // GLM-5.3-Flash: after a successful replay, rebuild from the recording the
     // pheromones the live run would have left behind (see Session::restore).
-    void rebuildPheromones(const PersistedRun &run, const RunRecord &rec);
+    // DeepSeek V4.1 Flash (T27 C.c): restore() also reconstructs the real-run
+    // (edge, residual) coverage counts; restorePheromones() keeps the main
+    // coverage untouched, so its rebuild leaves those counts alone.
+    void rebuildPheromones(const PersistedRun &run, const RunRecord &rec,
+                           bool rebuildPropertyCoverage = true);
 
     // GLM-5.3-Flash: after a successful replay, continue the crash experiments
     // with what the run's carried trail and attribution say (see

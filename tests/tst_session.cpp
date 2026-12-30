@@ -2356,6 +2356,68 @@ static void testPropertyPairLayerFollowsTheRunAndTheRestore()
     }
 }
 
+// DeepSeek V4.1 Flash (T27 C.c, 30 December 2026): real-run property
+// coverage pairs follow credited steps and are reconstructed by restore().
+// Ant virtual visits never enter the real map; restorePheromones() does not
+// merge old coverage into a new campaign.
+static void testPropertyCoveragePairsTrackRealRunsAndRestore()
+{
+    const Net net = makeMilestoneCatastrophePropertyNet();
+    SessionConfig cfg = quick();
+    cfg.maxRuns = 1;
+    cfg.propertyCoverage = true;
+    cfg.ants.algorithm = AntAlgorithm::Scratch;
+    std::vector<PersistedRun> saved;
+    cfg.runSink = [&saved](const PersistedRun &r) { saved.push_back(r); };
+    Session session(net, cfg);
+    FakeSut sut(net, FakeSutOptions{});
+    const CampaignReport rep = session.runCampaign(sut);
+    CHECK(rep.runs.size() == 1);
+    CHECK(saved.size() == 1);
+    if (saved.size() != 1)
+        return;
+
+    const StateId start = findStateByMarking(session.graph(), Marking{1, 0, 0});
+    const StateId dead = findStateByMarking(session.graph(), Marking{0, 1, 0});
+    CHECK(start != kNoState && dead != kNoState);
+    const TransitionIndex serve = *net.findTransition("serve");
+    const EdgeId edge = *session.graph().findEdge(start, serve);
+    PropertyResidualContext ctx(net);
+    ctx.observeState(session.graph(), start);
+    ctx.observeState(session.graph(), dead);
+    const TemporalResidualTuple tuple = ctx.tuple(net);
+    CHECK(!tuple.empty());
+    CHECK(session.coverage().run(rep.runs[0].id).steps.size() == 1);
+    CHECK(session.ants().propertyCoverageVisits(edge, tuple) == 1);
+    CHECK(!session.ants().propertyCoverageVisits(
+        edge, TemporalResidualTuple{{0, "r1:not-the-arrival"}}));
+
+    {   // restore() replays the recorded step and rebuilds the real pair count
+        Session restored(net, cfg);
+        CHECK(restored.restore(saved[0]).ok);
+        const StateId rstart = findStateByMarking(restored.graph(), Marking{1, 0, 0});
+        const EdgeId redge = *restored.graph().findEdge(rstart, serve);
+        CHECK(restored.ants().propertyCoverageVisits(redge, tuple) == 1);
+        CHECK(restored.ants().propertyCoverageAntVisits(redge, tuple) == 0);
+    }
+    {   // The switch controls the novelty map; off means no pair counts.
+        SessionConfig off = quick();
+        off.maxRuns = 1;
+        Session restored(net, off);
+        CHECK(restored.restore(saved[0]).ok);
+        const StateId rstart = findStateByMarking(restored.graph(), Marking{1, 0, 0});
+        const EdgeId redge = *restored.graph().findEdge(rstart, serve);
+        CHECK(restored.ants().propertyCoverageVisits(redge, tuple) == 0);
+    }
+    {   // restorePheromones() keeps the main coverage out, pair counts too.
+        Session reused(net, cfg);
+        CHECK(reused.restorePheromones(saved[0]).ok);
+        const StateId rstart = findStateByMarking(reused.graph(), Marking{1, 0, 0});
+        const EdgeId redge = *reused.graph().findEdge(rstart, serve);
+        CHECK(reused.ants().propertyCoverageVisits(redge, tuple) == 0);
+    }
+}
+
 // GLM-5.3-Flash: the environment feed (doku section 12, item 3). How often
 // each SUT move was offered versus taken is counted per label and feeds the
 // ants' environment moves and the suggester's robustness estimate.
@@ -3659,6 +3721,8 @@ int main()
          testPropertySuffixForkSeparatesLiveRoutes},  // DeepSeek V4.1 Flash (T23)
         {"propertyPairLayerFollowsTheRunAndTheRestore",
          testPropertyPairLayerFollowsTheRunAndTheRestore},  // DeepSeek V4.1 Flash (T23)
+        {"propertyCoveragePairsTrackRealRunsAndRestore",
+         testPropertyCoveragePairsTrackRealRunsAndRestore},  // DeepSeek V4.1 Flash (T27 C.c)
         {"theEnvironmentFeedCountsOffersAndTakes", testTheEnvironmentFeedCountsOffersAndTakes},  // GLM-5.3-Flash
         {"aPredictedCrashIsCertainAtFirstHit", testAPredictedCrashIsCertainAtFirstHit},  // GLM-5.3-Flash
         {"anImplicitCrashEntryGrowsToItsBudget", testAnImplicitCrashEntryGrowsToItsBudget},  // GLM-5.3-Flash

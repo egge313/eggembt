@@ -33,12 +33,12 @@ On real runs only (definite beliefs; ant visits are never real coverage), record
 Report.cpp, CoverageDb.{h,cpp} if needed.
 Aggregate the persisted real-run facts per property across a campaign: union of distinct residuals reached, vacuity when no run left the initial residual, and whether a response antecedent was ever triggered. Add the figures to the console "Temporal properties" table and as additive fields to `temporal_properties` in the JSON, keeping replay/report parity and unchanged output when no coverage was recorded.
 
-### C.c — ant virtual visits and (edge, residual) novelty
+### C.c — ant virtual visits and (edge, residual) novelty (done in T27, journal.md §80)
 
 AntColony.{h,cpp}, Session.cpp.
 Track per-iteration ant visits as virtual only (never counted as real coverage) and count `(edge, normalized residual tuple)` pairs, bounded, for coverage visits. When `--property-coverage` is on, let the Scratch/Persistent count-based novelty term use the `(edge, residual)` count for non-trivially-constant properties; keep the historical edge term when off, and preserve replay parity and bounded memory.
 
-Hard part: exact semantics for vacuity/antecedent and making coverage survive persist → load → replay.
+Hard part: exact semantics for vacuity/antecedent and making coverage survive persist → load → replay. Implemented: credited real-run steps add to the bounded pair map, ant traversals add only to the per-iteration virtual pair map (reset each `iterate()`, never real), an empty normalized tuple falls back to the historical edge counts, `restore()` reconstructs the real pair map from the recorded steps, and both maps cap at 65,536 keys.
 
 ## D. Item 4 — product-goal suggester (--suggest-property-goals)
 

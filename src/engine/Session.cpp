@@ -239,7 +239,7 @@ ReplayResult Session::restorePheromones(const PersistedRun &run)
     // campaign is known as matured here and none is spared.
     if (cfg_.evaporateRestoredPheromones && pheromoneRestores_ > 0)
         ants_.age(/*spareMatureTargets=*/false);
-    rebuildPheromones(run, scratch.run(result.run));
+    rebuildPheromones(run, scratch.run(result.run), /*rebuildPropertyCoverage=*/false);
     ++pheromoneRestores_;
     return result;
 }
@@ -314,7 +314,8 @@ void Session::rebuildCrashExperiment(const PersistedRun &run)
 // strength, 0 rebuilds nothing.
 // The colony's own walk deposits (unexplored territory, sought targets) are
 // transient state of the walk, not knowledge about the SUT: not rebuilt.
-void Session::rebuildPheromones(const PersistedRun &run, const RunRecord &rec)
+void Session::rebuildPheromones(const PersistedRun &run, const RunRecord &rec,
+                                bool rebuildPropertyCoverage)
 {
     // GLM-5.3-Flash: inherited knowledge enters toned down (doku section 16).
     // Every deposit the rebuild lays -- milestone and catastrophe, edge
@@ -347,6 +348,12 @@ void Session::rebuildPheromones(const PersistedRun &run, const RunRecord &rec)
         propertyContext.observeState(rg_, rec.initial);
     for (const RunStep &step : rec.steps) {
         propertyContext.observeState(rg_, step.target);
+        // DeepSeek V4.1 Flash (T27 C.c): the real-run (edge, residual) count
+        // is derived from the same recorded walk, so a restored campaign sees
+        // the same pair coverage as the live one. Real coverage stays the
+        // definite run's alone; the colony's ant visits are virtual.
+        if (rebuildPropertyCoverage && cfg_.propertyCoverage)
+            ants_.notePropertyCoverageVisit(step.edge, propertyContext.tuple(net_));
         const TransitionIndex t = rg_.edge(step.edge).transition;
         if (t >= net_.transitions.size())
             continue;
@@ -882,6 +889,11 @@ RunReport Session::runOnce(ISutPlugin &plugin)
             // advances on every credited target, including a prelude/interlude
             // step, before the suppression skip of the trace history.
             runResiduals_.observeState(rg_, step.target);
+            // DeepSeek V4.1 Flash (T27 C.c): a credited real-run step is a
+            // definite coverage visit of its edge under the normalized
+            // residual tuple. Ant walks never reach this map.
+            if (cfg_.propertyCoverage)
+                ants_.notePropertyCoverageVisit(step.edge, runResiduals_.tuple(net_));
             // DeepSeek V4.1 Flash: prelude/interlude steps do not enter the
             // pheromone history (doku section 45).
             if (!suppressesPheromone(tr.pheromoneRole))

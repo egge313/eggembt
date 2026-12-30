@@ -80,7 +80,9 @@ pheromones in a reachability graph" have been updated. Cf.
 https://eggembt-model-based-testing-figures.ai.studio. Include them in
 the publication.
 
-T26. [New] Do C.b of 'deepseek-temporal-plan.md'.
+T26. [Done] Do C.b of 'deepseek-temporal-plan.md'.
+
+T27. [New] Do C.c of 'deepseek-temporal-plan.md'.
 
 ## A longterm tasks
 

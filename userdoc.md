@@ -1194,7 +1194,17 @@ only when no recorded run left the initial residual, and the OR of
 recorded coverage, the console table adds `distinct`, `vacuous`, and
 `antecedent` columns and `temporal_properties` carries the same five fields;
 with no recorded coverage both are unchanged and omit them. With the switch
-off, no coverage field or config key is written.
+off, no coverage field or config key is written.  While the switch is on,
+the colony also counts bounded `(edge, normalized residual tuple)` pairs:
+every credited real-run step increments the pair of its edge and arrival
+tuple, and each colony iteration separately counts its ants' virtual
+traversals of input edges under their arrival tuple.  The virtual counts
+reset every iteration and never enter the real coverage counts.  Scratch and
+Persistent (below) use these pair counts in place of the edge counts when
+the arrival tuple is non-empty; an empty tuple means every property has
+collapsed to a trivial constant or memoryless residual and keeps the
+historical edge term.  Both maps are capped at 65,536 distinct pairs, and
+`restore` reconstructs the real pair counts from the recorded steps.
 
 ---
 
@@ -1327,7 +1337,11 @@ replace the saturating `1/(1 + hits)` novelty with
 
 where `n_cov(e)` is the edge's definite real-run coverage count and
 `n_ant(e)` is its virtual visits during the current colony iteration;
-`n_ant` resets at the start of every iteration. Defaults: `eta` 0.5
+`n_ant` resets at the start of every iteration.  With
+`--property-coverage` on and a non-empty normalized arrival residual tuple,
+both counts are instead the real and virtual counts of that `(edge, tuple)`
+pair; an empty tuple keeps the historical edge counts, and with the switch
+off the pair layer is inert.  Defaults: `eta` 0.5
 (`--eta R`, 0..100), `kappa` 1.0 (`--kappa R`, 0..100). This novelty does
 not drop to a fixed 0.01 floor: a heavily covered edge loses weight
 gradually as its counts grow. The coverage saturation rule still wipes a
@@ -1791,7 +1805,7 @@ install it — prerequisites, `cmake --install`, platform notes, troubleshooting
 ### 8.1 The commands
 
 ```
-eggembt v0.4.3 - model-based testing with Petri-net specifications
+eggembt v0.4.4 - model-based testing with Petri-net specifications
 
 Usage: eggembt <command> [options]
 
@@ -4278,8 +4292,28 @@ markings, and 2,058 edges in 82.5 seconds and 73.2 seconds of CPU, reaching
 5,000-marking cap or the 300-second budget (mean run 343.1 ms, longest
 695.7 ms). The marginal yield fell from 7.7 to 6.6 new markings per run;
 the daily additions are now 5,032, 3,864, 2,718, 2,265, 1,859, and 1,578
-over 1,380 runs. The series is reported in `journal.md` §69--72 and §74
-and continued daily.
+over 1,380 runs. The series is reported in `journal.md` §69--72, §74,
+and §80 and continued daily.
+
+Day 7 used the same command with the day 7 note:
+
+    ./build/eggembt campaign contrib/long-running.json \
+      --agent "./build/long-running-agent both-fixed" \
+      --quiescence 40 --goal-priority coverage \
+      --budget 300s --max-runs 240 --max-markings 5000 \
+      --log contrib/long-running.runs.jsonl \
+      --log-file contrib/long-running.campaign.jsonl \
+      --log-note "L1 daily campaign, 30 December 2026, day 7: about 5000 new markings"
+
+Campaign entry 39 is timestamped 2026-12-30T06:27:40Z with runs from
+06:26:28Z to 06:27:40Z, and the note date agrees. It added 240 runs, 1,448
+markings, and 1,928 edges in 72.5 seconds and 65.1 seconds of CPU, reaching
+18,764 of 32,252 markings (58%) and 22,513 of 43,002 edges (52%), with all
+138 transitions and 137 places again. The run limit stopped it, not the
+5,000-marking cap or the 300-second budget (mean run 301.8 ms, longest
+390.5 ms). The marginal yield fell from 6.6 to 6.0 new markings per run;
+the daily additions are now 5,032, 3,864, 2,718, 2,265, 1,859, 1,578, and
+1,448 over 1,620 runs.
 
 **The L3 daily suite.** A second daily series was restarted on 21 December
 2026 alongside L1. It runs all five alternative trail rules plus Tabu
@@ -4299,9 +4333,10 @@ and the number of concurrent campaigns (default 4). The suite uses the
 same model, agent, quiescence, priority, 300-second budget, 240-run
 limit, and 5,000-marking cap as L1, plus `--ant-algorithm` and the chosen
 pair flag, or `--no-ants` for the control. All twenty restarted day 1
-campaigns on 21 December 2026 finished cleanly, covered all 138 transitions
-and 137 places, and stopped either on the 5,000-marking cap (nineteen) or
-on the 240-run limit (no-ants, 4,415 markings, 5,131 edges, 89.6 s CPU).
+campaigns on 21 December 2026 finished cleanly and stopped either on the
+5,000-marking cap (nineteen, all covering 138 transitions and 137 places) or
+on the 240-run limit (no-ants, 4,415 markings, 5,131 edges, 120 transitions,
+128 places, 89.6 s CPU).
 Classic recorded 179 runs, 5,009 markings, 5,542 edges, and 77.0 s CPU.
 Tabu used 74.8--75.5 s CPU and PACS 74.3--75.1 s in 179 runs with the same
 5,009/5,542; MMAS used 77.2--78.3 s, Scratch 78.0--78.2 s, and Persistent
@@ -4315,9 +4350,14 @@ and GACS with P-tail 3 found 11 more markings and 11 more edges than the
 other two modes. An earlier twelve-campaign L3 pilot on 20 December 2026
 was superseded by this restart; its record is kept in
 `docs/long-running-history.md` together with the day-by-day tables and
-short analysis for L1 days 1--6 and restarted L3. The question of whether
-P-tail and T-suffix diverge later stays open and both series continue
-daily.
+short analysis for L1 days 1--7 and restarted L3. On day 2 (30 December
+2026) all twenty campaigns stopped on the 240-run limit, covering all 138
+transitions and 137 places except no-ants (126 transitions, 131 places).
+Classic added 3,860 markings and 4,580 edges in 114.9 s CPU; the ant
+variants added 3,183--3,900 markings and the no-ants control 2,975, and
+CPU was 98.9--117.9 s. The pair-layer differences remain small. The question
+of whether P-tail and T-suffix diverge later stays open and both series
+continue daily.
 
 ### 13.10 A checklist
 

@@ -7743,3 +7743,145 @@ check.  Changed files are `src/cli/Report.cpp`, `src/Version.h`,
 C.c (ant virtual visits and `(edge, residual)` novelty) remains pending.
 `TODO.md`, `TODO-done.md`, backups, lock files, run logs, and untracked
 artifacts were not edited or staged.
+
+## 80. Update: 30 December 2026 (DeepSeek V4.1 Flash)
+
+The tasks in `TODO.md` for this round were:
+
+> T27. [New] Do C.c of 'deepseek-temporal-plan.md'.
+
+> L0. [House rule] Run all the long running tests head to head, so that
+> they are all in the same day.
+
+> L1. [Unchanged] Using the long-running test for a huge state space, do a daily
+> campaign with the following objective: Try to reach full coverage with
+> a daily effort of, say, max 5000 markings under a wall-clock cap. The
+> next day you will continue with today's pheromones and markings. My
+> hypothesis is that after a while the advance is going to be slow. IMHO
+> we may need to find a way to run eggembt as quickly as possible to the
+> unresolved markings first (this is a candidate for a new feature,
+> something like --expansionist), and only then resume to normal
+> vanilla/T-suffix order of things. Describe the longterm task test
+> setup verbatim. Report daily about the findings and progress.
+
+> L3. [Modified, Restart] Start anew an additional long-running test for all the
+> ACOs plus tabu search with P-tail/T-suffix/without plus classic plus no-ants. Keep it up
+> alongside with the original long-running.
+
+> L4. [House rule] Just run the long tests once daily. Do not overanalyse. Do
+> not worry about other load on the machine, except in obvious situation
+> (i.e. results worse than 25% off from what is expected). This is the
+> long-running tests: the results will smooth out eventually, even in a
+> couple of days.
+
+> L5. [New] For each day, write an analysis and tables of the results into
+> docs/long-running-history.md.
+
+### T27: C.c ant virtual visits and (edge, residual) novelty
+
+`AntColony` now keeps two bounded maps keyed by `(edge, normalized
+residual tuple)`, each capped at 65,536 distinct pairs.  When
+`--property-coverage` is on, `Session::runOnce()` increments the real map
+for every credited real-run step using the arrival tuple from
+`runResiduals_`; these are the definite real-run visits.  Ant traversals of
+controllable input edges increment only the separate virtual map in
+`localUpdate()`, and `iterate()` clears that map at the start of every
+iteration.  The virtual map is never merged into the real map, and
+`restorePheromones()` passes `rebuildPropertyCoverage=false` so its scratch
+coverage does not enter the campaign.  `restore()` rebuilds the real pair
+counts from the recorded steps through `rebuildPheromones()`, matching the
+live campaign.
+
+`choiceWeight()`, `inputWeight(edge, propertyContext)`, and `weight()` now
+compute and pass the arrival residual tuple when coverage or the property
+pair layer needs it.  For Scratch and Persistent only, with coverage on and
+a non-empty normalized tuple, the count-based novelty uses the
+`(edge, tuple)` real and virtual counts in place of the historical edge
+counts and edge ant visits.  An empty tuple means all residual obligations
+are trivial constants, memoryless, or invalid and falls back to the
+historical edge term.  With coverage off, the pair layer is inert and
+weights are byte-identical to the previous behavior.  `runAnt()` tracks the
+property residual context when either the pair layer or coverage is on and
+observes every arrived marking, including prelude/interlude steps, using the
+same arrival tuple for the virtual count and subsequent choices.  The
+constant `AntColony::kMaxPropertyCoveragePairs` is public so tests can check
+the cap.  No new dependencies were added.
+
+Tests added three blocks to `tests/tst_ants.cpp`:
+`propertyCoveragePairNoveltyAndVirtualVisits`,
+`propertyCoverageEmptyTupleFallsBackToEdgeCount`, and
+`propertyCoveragePairsAreBounded`.  They verify the pair-count weight for
+Scratch, separation of different tuples on one edge, per-iteration reset of
+virtual pair counts without touching the real counts, default-off
+historical weights and inert accessors, empty-tuple fallback, and the
+65,536-key cap with existing keys still incrementing and new keys ignored.
+`tests/tst_session.cpp` gained
+`propertyCoveragePairsTrackRealRunsAndRestore`, which runs a real
+`--property-coverage` Scratch campaign, checks the credited real pair count
+and virtual zero, checks `restore()` reconstructs the same real pair count
+with zero virtual count, checks coverage off records no pair, and checks
+`restorePheromones()` leaves the main coverage pair map empty.
+
+`userdoc.md` documents the bounded real and virtual `(edge, tuple)` counts
+and their use in Scratch/Persistent novelty.  `deepseek-temporal-plan.md`
+marks C.c done.  `src/Version.h` is now `v0.4.4`, with the historical
+version comments kept, and the version references in `README.md`,
+`INSTALL.md`, `userdoc.md`, `cli_test.sh`, and the publication title block
+(`Version v0.4.4`, `Draft of 30 December 2026`) were updated.
+
+### L1: day 7 (30 December 2026)
+
+L1 continued head-to-head with L3 day 2 using the same setup as day 6.
+Campaign 39 ran 240 runs from `06:26:28Z` to `06:27:40Z` (entry timestamp
+`2026-12-30T06:27:40Z`) with the note "L1 daily campaign, 30 December 2026,
+day 7: about 5000 new markings".  It added 1,448 markings and 1,928 edges,
+reached 18,764 of 32,252 markings (58%) and 22,513 of 43,002 edges (52%),
+covered all 138 transitions and 137 places, found zero faults and crashes,
+and stopped on the 240-run limit.  Wall time was 72.5 s, CPU time 65.1 s,
+mean run 301.8 ms, and longest run 390.5 ms.  The yield fell to 6.0 new
+markings per run; the series now totals 1,620 runs, 18,764 markings, and
+22,513 edges.
+
+### L3: restarted day 2 (30 December 2026)
+
+The day-2 invocation was:
+
+    ./contrib/long-running-l3.sh 2 "30 December 2026" 4
+
+All twenty campaigns finished cleanly with zero faults and zero crashes.
+First runs started between `06:27:46Z` and `06:38:38Z`, and campaign entries
+are timestamped between `06:30:43Z` and `06:41:12Z`; the notes agree on
+30 December 2026.  Every campaign ran 240 runs and stopped on the run limit,
+since none reached the 5,000-marking cap.  The nineteen ant-running
+campaigns covered all 138 transitions and 137 places; the no-ants control
+reached 7,390 markings, 8,826 edges, 126 transitions, and 131 places.
+
+Classic added 3,860 markings and 4,580 edges in 114.9 s CPU.  The ant
+variants added 3,183--3,900 markings and 3,903--4,620 edges; GACS added the
+least and MMAS with `--tsuffix 4` the most.  The no-ants control added 2,975
+markings and 3,695 edges in 98.9 s CPU.  Pair-layer differences stayed
+small and showed no consistent ordering.  `docs/long-running-history.md`
+gained the day-7 and L3 day-2 tables and analysis; the day-1 note was also
+corrected there and in `userdoc.md` to record that the no-ants control had
+120 transitions and 128 places on day 1.  `userdoc.md` §13.9 now continues
+through L1 day 7 and L3 day 2.
+
+### Verification
+
+Full CTest passed 23 of 23 tests in 50.01 seconds, including `tst_ants`,
+`tst_session`, `cli_test`, `publication_build`, and `mariadb_backend`; the
+standalone `sh cli_test.sh` reported 82 tests, 0 failures.  Against a clean
+build of HEAD `16cede2` (`v0.4.3`), default-off runs (plain, `--tsuffix 4`,
+`--ptail 3`, Scratch, and Persistent), a campaign, and a report replay
+produced identical pheromone dumps and run logs and matched output after
+masking only timing values, timestamps/event times, and the intentional
+version change from `v0.4.3` to `v0.4.4`; no default output carried
+property-coverage fields.  The publication built as `v0.4.4` and the
+publication check passed.  Changed files are `src/engine/AntColony.h/.cpp`,
+`src/engine/Session.h/.cpp`, `tests/tst_ants.cpp`, `tests/tst_session.cpp`,
+`src/Version.h`, `README.md`, `INSTALL.md`, `cli_test.sh`, `userdoc.md`,
+`deepseek-temporal-plan.md`, `publication/kettunen2026.tex/.pdf`,
+`docs/long-running-history.md`, `journal.md`, the tracked L1 diary and run
+log, and the tracked L3 diaries and run logs.  `TODO.md`, `TODO-done.md`,
+`contrib/file-server.campaign.jsonl`, backups, lock files, and untracked
+artifacts were not edited or staged.
