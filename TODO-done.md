@@ -1,3 +1,5 @@
+# Early tasks
+
 T1. Change the expression "primitive" regarding ACO into "classic"
 throughout in documentation and code. The command line flag, too.
 
@@ -53,7 +55,7 @@ T14. [New] Publication: Explain what you mean by "trail rule".
 T17. [New] The minimum level for novelty is 0.01, and the minimum
 value for channels in MMAS is 0.05. Do they have a mutual impact ?
 
-2026-12-22:
+## 2026-12-22:
 
 T17. [New, former F2] Feature: We need to introduce temporal logic to
 the specification. A satisfied TL equation matches the bonus of a
@@ -62,4 +64,15 @@ unfinished equations as well.
 
 T18. [New] Publication: Check the sanity of the changes proposed by
 Claude regarding tabu search. Possibly remove your own editing.
+
+T19. [New] Temporal logic and ACO: Implement Claude's suggestion "Ants
+as predictors". Cf. docs/temporal-logic-and-aco.md.
+
+## 2026-12-29:
+
+T20. [New] Temporal logic and ACO: Implement Claude's items 1, 3, and 4, too.
+
+T22. [Done] Continue T20 with task A of deepseek-temporal-plan-md.
+
+T23. [New] Continue T20 with task B of deepseek-temporal-plan-md.
 

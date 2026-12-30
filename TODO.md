@@ -32,63 +32,55 @@ S6. Standing order: When writing a journal entry on a TODO task, write
 a copy of the task in the journal. As TODO.md is edited for all new
 git branches, no history is saved.
 
-S7. Standing order: Always update the publication to match the current date and version.
+S7. Standing order: Always update the publication to match the current
+date and version.
 
-S8. Standing order: Do not delete entries from the bibliography. If you need to do so,
-comment them out with an explanation.
+S8. Standing order: Do not delete entries from the bibliography. If
+you need to do so, comment them out with an explanation.
 
 ## Today's tasks
 
-T6. [New] Has this been done? In temp/copsandrobbers, there is a PNML definition of the Heawood
-(14, 2) problem, described in the pdf file.  An agent is needed. Include  in our tests. 
+T6. [Query] Has this been done? In temp/copsandrobbers, there is a
+PNML definition of the Heawood (14, 2) problem, described in the pdf
+file.  An agent is needed. Include in our tests.
 
-T8. [New] Has this been done? The work of Klima, Bures, and Blaha is on generating test
-paths in the presence of negative constraints. They also claim to have
-some coverage results. Compare their ACO aproach to that of ours, may
-have an impact on improving our approach. We also need a new section
-in the publication, titled "Similar research". See
-docs/klima-bures-blaha.pdf. -- I took a look at what they have; their
-constraints can be implemented with simple Petri net tricks. IMHO the
-main difference is that Klima et al. attempt to build finite, ending,
-test runs. They do not try to reach for coverage beyond "node visited
-once". This makes me more and more attached to using temporal logic in
-our tool as well.
-
-T10. [New] Has this been done? There are other research papers for "Similar research" in
-the directory docs. -- The thing is they seem to be more about test
-sequences more than an exploratory run against the SUT. Our approach
-does have goals ("targets") and a means to get to the target
-("milestones"), but the SUT is allowed to be reactive. Moreover, we
-have a realistic approach to the software process: EggeMBT can adapt
-to bugs and still continue with our testing. EggeMBT allows for
-labeling an event as a bug ("crash"), even with a stated
-probability. It's continued presence can tested and, once verified, it
-can be avoided. Later the event (transition) can be relabelled as
-"fixed", with a similar process of verification. (The above is a
-defensive statement, perhaps can be used at some point.)
+T10. [Query] Has this been done? There are other research papers for
+"Similar research" in the directory docs. -- The thing is they seem to
+be more about test sequences more than an exploratory run against the
+SUT. Our approach does have goals ("targets") and a means to get to
+the target ("milestones"), but the SUT is allowed to be
+reactive. Moreover, we have a realistic approach to the software
+process: EggeMBT can adapt to bugs and still continue with our
+testing. EggeMBT allows for labeling an event as a bug ("crash"), even
+with a stated probability. It's continued presence can tested and,
+once verified, it can be avoided. Later the event (transition) can be
+relabelled as "fixed", with a similar process of verification. (The
+above is a defensive statement, perhaps can be used at some point.)
 
 T15. [Postponed] Second, the frontier signal itself is the candidate for a
 new feature: an expansionist mode that spends the first part of a
 day’s effort on the unresolved frontier and only then returns to the
 normal order.
 
-T16. [New] A new feature: You can label a transition as quiescent. You
+T16. [Is this done?] A new feature: You can label a transition as quiescent. You
 can set its wait-for time (which can differ from the default). If the
 transition fires, then it is an error. However, you can set the
 transition as an error to begin with. Understandably, this would ruin
 the test run wall-clockwise, but this is a necessity to cover the
 semantical ground.
 
-T19. [New] Temporal logic and ACO: Implement Claude's suggestion "Ants
-as predictors". Cf. docs/temporal-logic-and-aco.md.
+T21. [Is this done?] Need a test which compares non-temporal and temporal
+seriously. (Like 10000 states.)
 
-T20. [New] Temporal logic and ACO: Implement Claude's items 1, 3, and 4, too.
+T24: [Done] Subdivide task C of 'deepseek-temporal-plan.md' into at
+least three manageable parts: a, b, and c, etc. Do C.a.
 
-T21. [New] Need a test which compares non-temporal and temporal seriously. (Like 10000 states.)
+T25: [New] The references of the figures in the section "Example: ACO
+pheromones in a reachability graph" have been updated. Cf.
+https://eggembt-model-based-testing-figures.ai.studio. Include them in
+the publication.
 
-T22. [Done] Continue T20 with task A of deepseek-temporal-plan-md.
-
-T23. [New] Continue T20 with task B of deepseek-temporal-plan-md.
+T26. [New] Do C.b of 'deepseek-temporal-plan.md'.
 
 ## A longterm tasks
 
@@ -106,14 +98,14 @@ something like --expansionist), and only then resume to normal
 vanilla/T-suffix order of things. Describe the longterm task test
 setup verbatim. Report daily about the findings and progress.
 
-L2. A similar long-running test for --ptail/--tsuffix. Can't use
+L2. [Postponed] A similar long-running test for --ptail/--tsuffix. Can't use
 long-running; need to create a good test for this.
 
 L3. [Modified, Restart] Start anew an additional long-running test for all the
 ACOs plus tabu search with P-tail/T-suffix/without plus classic plus no-ants. Keep it up
 alongside with the original long-running.
 
-L4. Just run the long tests once daily. Do not overanalyse. Do
+L4. [House rule] Just run the long tests once daily. Do not overanalyse. Do
 not worry about other load on the machine, except in obvious situation
 (i.e. results worse than 25% off from what is expected). This is the
 long-running tests: the results will smooth out eventually, even in a
