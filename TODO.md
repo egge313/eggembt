@@ -87,7 +87,7 @@ T26. [Done] Do C.b of 'deepseek-temporal-plan.md'.
 
 T27. [Done] Do C.c of 'deepseek-temporal-plan.md'.
 
-T28. [New] Do D of 'deepseek-temporal-plan.md'.
+T28. [Done] Do D of 'deepseek-temporal-plan.md'.
 
 T29. [New] Question: In the publication, you write "The residual is
 carried but is not yet used as a pheromone memory key". Just checking:
@@ -100,6 +100,8 @@ this resolved? This might be something that belongs in the publication
 and user documentation.
 
 T31. [New] New feature: --evaporation-delay <TIME> which means there will be no evaporation until a certain time limit. Makes sense with a properly set wall clock cap (such as 2*TIME).
+
+T32. [New] Do task E of 'deepseek-temporal-plan.md'.
 
 ## A longterm tasks
 

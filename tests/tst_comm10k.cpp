@@ -193,6 +193,8 @@ struct CampaignOptions {
     std::uint64_t seed = 1;
     bool ants = true;
     std::size_t tsuffix = 4;
+    bool temporalMonitor = true;
+    bool propertyCoverage = false;
 };
 
 struct Outcome {
@@ -206,6 +208,22 @@ struct Outcome {
     bool complete = false;
     std::string stopReason;
     std::int64_t wallMs = 0;
+    // DeepSeek V4.1 Flash (T32): deterministic temporal facts for the T21
+    // comparison. Verdict counts cover every run and every property; residual
+    // counts come from --property-coverage facts; ant counts come from the
+    // colony's temporal monitor statistics.
+    std::size_t satisfied = 0;
+    std::size_t violated = 0;
+    std::size_t unfinished = 0;
+    std::size_t pending = 0;
+    std::size_t coverageRecorded = 0;
+    std::size_t residualTotal = 0;
+    std::size_t residualDistinct = 0;
+    std::size_t violatedRuns = 0;
+    std::size_t propertyViolatedOutcomes = 0;
+    std::size_t antTemporalSatisfied = 0;
+    std::size_t antTemporalViolated = 0;
+    std::size_t antTemporalCaps = 0;
 };
 
 Outcome runCampaign(const Net &net, const CampaignOptions &opts)
@@ -215,6 +233,8 @@ Outcome runCampaign(const Net &net, const CampaignOptions &opts)
     cfg.useAnts = opts.ants;
     cfg.ants.seed = opts.seed;
     cfg.ants.tsuffixLength = opts.tsuffix;
+    cfg.ants.temporalMonitor = opts.temporalMonitor;
+    cfg.propertyCoverage = opts.propertyCoverage;
     cfg.selectionSeed = opts.seed;
     cfg.poll = std::chrono::milliseconds(0);
     cfg.idleTimeout = std::chrono::milliseconds(1000);
@@ -242,15 +262,40 @@ Outcome runCampaign(const Net &net, const CampaignOptions &opts)
     o.wallMs = std::chrono::duration_cast<std::chrono::milliseconds>(
                    std::chrono::steady_clock::now() - t0)
                    .count();
+    const AntStats antStats = session.ants().stats();
+    o.antTemporalSatisfied = static_cast<std::size_t>(antStats.temporalSatisfied);
+    o.antTemporalViolated = static_cast<std::size_t>(antStats.temporalViolated);
+    o.antTemporalCaps = static_cast<std::size_t>(antStats.temporalResidualCaps);
     std::set<std::string> errors;
+    std::set<std::pair<std::string, std::string>> distinctResiduals;
     for (const RunReport &r : rep.runs) {
         o.events += r.events;
         o.stimuli += r.stimuli;
         o.longestRun = std::max(o.longestRun, r.events);
         for (const std::string &e : r.errorsReached)
             errors.insert(e);
+        bool runViolated = false;
+        for (const TemporalResult &tr : r.temporal) {
+            switch (tr.status) {
+            case TemporalStatus::Satisfied: ++o.satisfied; break;
+            case TemporalStatus::Violated: ++o.violated; runViolated = true; break;
+            case TemporalStatus::Unfinished: ++o.unfinished; break;
+            case TemporalStatus::Pending: ++o.pending; break;
+            }
+            if (tr.coverageRecorded) {
+                ++o.coverageRecorded;
+                o.residualTotal += tr.residualsReached.size();
+                for (const std::string &id : tr.residualsReached)
+                    distinctResiduals.insert({tr.name, id});
+            }
+        }
+        if (runViolated)
+            ++o.violatedRuns;
+        if (r.outcome == RunOutcome::PropertyViolated)
+            ++o.propertyViolatedOutcomes;
     }
     o.errorsSeen = errors.size();
+    o.residualDistinct = distinctResiduals.size();
     return o;
 }
 
@@ -329,6 +374,106 @@ void testTheCommunicatingModelAndShorterRuns()
     CHECK(b.longestRun <= longRuns.runEvents);
 }
 
+// DeepSeek V4.1 Flash (T32): the deterministic state, edge, residual, verdict
+// and temporal-ant counts of an outcome, excluding the reported wall time.
+std::string deterministicSignature(const Outcome &o)
+{
+    char buf[512];
+    std::snprintf(buf, sizeof(buf),
+                  "runs=%zu events=%zu stimuli=%zu longest_run=%zu states=%zu edges=%zu "
+                  "errors=%zu satisfied=%zu violated=%zu unfinished=%zu pending=%zu "
+                  "coverage=%zu residual_total=%zu residual_distinct=%zu "
+                  "violated_runs=%zu property_violated_outcomes=%zu "
+                  "ant_satisfied=%zu ant_violated=%zu ant_caps=%zu complete=%d stop=%s",
+                  o.runs, o.events, o.stimuli, o.longestRun, o.statesCovered, o.edgesCovered,
+                  o.errorsSeen, o.satisfied, o.violated, o.unfinished, o.pending,
+                  o.coverageRecorded, o.residualTotal, o.residualDistinct, o.violatedRuns,
+                  o.propertyViolatedOutcomes, o.antTemporalSatisfied, o.antTemporalViolated,
+                  o.antTemporalCaps, o.complete ? 1 : 0, o.stopReason.c_str());
+    return buf;
+}
+
+void printTemporalRow(const char *label, std::uint64_t seed, const CampaignOptions &opts,
+                      const Outcome &o)
+{
+    std::printf("comm-10k temporal %s: seed=%llu run_events=%zu max_runs=%zu monitor=%d "
+                "coverage=%d wall_ms=%lld %s\n",
+                label, (unsigned long long)seed, opts.runEvents, opts.maxRuns,
+                opts.temporalMonitor ? 1 : 0, opts.propertyCoverage ? 1 : 0,
+                (long long)o.wallMs, deterministicSignature(o).c_str());
+    std::fflush(stdout);
+}
+
+// DeepSeek V4.1 Flash (T32, T21): deterministic fixed-seed comparison of
+// non-temporal (--no-ant-monitor) and temporal ants on the 10,000-state model.
+// The assertions are on deterministic counts and consistency, never on the
+// wall-clock ratio; the wall times are printed for the reader.
+void testTemporalAntComparison()
+{
+    Net net = makeCommunicatingNet();
+    // DeepSeek V4.1 Flash (T32): keep the original run-length benchmark model
+    // untouched; add temporal properties only for this comparison. Two seeks
+    // are reachable along ordinary walks; the safety require and the forbid
+    // are violated when their error marking is visited.
+    net.properties = {
+        {"seek-goal0", TemporalKind::Seek, "F m0goal"},
+        {"seek-s2", TemporalKind::Seek, "F m1s2"},
+        {"no-m0err", TemporalKind::Require, "G NOT m0err"},
+        {"no-m3err", TemporalKind::Forbid, "F m3err"},
+    };
+    CampaignOptions nonTemporal;
+    nonTemporal.runEvents = 100;
+    nonTemporal.maxRuns = 5;
+    nonTemporal.budget = std::chrono::milliseconds(0);
+    nonTemporal.seed = 1;
+    nonTemporal.temporalMonitor = false;
+    nonTemporal.propertyCoverage = true;
+
+    CampaignOptions temporal = nonTemporal;
+    temporal.temporalMonitor = true;
+
+    const Outcome off = runCampaign(net, nonTemporal);
+    const Outcome on = runCampaign(net, temporal);
+    printTemporalRow("non-temporal", nonTemporal.seed, nonTemporal, off);
+    printTemporalRow("temporal", temporal.seed, temporal, on);
+
+    // The two arms see the same live properties and record the same coverage
+    // facts; only the ants' temporal predictor differs. Pin the deterministic
+    // state, edge, residual and verdict counts of both arms so a drift in the
+    // fixed-seed comparison cannot hide behind the printed wall times.
+    CHECK(off.runs == 5 && on.runs == 5);
+    CHECK(off.stopReason == "run limit reached" && on.stopReason == "run limit reached");
+    CHECK(off.events == 51 && off.stimuli == 51 && off.longestRun == 40);
+    CHECK(on.events == 53 && on.stimuli == 53 && on.longestRun == 21);
+    CHECK(off.statesCovered == 50 && off.edgesCovered == 51 && off.errorsSeen == 2);
+    CHECK(on.statesCovered == 53 && on.edgesCovered == 53 && on.errorsSeen == 2);
+    CHECK(off.pending == 0 && on.pending == 0);
+    CHECK(off.satisfied == 8 && off.violated == 5 && off.unfinished == 7);
+    CHECK(on.satisfied == 8 && on.violated == 5 && on.unfinished == 7);
+    CHECK(off.coverageRecorded == 5 * net.properties.size());
+    CHECK(on.coverageRecorded == 5 * net.properties.size());
+    CHECK(off.residualTotal == 28 && off.residualDistinct == 8);
+    CHECK(on.residualTotal == 28 && on.residualDistinct == 8);
+    CHECK(off.violatedRuns == 5 && off.propertyViolatedOutcomes == 5);
+    CHECK(on.violatedRuns == 5 && on.propertyViolatedOutcomes == 5);
+
+    // Non-temporal ants never run the predictor, so they never count a
+    // temporal prediction; temporal ants do, while the live monitor still
+    // records the same verdicts in both arms.
+    CHECK(off.antTemporalSatisfied == 0 && off.antTemporalViolated == 0
+          && off.antTemporalCaps == 0);
+    CHECK(on.antTemporalSatisfied == 285 && on.antTemporalViolated == 53
+          && on.antTemporalCaps == 0);
+
+    // Replaying the same fixed seed produces the same deterministic facts.
+    const Outcome nonTemporalAgain = runCampaign(net, nonTemporal);
+    CHECK(deterministicSignature(nonTemporalAgain) == deterministicSignature(off));
+    const Outcome temporalAgain = runCampaign(net, temporal);
+    CHECK(deterministicSignature(temporalAgain) == deterministicSignature(on));
+    printTemporalRow("non-temporal-repeat", nonTemporal.seed, nonTemporal, nonTemporalAgain);
+    printTemporalRow("temporal-repeat", temporal.seed, temporal, temporalAgain);
+}
+
 void runSweep(const Net &net, const std::vector<std::size_t> &sizes, std::uint64_t seed,
               std::chrono::milliseconds budget, bool ants, std::size_t tsuffix)
 {
@@ -398,13 +543,15 @@ int main(int argc, char **argv)
     std::size_t states = 0, edges = 0;
     graphStats(net, states, edges);
     std::printf("model comm-10k: %zu places, %zu transitions, %zu states, %zu edges, "
-                "%zu targets, %zu errors\n",
+                "%zu targets, %zu errors, %zu properties\n",
                 net.places.size(), net.transitions.size(), states, edges,
-                net.targetMarkings.size(), net.errorMarkings.size());
+                net.targetMarkings.size(), net.errorMarkings.size(), net.properties.size());
 
     if (selfTest) {
         testTheCommunicatingModelAndShorterRuns();
         std::printf("%s theCommunicatingModelAndShorterRuns\n", g_failures == 0 ? "PASS" : "FAIL");
+        testTemporalAntComparison();
+        std::printf("%s temporalAntComparison\n", g_failures == 0 ? "PASS" : "FAIL");
         std::printf("%d failure(s)\n", g_failures);
         return g_failures == 0 ? 0 : 1;
     }

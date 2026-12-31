@@ -7978,3 +7978,121 @@ publication built as `v0.4.5`.  Changed files are
 and `journal.md`.  `TODO.md`, `TODO-done.md`, backups, lock files and
 untracked artifacts were not edited or staged; the rows that `cli_test`
 appended to the tracked `contrib/file-server.campaign.jsonl` were reverted.
+
+## 82. Update: 31 December 2026 (DeepSeek V4.1 Flash)
+
+The tasks in `TODO.md` for this round were:
+
+> T32. [New] Do task E of 'deepseek-temporal-plan.md'.
+
+> L0. [House rule] Run all the long running tests head to head, so that
+> they are all in the same day.
+
+> L1. [Unchanged] Using the long-running test for a huge state space, do a daily
+> campaign with the following objective: Try to reach full coverage with
+> a daily effort of, say, max 5000 markings under a wall-clock cap. The
+> next day you will continue with today's pheromones and markings. My
+> hypothesis is that after a while the advance is going to be slow. IMHO
+> we may need to find a way to run eggembt as quickly as possible to the
+> unresolved markings first (this is a candidate for a new feature,
+> something like --expansionist), and only then resume to normal
+> vanilla/T-suffix order of things. Describe the longterm task test
+> setup verbatim. Report daily about the findings and progress.
+
+> L3. [Modified, Restart] Start anew an additional long-running test for all the
+> ACOs plus tabu search with P-tail/T-suffix/without plus classic plus no-ants. Keep it up
+> alongside with the original long-running.
+
+> L4. [House rule] Just run the long tests once daily. Do not overanalyse. Do
+> not worry about other load on the machine, except in obvious situation
+> (i.e. results worse than 25% off from what is expected). This is the
+> long-running tests: the results will smooth out eventually, even in a
+> couple of days.
+
+> L5. [New] For each day, write an analysis and tables of the results into
+> docs/long-running-history.md.
+
+### T32: E 10,000-state temporal comparison
+
+`tests/tst_comm10k.cpp` now defines `testTemporalAntComparison()`.  It keeps
+the existing 10,000-state/64,000-edge communicating-machines model unchanged
+for the run-length benchmark and adds four temporal properties to a copy used
+only by the comparison: two `seek` goals (`F m0goal` and `F m1s2`), a
+`require` safety property (`G NOT m0err`), and a `forbid` property
+(`F m3err`).  The comparison runs two fixed-seed campaigns (`--seed 1`,
+`--max-events 100`, `--max-runs 5`, no wall-clock budget, and
+`--property-coverage` on): one with `--no-ant-monitor` and one with the
+temporal ant monitor on.  Both arms use the same live model properties and
+record the same kind of coverage facts; only the ants' temporal predictor
+differs.
+
+The test asserts the deterministic state, edge, residual, verdict and
+ant-prediction counts of both arms.  The non-temporal arm records 5 runs,
+51 events, 50 states, 51 edges, 8 satisfied, 5 violated, 7 unfinished
+verdicts, 20 coverage-recorded property results, 28 residual visits with 8
+distinct residuals, and 5 property-violated outcomes; its ant temporal
+counters are all zero.  The temporal arm records 5 runs, 53 events, 53
+states, 53 edges, the same verdict and residual totals, and 285 ant
+satisfactions, 53 ant violations and 0 residual caps.  The test also checks
+that each violated run corresponds to a `property_violated` outcome and that
+replaying the same fixed seed reproduces the deterministic signature of both
+arms exactly.  Wall-clock times are printed for both arms and the replay, but
+no timing ratio is asserted.  The default smoke test and the run-length sweep
+keep the original property-free model.
+
+`src/Version.h` is now `v0.4.6` with the historical version comments kept,
+and the version references in `README.md`, `INSTALL.md`, `userdoc.md`,
+`cli_test.sh`, and the publication title block (`Version v0.4.6`, `Draft of
+31 December 2026`) were updated while preserving Egge's publication edits.
+`deepseek-temporal-plan.md` marks E done, `docs/eggembt_temporal_logic_plan.md`
+records the comparison, and `userdoc.md` §12.10 mentions it.  No engine or
+CLI code changed in this round, so default behavior outside the version
+string is unchanged.
+
+### L1: day 8 (31 December 2026)
+
+L1 continued head-to-head with L3 day 3 using the same setup as day 7.
+Campaign 40 ran 240 runs from `06:51:09Z` to `06:52:12Z` (entry timestamp
+`2026-12-31T06:52:12Z`) with the note "L1 daily campaign, 31 December 2026,
+day 8: about 5000 new markings".  It added 1,295 markings and 1,775 edges,
+reached 20,059 of 32,252 markings (62%) and 24,288 of 43,002 edges (56%),
+covered all 138 transitions and 137 places, found zero faults and crashes,
+and stopped on the 240-run limit.  Wall time was 62.7 s, CPU time 55.6 s,
+mean run 261.1 ms, and longest run 348.6 ms.  The yield fell to 5.4 new
+markings per run; the series now totals 1,860 runs, 20,059 markings, and
+24,288 edges.
+
+### L3: restarted day 3 (31 December 2026)
+
+The day-3 invocation was:
+
+    ./contrib/long-running-l3.sh 3 "31 December 2026" 4
+
+All twenty campaigns finished cleanly with zero faults and zero crashes.
+First runs started between `06:52:18Z` and `07:03:44Z`, and campaign entries
+are timestamped between `06:54:35Z` and `07:06:18Z`; the notes agree on
+31 December 2026.  Every campaign ran 240 runs and stopped on the run limit,
+since none reached the 5,000-marking cap.  The nineteen ant-running
+campaigns covered all 138 transitions and 137 places; the no-ants control
+reached 9,853 markings, 11,802 edges, 130 transitions, and 133 places.
+
+Classic added 2,743 markings and 3,317 edges in 99.6 s CPU.  The ant
+variants added 2,439--2,759 markings and 2,956--3,333 edges; GACS added the
+least and Tabu with `--ptail 3` the most.  The no-ants control added 2,463
+markings and 2,976 edges in 76.9 s CPU.  Ant CPU time was 94.5--106.2 s.
+Pair-layer differences stayed small and showed no consistent ordering.
+`docs/long-running-history.md` gained L1 day 8 and L3 day 3 tables and
+analysis; `userdoc.md` §13.9 now continues through L1 day 8 and L3 day 3.
+
+### Verification
+
+Full CTest passed 23 of 23 tests in 70.97 seconds, including `tst_comm10k`
+(2.77 s), `cli_test`, `publication_build`, and `mariadb_backend`; the
+standalone `sh cli_test.sh` with the built agent environment reported
+83 tests, 0 failures (gdb blocks skipped as usual).  The publication built
+as `v0.4.6` and the publication check passed.  The touched code files are
+`tests/tst_comm10k.cpp` and `src/Version.h`; the remaining changes are
+documentation, version references, the publication, and the daily long-run
+logs.  `TODO.md`, `TODO-done.md`, backups, lock files, and untracked
+artifacts were not edited or staged; the rows that `cli_test` appended to the
+tracked `contrib/file-server.campaign.jsonl` were reverted.

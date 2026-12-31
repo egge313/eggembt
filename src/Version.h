@@ -171,6 +171,10 @@
 // v0.4.5 (31 December 2026): task D (T28): the opt-in product-goal suggester
 // (--suggest-property-goals), with a bounded per-query product search and
 // marking-only fallback when the cap is hit (journal §81).
+//
+// v0.4.6 (31 December 2026): task E (T32): deterministic fixed-seed temporal
+// comparison of non-temporal and temporal ants on the 10,000-state
+// communicating-machines model (journal §82).
 #pragma once
 
-#define EGGEMBT_VERSION "v0.4.5"
+#define EGGEMBT_VERSION "v0.4.6"

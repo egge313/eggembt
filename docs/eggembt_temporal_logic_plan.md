@@ -117,6 +117,8 @@ Metrics: runs until the first real violation; real runs lost to property failure
 
 One seed is a sample, not a ranking. Use several seeds and report the spread.
 
+The deterministic 10,000-state/64,000-edge comparison is in `tests/tst_comm10k.cpp` (`testTemporalAntComparison`, T32, journal §82): it adds two `seek`, one `require`, and one `forbid` property to a copy of the communicating-machines model, runs fixed-seed non-temporal (`--no-ant-monitor`) and temporal ants with `--property-coverage`, asserts the deterministic state, edge, residual and verdict counts plus replay, and prints the wall-clock times without making their ratio a failure condition.
+
 ## 10. Risks and open points
 
 - Residual growth for nested formulas: bounded by the cap; report how often the cap is hit.

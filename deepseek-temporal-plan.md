@@ -49,11 +49,12 @@ Most self-contained engine lane after A. Good for a helper who wants code rather
 Implemented: a lazy forward product graph from the live residual context over the explored graph, capped at 4096 distinct (marking, residual) states per suggestion; accepting products seed a property goal tier ahead of ordinary coverage/target ties, while a cap hit or already-accepting current product discards the product tier and leaves marking-only distance untouched. `--suggest-property-goals` is opt-in on `run` and `campaign`, with no default output change.
 
 ## Independent lanes available now
-E. T21 — 10,000-state comparison
+E. T21 — 10,000-state comparison (done in T32, journal.md §82)
 
 Extend tests/tst_comm10k.cpp with suitable temporal properties and a deterministic fixed-seed comparison of non-temporal versus temporal ants.
 tst_comm10k.cpp already models 10,000 states / 64,000 edges; it currently lacks temporal properties.
 Open question: what should “compares seriously” assert? I’d assert deterministic state/edge/residual/verdict counts and correctness, and print wall-clock comparison without making a flaky timing ratio the only failure condition. This is a good handoff lane.
+Implemented: `testTemporalAntComparison()` adds four properties to a copy of the 10,000-state/64,000-edge model (two `seek` goals, a `require` safety property, and a `forbid`) and runs fixed-seed `--no-ant-monitor` and temporal-monitor campaigns with `--property-coverage`. It pins the deterministic run, event, state, edge, residual, verdict and ant-prediction counts, checks verdict consistency and fixed-seed replay, and prints both wall times without asserting a timing ratio. The original run-length benchmark model is unchanged.
 
 F. T20 test matrix
 
