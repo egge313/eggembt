@@ -1206,6 +1206,33 @@ collapsed to a trivial constant or memoryless residual and keeps the
 historical edge term.  Both maps are capped at 65,536 distinct pairs, and
 `restore` reconstructs the real pair counts from the recorded steps.
 
+**Property goals (`--suggest-property-goals`).** With this opt-in switch on
+`run` or `campaign`, the suggester may treat an accepting temporal product
+state as a goal.  It keeps the live run's aligned residual context (parsing
+it for this switch alone when neither the property suffix nor
+`--property-coverage` asked for it) and advances it on every consumed trace
+position.  Starting from the current belief and residual, it searches the
+explored graph forward over `(marking, residual)` product states and finds
+the reachable states whose properties all accept under the finite-trace
+rules: `require` and `seek` accept when their residual is true at the end,
+`forbid` accepts when it is false at the end, and `F s1` accepts only after
+`s1` has been observed by the residual, not merely because the current
+marking is `s1`.  These accepting product states form a goal tier after
+rare transitions and ahead of the ordinary target and coverage tiers for
+equal-cost ties; the ordinary backward distance and its marking-only goals
+remain untouched when no product goal is found or the current product state
+already accepts.  The search is lazy per suggestion and bounded at 4096
+distinct product states (the `SuggesterConfig::propertyGoalCap` field):
+if it would exceed the cap, all product goals of that query are discarded
+and the ordinary marking-only distance is used, as if the switch were off.
+Predicted violations are never invented as goals; only accepting states are
+used, and the existing error-marking and satisfied-target policies still
+decide whether a forbidden state may be entered or planned through.  With
+the switch off, suggestions, output and JSON are unchanged.  When on, the
+console guidance adds `property goals: accepting temporal product states
+(--suggest-property-goals)` and the campaign/report JSON carries
+`"suggest_property_goals":true`.
+
 ---
 
 ## 7. The ant colony
@@ -1805,7 +1832,7 @@ install it — prerequisites, `cmake --install`, platform notes, troubleshooting
 ### 8.1 The commands
 
 ```
-eggembt v0.4.4 - model-based testing with Petri-net specifications
+eggembt v0.4.5 - model-based testing with Petri-net specifications
 
 Usage: eggembt <command> [options]
 
@@ -2019,6 +2046,7 @@ Guidance (the ant colony, §7):
 | `--no-ants` | off | switch the colony off |
 | `--no-ant-monitor` | off | let the ants ignore temporal properties; the default carries the residuals and deposits definite predictions (§6.13) |
 | `--property-coverage` | off | record and aggregate per-property real-run residual coverage, vacuity and response antecedents (§6.13) |
+| `--suggest-property-goals` | off | let the suggester treat accepting temporal product states as goals; lazy and bounded per query at 4096 product states, falling back to marking-only distance on cap (§6.13) |
 | `--ant-seed N` | 1 | seed of the colony's walks |
 | `--ant-algorithm A` | classic | `classic` \| `mmas` \| `pacs` \| `gacs` \| `scratch` \| `persistent` \| `tabu`; MMAS starts the attractive channel at `tauMax` and keeps it above the floor, PACS adds a population of elite walks, GACS adds a candidate list, adaptive deposits and stagnation smoothing, Scratch/Persistent use count-based novelty and a local update, Tabu adds a recent-edge memory and aspiration to input choices (§7.1) |
 | `--mmas-tau-min-ratio R` | 0.05 | the MMAS/GACS floor as a fraction of `tauMax`, 0–1 (§7.1) |
@@ -2963,7 +2991,9 @@ Time  campaign 25.5 ms, mean run 25.4 ms (longest 25.4 ms), 313.7 events/s
   and merge switches on, the `--json` report carries them too (§10.2).
   With temporal properties and the ant monitor on, the colony line ends with
   `(temporal monitor: V violated, S satisfied)` and `, caps C` when a
-  residual hit its growth cap (§6.13).
+  residual hit its growth cap (§6.13). With `--suggest-property-goals` on,
+  a `property goals: accepting temporal product states` line names the
+  opt-in tier; it is omitted when the switch is off.
 - **Rare transitions** — when the model marks any, a `rare:` line follows
   the other guidance lines: how many there are, how many have been seen, how
   many attempts the dwells have used, and whether `--hunt-rare` is on. It is
@@ -3053,6 +3083,8 @@ knobs (§7.1), and `population_replacements`, `smoothing_events`,
 `ant_temporal_monitor` is the boolean switch of the ants' temporal predictor
 and `ant_temporal_violations`, `ant_temporal_satisfactions`, and
 `ant_temporal_caps` count its definite verdicts and residual caps (§6.13).
+`suggest_property_goals` is present (`true`) only when
+`--suggest-property-goals` is on; it is absent otherwise (§6.13).
 The `time` object carries `wall_ms`, `mean_run_ms`, `events_per_s`, and
 `cpu_ms`, the process's user plus system CPU time (§14.3). `hunt_rare` is
 the boolean campaign switch and

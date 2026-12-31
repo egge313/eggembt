@@ -7,6 +7,7 @@
 #include <limits>
 #include <queue>
 #include <random>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
@@ -21,6 +22,8 @@ std::string goalText(GoalTier t)
     switch (t) {
     case GoalTier::Rare:
         return "a rare transition that has not been seen yet";
+    case GoalTier::PropertyGoal:
+        return "an accepting temporal property state";
     case GoalTier::Target:
         return "a target (error marking, deadlock or livelock) that is still being sought";
     case GoalTier::NewTransition:
@@ -34,6 +37,36 @@ std::string goalText(GoalTier t)
     }
     return "nothing";
 }
+
+// DeepSeek V4.1 Flash (T28): a product state is a marking together with the
+// property residuals after observing its trace. The forward search keys visited
+// states by exact residual equality; key() is only the structural hash.
+struct ProductStateKey {
+    StateId state = kNoState;
+    PropertyResidualContext context;
+
+    bool operator==(const ProductStateKey &other) const
+    {
+        return state == other.state && context == other.context;
+    }
+};
+
+struct ProductStateKeyHash {
+    std::size_t operator()(const ProductStateKey &key) const noexcept
+    {
+        std::uint64_t h = 0x9E3779B97F4A7C15ULL ^ static_cast<std::uint64_t>(key.state);
+        const std::vector<TemporalResidual> &residuals = key.context.residuals();
+        for (const TemporalResidual &r : residuals) {
+            std::uint64_t mixed = r.key() + 0x9E3779B97F4A7C15ULL;
+            h ^= mixed + (h << 6) + (h >> 2);
+            h = (h ^ (h >> 30)) * 0xBF58476D1CE4E5B9ULL;
+            h = (h ^ (h >> 27)) * 0x94D049BB133111EBULL;
+            h ^= h >> 31;
+        }
+        h ^= static_cast<std::uint64_t>(residuals.size()) + 0x517CC1B727220A95ULL;
+        return static_cast<std::size_t>(h);
+    }
+};
 
 }  // namespace
 
@@ -51,6 +84,7 @@ std::uint32_t Suggester::penalty(GoalTier tier) const
 {
     switch (tier) {
     case GoalTier::Rare:          return cfg_.penaltyRare;
+    case GoalTier::PropertyGoal:  return cfg_.penaltyPropertyGoal;
     case GoalTier::Target:        return cfg_.penaltyTarget;
     case GoalTier::NewTransition: return cfg_.penaltyNewTransition;
     case GoalTier::Edge:          return cfg_.penaltyEdge;
@@ -200,17 +234,152 @@ Suggestion Suggester::suggest(const BeliefTracker &tracker)
         }
     }
 
+    // DeepSeek V4.1 Flash (T28): accepting product states as lazy goals.
+    // Starting from the live run's residual context, walk the explored graph
+    // forward over (marking, residual) states, observing each arrival marking,
+    // and keep the reachable product graph. Accepting product states are the
+    // goals of a small backward pass over that graph. The search is bounded:
+    // if it hits propertyGoalCap, the partial result is discarded and the
+    // marking-only distance below is used unchanged.
+    bool productGoalsActive = false;
+    std::unordered_map<ProductStateKey, std::size_t, ProductStateKeyHash> productIndex;
+    std::vector<std::uint32_t> productDistance;
+    if (cfg_.suggestPropertyGoals && propertyContext_ && !net.properties.empty()
+        && propertyContext_->size() == net.properties.size()) {
+        std::vector<TemporalKind> kinds;
+        kinds.reserve(net.properties.size());
+        for (const TemporalProperty &property : net.properties)
+            kinds.push_back(property.kind);
+        const auto accepts = [&](const PropertyResidualContext &context) {
+            return acceptingProduct(context.residuals(), kinds);
+        };
+
+        // If the current product state already accepts, the obligations are
+        // met; there is no product goal left to pull toward. This also keeps
+        // an accepting Forbid/Require safety obligation from seeding every
+        // reachable marking as a goal.
+        if (!accepts(*propertyContext_)) {
+            const std::size_t cap = cfg_.propertyGoalCap;
+            std::vector<ProductStateKey> nodes;
+            std::vector<std::vector<std::size_t>> preds;
+            std::vector<std::uint8_t> accepting;
+            std::vector<std::size_t> queue;
+            bool capped = false;
+
+            const auto internNode = [&](ProductStateKey key, bool isAccept,
+                                        std::size_t &idx, bool &created) -> bool {
+                const auto found = productIndex.find(key);
+                if (found != productIndex.end()) {
+                    idx = found->second;
+                    created = false;
+                    return true;
+                }
+                if (productIndex.size() >= cap) {
+                    capped = true;
+                    return false;
+                }
+                idx = nodes.size();
+                created = true;
+                ProductStateKey stored = std::move(key);
+                nodes.push_back(stored);
+                productIndex.emplace(std::move(stored), idx);
+                preds.emplace_back();
+                accepting.push_back(isAccept ? 1 : 0);
+                return true;
+            };
+
+            for (StateId s : belief) {
+                std::size_t idx = 0;
+                bool created = false;
+                if (!internNode(ProductStateKey{s, *propertyContext_}, false, idx, created)) {
+                    capped = true;
+                    break;
+                }
+                if (created)
+                    queue.push_back(idx);
+            }
+
+            if (!capped) {
+                for (std::size_t qi = 0; qi < queue.size() && !capped; ++qi) {
+                    const std::size_t ni = queue[qi];
+                    if (accepting[ni])
+                        continue;
+                    const StateId u = nodes[ni].state;
+                    if (!rg_.isExpanded(u))
+                        continue;
+                    for (const Edge &ed : rg_.successors(u)) {
+                        const StateId v = ed.target;
+                        // The Veto policy never plans into (or through) a
+                        // satisfied target; keep product goals out of them too.
+                        if (vetoSatisfied && board_.forbidden(v))
+                            continue;
+                        PropertyResidualContext arrival = nodes[ni].context;
+                        arrival.observeState(rg_, v);
+                        const bool isAccept = accepts(arrival);
+                        std::size_t nj = 0;
+                        bool created = false;
+                        if (!internNode(ProductStateKey{v, std::move(arrival)}, isAccept, nj, created)) {
+                            capped = true;
+                            break;
+                        }
+                        preds[nj].push_back(ni);
+                        // An accepting state is a goal; do not search onward.
+                        if (created && !isAccept)
+                            queue.push_back(nj);
+                    }
+                }
+            }
+
+            if (!capped) {
+                std::vector<std::uint32_t> dist(nodes.size(), kInf);
+                std::vector<std::size_t> rqueue;
+                for (std::size_t i = 0; i < nodes.size(); ++i) {
+                    if (!accepting[i])
+                        continue;
+                    dist[i] = 0;
+                    rqueue.push_back(i);
+                }
+                for (std::size_t rqi = 0; rqi < rqueue.size(); ++rqi) {
+                    const std::size_t i = rqueue[rqi];
+                    for (std::size_t p : preds[i]) {
+                        if (dist[p] != kInf)
+                            continue;
+                        dist[p] = dist[i] + 1;
+                        rqueue.push_back(p);
+                    }
+                }
+                if (!rqueue.empty()) {
+                    productDistance = std::move(dist);
+                    productGoalsActive = true;
+                }
+            }
+            if (!productGoalsActive) {
+                // Cap hit or no accepting product state: discard everything
+                // and leave the marking-only distance unchanged.
+                productIndex.clear();
+                productDistance.clear();
+            }
+        }
+    }
+
     // --- distance to the nearest goal: one backward Dijkstra over the explored graph ----------
     const std::size_t n = rg_.numStates();
     std::vector<std::uint32_t> cost(n, kInf);
     std::vector<GoalTier> tier(n, GoalTier::None);
     using Item = std::pair<std::uint32_t, StateId>;
     std::priority_queue<Item, std::vector<Item>, std::greater<Item>> heap;
-    std::size_t goalSeeds = 0;
+    std::size_t goalSeeds = productGoalsActive ? 1 : 0;
 
     // DeepSeek V4.1 Flash: a rare goal wins an equal-cost tie against any
-    // other tier (the historical tiers keep their mutual order).
-    const auto tierRank = [](GoalTier t) { return t == GoalTier::Rare ? 0 : 1; };
+    // other tier; an accepting property goal wins over the historical
+    // coverage/target tiers, which keep their mutual order (T28).
+    const auto tierRank = [](GoalTier t) {
+        if (t == GoalTier::Rare)
+            return 0;
+        if (t == GoalTier::PropertyGoal)
+            return 1;
+        return 2;
+    };
     const auto seed = [&](StateId u, std::uint32_t c, GoalTier t) {
         ++goalSeeds;
         if (c < cost[u] || (c == cost[u] && tierRank(t) < tierRank(tier[u]))) {
@@ -371,6 +540,26 @@ Suggestion Suggester::suggest(const BeliefTracker &tracker)
                 if (vetoSatisfied)
                     continue;
             }
+            // DeepSeek V4.1 Flash (T28): a product-goal distance is looked up
+            // by the exact arrival product state (marking, residual context),
+            // so a fork that reaches the same marking with different
+            // obligations keeps them apart.
+            if (productGoalsActive) {
+                PropertyResidualContext arrival = *propertyContext_;
+                arrival.observeState(rg_, ed.target);
+                const auto found = productIndex.find(ProductStateKey{ed.target, std::move(arrival)});
+                if (found != productIndex.end()) {
+                    const std::uint32_t pd = productDistance[found->second];
+                    if (pd != kInf) {
+                        const std::uint32_t sc = 1 + pd + cfg_.penaltyPropertyGoal;
+                        const GoalTier t = GoalTier::PropertyGoal;
+                        if (sc < best || (sc == best && tierRank(t) < tierRank(bestTier))) {
+                            best = sc;
+                            bestTier = t;
+                        }
+                    }
+                }
+            }
             if (db_.edge(e).definite == 0) {
                 const GoalTier t = edgeTier(ed);
                 const std::uint32_t sc = 1 + penalty(t);
@@ -483,9 +672,11 @@ Suggestion Suggester::suggest(const BeliefTracker &tracker)
     }
 
     // Nothing to send. Is waiting for the SUT useful, are we done, or are we stuck?
-    const bool goalsReachableFromHere = std::any_of(belief.begin(), belief.end(), [&](StateId s) {
-        return s < n && cost[s] != kInf;
-    });
+    const bool goalsReachableFromHere =
+        productGoalsActive
+        || std::any_of(belief.begin(), belief.end(), [&](StateId s) {
+               return s < n && cost[s] != kInf;
+           });
     const std::vector<std::string> expected = tracker.expectedLabels();
 
     if (goalSeeds == 0) {

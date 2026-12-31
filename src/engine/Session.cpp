@@ -77,6 +77,11 @@ SessionConfig normalized(SessionConfig c, const Net &net)
     // copy.
     c.propertyCoverage = c.propertyCoverage || c.ants.propertyCoverage;
     c.ants.propertyCoverage = c.propertyCoverage;
+    // DeepSeek V4.1 Flash (T28): either spelling enables the product-goal
+    // suggester tier; the suggester reads the resolved copy.
+    c.suggester.suggestPropertyGoals =
+        c.suggester.suggestPropertyGoals || c.suggestPropertyGoals;
+    c.suggestPropertyGoals = c.suggester.suggestPropertyGoals;
     // GLM-5.3-Flash: the carry-over factor of the restored pheromones
     // (doku section 16), kept in 0..100 for direct API users.
     c.restoredPheromonePercent = std::clamp(c.restoredPheromonePercent, 0u, 100u);
@@ -569,6 +574,13 @@ RunReport Session::runOnce(ISutPlugin &plugin)
     // each run, from the aligned initial residuals observed on the start
     // marking before any step is credited or walked.
     runResiduals_.reset(ants_.propertyInitialResiduals());
+    // DeepSeek V4.1 Flash (T28): the colony builds its aligned initial
+    // residuals only for the property pair layer or coverage. The product-goal
+    // suggester needs the same context on its own, so parse it here when the
+    // colony did not. Off, this fallback is skipped and the historical empty
+    // context stays untouched.
+    if (cfg_.suggestPropertyGoals && runResiduals_.size() != net_.properties.size())
+        runResiduals_.reset(net_);
     tracker_.beginRun(*initialIdx, "session run " + std::to_string(runCounter_));
     runResiduals_.observeState(rg_, rg_.addInitial(*initialIdx));
     ++runCounter_;

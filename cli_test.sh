@@ -58,7 +58,7 @@ hasnt() { ! grep -q -- "$1" "$TMP/out" || fail "output unexpectedly has \"$1\"";
 
 begin version
 # DeepSeek V4.1 Flash: the version follows the git branch (doku section 20).
-run 0 "$EGGEMBT" version && has "^eggembt v0[.]4[.]4$"
+run 0 "$EGGEMBT" version && has "^eggembt v0[.]4[.]5$"
 
 # GLM-5.3-Flash: the credits, byte for byte as Egge asked for them.
 begin credits
@@ -974,11 +974,11 @@ run 0 "$EGGEMBT" compare "$ELEVATOR" "$TMP/cmp-a.jsonl" "$TMP/cmp-b.jsonl" --no-
     --json "$TMP/cmp.json" \
     && has "Overlap" && has "run against run" && has "transition overlap" \
     && has "Timing split" && has "in-out" && has "e2e" \
-    && has "tool v0.4.4" && has "command eggembt campaign"
+    && has "tool v0.4.5" && has "command eggembt campaign"
 grep -q '^group,i,j,transitions,states,edges' "$TMP/ov.csv" || fail "csv lacks its header"
 grep -q '^cross,0,0,' "$TMP/ov.csv" || fail "csv lacks cross rows"
 grep -q '^within-a,0,1,' "$TMP/ov.csv" || fail "csv lacks within rows"
-grep -q '"tool":"v0.4.4","command":"eggembt campaign' "$TMP/cmp.json" \
+grep -q '"tool":"v0.4.5","command":"eggembt campaign' "$TMP/cmp.json" \
     || fail "compare json lacks the session metadata"
 grep -q '"timing":{"upper":{"measured":[1-9]' "$TMP/cmp.json" \
     || fail "compare json lacks the timing split"
@@ -2452,6 +2452,62 @@ grep -qF '"suffix_kind":"property"' "$TMP/specs/suffix-property.replay.pher.json
 grep -qF '"pairs":[{"state":"s1:1","kind":"property","residuals":[{"property_index":1,"id":"r1:F(ATOM(1:q:1))"}],"attract":1.5,"repel":0}]' \
     "$TMP/specs/suffix-property.replay.pher.json" \
     || fail "the replayed property dump lacks the rebuilt residual-keyed pair row"
+
+begin suggest-property-goals
+# DeepSeek V4.1 Flash (T28): --suggest-property-goals adds accepting temporal
+# product states as a suggester goal tier. Off is byte-identical to the
+# historical output; on, the product goal wins the one-step tie and echoes
+# only in the opt-in fields (guidance line and JSON switch).
+run 0 "$EGGEMBT" help run && has "--suggest-property-goals" \
+    && has "accepting temporal"
+run 0 "$EGGEMBT" help campaign && has "--suggest-property-goals"
+cat >"$TMP/specs/property-goals.json" <<'EOF'
+{"version":1,"name":"property-goal-cli","spec_version":"1.0","sut_version":"sut-t",
+ "places":[{"id":"s0"},{"id":"s1"},{"id":"s2"}],
+ "transitions":[{"id":"a","kind":"controllable","label":"a"},
+                {"id":"b","kind":"controllable","label":"b"},
+                {"id":"oa","kind":"observable","label":"oa"},
+                {"id":"ob","kind":"observable","label":"ob"}],
+ "arcs":[{"from":"s0","to":"a"},{"from":"a","to":"s1"},
+         {"from":"s0","to":"b"},{"from":"b","to":"s2"},
+         {"from":"s1","to":"oa"},{"from":"oa","to":"s0"},
+         {"from":"s2","to":"ob"},{"from":"ob","to":"s0"}],
+ "markings":{"initial":[{"name":"start","tokens":{"s0":1}}],
+             "target":[{"name":"idle","tokens":{"s0":1}}]},
+ "properties":[{"name":"find-s2","kind":"seek","formula":"F s2"}]}
+EOF
+rm -f "$TMP/specs/pgoal-off.log" "$TMP/specs/pgoal-off.json" \
+    "$TMP/specs/pgoal-on.log" "$TMP/specs/pgoal-on.json" \
+    "$TMP/specs/pgoal-campaign.json"
+run 0 "$EGGEMBT" run "$TMP/specs/property-goals.json" --simulate --quiescence 40 \
+    --no-ants --seed 0 --no-color --log "$TMP/specs/pgoal-off.log" \
+    --json "$TMP/specs/pgoal-off.json"
+if grep -q 'suggest_property_goals' "$TMP/specs/pgoal-off.json"; then
+    fail "the default-off report carries suggest_property_goals"
+fi
+if grep -q 'property goals:' "$TMP/out"; then
+    fail "the default-off guidance mentions property goals"
+fi
+run 0 "$EGGEMBT" run "$TMP/specs/property-goals.json" --simulate --quiescence 40 \
+    --no-ants --seed 0 --no-color --suggest-property-goals \
+    --log "$TMP/specs/pgoal-on.log" --json "$TMP/specs/pgoal-on.json" \
+    && has "property goals: accepting temporal product states"
+grep -qF '"suggest_property_goals":true' "$TMP/specs/pgoal-on.json" \
+    || fail "the opt-in report does not echo suggest_property_goals"
+# Off takes the lower transition index a first; on, the accepting arrival of
+# b (F s2) wins the tie against the still-uncovered ordinary edge.
+run 0 "$EGGEMBT" report "$TMP/specs/property-goals.json" \
+    --log "$TMP/specs/pgoal-off.log" --trace 1 --no-color \
+    && has "start > a > oa > b > ob"
+run 0 "$EGGEMBT" report "$TMP/specs/property-goals.json" \
+    --log "$TMP/specs/pgoal-on.log" --trace 1 --no-color \
+    && has "start > b > ob > a > oa"
+run 0 "$EGGEMBT" campaign "$TMP/specs/property-goals.json" --simulate --quiescence 40 \
+    --no-ants --seed 0 --max-runs 1 --no-color --suggest-property-goals \
+    --json "$TMP/specs/pgoal-campaign.json" \
+    && has "property goals: accepting temporal product states"
+grep -qF '"suggest_property_goals":true' "$TMP/specs/pgoal-campaign.json" \
+    || fail "the campaign report does not echo suggest_property_goals"
 
 begin livelock-detection-at-run-time
 # the SUT can only tick and tock; with a short livelock timeout the run must end as a livelock

@@ -7885,3 +7885,96 @@ publication check passed.  Changed files are `src/engine/AntColony.h/.cpp`,
 log, and the tracked L3 diaries and run logs.  `TODO.md`, `TODO-done.md`,
 `contrib/file-server.campaign.jsonl`, backups, lock files, and untracked
 artifacts were not edited or staged.
+
+## 81. Update: 31 December 2026 (DeepSeek V4.1 Flash)
+
+The task in `TODO.md` for this round was:
+
+> T28. [New] Do D of 'deepseek-temporal-plan.md'.
+
+### T28: D product-goal suggester (`--suggest-property-goals`)
+
+`Suggester` gained the opt-in `--suggest-property-goals` tier
+(`GoalTier::PropertyGoal`) and the three `SuggesterConfig` fields
+`suggestPropertyGoals` (default `false`), `propertyGoalCap` (default 4096)
+and `penaltyPropertyGoal` (default 0).  `SessionConfig::suggestPropertyGoals`
+spells the same switch for API callers; `normalized()` resolves either
+spelling into the suggester copy, and `Session::runOnce()` builds the live
+`PropertyResidualContext` itself when the switch is on but neither the
+property suffix nor `--property-coverage` asked the colony for one.
+
+On each suggestion with the switch on and a non-empty aligned residual
+context, `Suggester::suggest()` first checks whether the current product
+state already accepts.  If it does, no product goal pulls anywhere; if it
+does not, a lazy forward search starts from every marking in the current
+belief at the current residual context and walks the explored graph over
+`(marking, residual)` product states, observing each arrival marking and
+stopping expansion at accepting products.  Acceptance uses the existing
+`acceptingProduct()` contract: every Require/Seek residual must have
+`atEnd() == True`, every Forbid residual must have `atEnd() == False`, and
+`F s1` accepts only after `s1` has been observed by the residual, never
+merely because the current marking is `s1`.  Invalid, Unknown and capped
+residuals never accept.  The visited product graph is capped at
+`propertyGoalCap` distinct states; if the cap is hit, the partial graph and
+any accepting states found before the cap are discarded and the ordinary
+marking-only backward distance is left untouched, exactly as if the switch
+were off.  Otherwise a small backward BFS from the accepting products gives
+the exact product distance for each candidate edge's arrival product state
+`(target, observed residual)`, and the candidate scores one plus that
+distance plus `penaltyPropertyGoal`.  A product goal outranks ordinary
+target and coverage tiers on equal cost, and `GoalTier` is ordered `Rare`,
+`PropertyGoal`, `Target`, `NewTransition`, `Edge`, `Frontier`, `None`.
+Predicted violations are never turned into goals; only accepting products
+are used, and the existing satisfied-target veto and error-marking policy
+still govern forbidden targets and plans through them.
+
+With the switch on, the console guidance adds `property goals: accepting
+temporal product states (--suggest-property-goals)` and the campaign/report
+JSON adds `"suggest_property_goals":true`; both are absent when the switch
+is off, so default output and behaviour stay byte-identical.  The new flag
+is accepted by `run` and `campaign` and documented in their help.
+
+Tests added four blocks to `tests/tst_suggest.cpp`
+(`propertyGoalAcceptingProductStates`,
+`propertyGoalDoesNotSeekPredictedViolations`,
+`propertyGoalRespectsAllProperties`, and
+`propertyGoalCapFallsBackToMarkingOnly`) covering Require/Seek/Forbid
+acceptance, unobserved `F s1`, the already-accepting product, all-property
+filtering, and the cap fallback at caps 0, 1 and 2.  `tests/tst_session.cpp`
+gained `suggestPropertyGoalsSteersTheFirstInput`, which runs a symmetric
+three-branch model with `Seek F s2` and checks that the switch alone,
+without the property suffix or coverage, builds the residual context and
+steers the first input from `a` to `b`.  `cli_test.sh` gained the
+`suggest-property-goals` block covering help text, the opt-in guidance and
+JSON field, default-off absence, the first-input difference in replayed
+reports, and the campaign JSON echo.
+
+`userdoc.md` documents the switch, its tier and cap, and the JSON field;
+`deepseek-temporal-plan.md` marks D done and `docs/eggembt_temporal_logic_plan.md`
+records the implementation.  `src/Version.h` is now `v0.4.5` with the
+historical version comments kept, and the version references in `README.md`,
+`INSTALL.md`, `userdoc.md`, `cli_test.sh`, and the publication title block
+(`Version v0.4.5`, `Draft of 31 December 2026`) were updated while keeping
+Egge's publication edits.  No new dependencies were added.
+
+### Verification
+
+Full CTest passed 23 of 23 tests in 65.69 seconds, including `tst_suggest`,
+`tst_session`, `tst_temporal`, `cli_test`, `publication_build`, and
+`mariadb_backend`; the standalone `sh cli_test.sh` reported 83 tests,
+0 failures (agent-only blocks skipped as usual without their environment
+variables).  Against a clean build of HEAD `9ec56e1` (`v0.4.4`), default-off
+plain and seeded-ant runs, a campaign, and a report replay on the temporal
+model produced matching JSON, run logs, console output and reports after
+masking only timing values, timestamps/event times, temporary paths, and
+the intentional version change from `v0.4.4` to `v0.4.5`; no default output
+carried `suggest_property_goals` or the property-goals guidance line.  The
+publication built as `v0.4.5`.  Changed files are
+`src/engine/Suggester.h/.cpp`, `src/engine/Session.h/.cpp`,
+`src/cli/Commands.cpp`, `src/cli/Report.cpp`, `tests/tst_suggest.cpp`,
+`tests/tst_session.cpp`, `cli_test.sh`, `src/Version.h`, `README.md`,
+`INSTALL.md`, `userdoc.md`, `deepseek-temporal-plan.md`,
+`docs/eggembt_temporal_logic_plan.md`, `publication/kettunen2026.tex/.pdf`,
+and `journal.md`.  `TODO.md`, `TODO-done.md`, backups, lock files and
+untracked artifacts were not edited or staged; the rows that `cli_test`
+appended to the tracked `contrib/file-server.campaign.jsonl` were reverted.

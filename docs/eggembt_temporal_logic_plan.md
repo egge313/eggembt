@@ -94,9 +94,11 @@ Simplify after each step: constant folding, absorption, idempotence, sorted oper
 
 **Tests.** A fork model in which two routes reach the same marking with different obligations open (for example `F s1` and `G(p -> F q)`). The property suffix must separate them where the edge channel cannot. Verify replay reproduces the same store.
 
-## 8. Phase 5 (optional, last): the suggester (flag `--suggest-property-goals`)
+## 8. Phase 5 (optional, last): the suggester (flag `--suggest-property-goals`) (done in T28, journal.md §81)
 
 Extend the goal distance of Section 6.1 with a tier of accepting product states: a marking from which, with the current residual, a definite satisfaction of a `seek` is reachable in the explored graph. Compute lazily and boundedly (the number of product states per query is capped; fall back to marking-only distance when the cap is hit). Do not include predicted violations as goals in live suggestions unless the existing error-marking policy already does.
+
+Implemented: `PropertyResidualContext` is available to the suggester, which searches the explored graph forward over `(marking, residual)` product states from the current belief, bounded at 4096 distinct product states per suggestion. Accepting products (Require/Seek true at end, Forbid false at end) form the optional `GoalTier::PropertyGoal` tier; if the cap is hit, the partial result is discarded and the ordinary marking-only distance is used. Default off, so output is unchanged when the flag is off.
 
 ## 9. Evaluation protocol (run only after Phases 1-4 pass their tests)
 

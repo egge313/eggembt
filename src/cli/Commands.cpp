@@ -839,6 +839,10 @@ static void printCommandHelp(std::ostream &dest, const std::string &command)
             << "                          residuals and deposits definite predictions)\n"
             << "    --property-coverage   record per-property residual coverage on real\n"
             << "                          runs (default off)\n"
+            << "    --suggest-property-goals  let the suggester treat accepting temporal\n"
+            << "                          property product states as goals (default off;\n"
+            << "                          bounded per query, falling back to marking-only\n"
+            << "                          goals when the product-state cap is hit)\n"
             << "    --ant-seed N          seed of the ants' random choices\n"
             << "    --ant-algorithm A     classic | mmas | pacs | gacs | scratch |\n"
             << "                          persistent | tabu: the colony's rule; mmas\n"
@@ -2800,7 +2804,7 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
                        "require-complete", "strict",
                        "flat-catastrophe", "sync-events", "coverage-elements",
                        "evaporate-between-runs", "evaporate-restored-pheromones", "hunt-rare",
-                       "property-coverage",
+                       "property-coverage", "suggest-property-goals",
                        "merge-good-only", "merge-bad-only"});  // DeepSeek V4.1 Flash
     // DeepSeek V4.1 Flash (T2): one option, one or more transition ids.
     spec.multiValued.insert("edge-channel-saturation-detection");
@@ -3055,6 +3059,9 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
     // DeepSeek V4.1 Flash (T20 lane C / T24 C.a): record per-run residual
     // coverage when asked; normalized() also copies it to the colony.
     cfg.propertyCoverage = args.has("property-coverage");
+    // DeepSeek V4.1 Flash (T28): accepting temporal product states as a
+    // suggester goal tier; normalized() copies it to the suggester.
+    cfg.suggestPropertyGoals = args.has("suggest-property-goals");
     // DeepSeek V4.1 Flash (T4, v0.3.3): a marking cap counts fresh markings,
     // not graph size (--max-states).
     cfg.maxMarkings = static_cast<std::size_t>(maxMarkings);
@@ -3528,6 +3535,10 @@ int runCommand(const std::vector<std::string> &argv, std::ostream &stdoutStream,
     // DeepSeek V4.1 Flash: what the suggester does with a satisfied target
     // (doku section 28). Veto is the default and the historical behaviour.
     log.out << "  satisfied targets: " << toString(sessionCfg.suggester.satisfiedTargets) << "\n";
+    // DeepSeek V4.1 Flash (T28): only when opted in, so the default guidance
+    // output keeps its historical shape.
+    if (sessionCfg.suggester.suggestPropertyGoals)
+        log.out << "  property goals: accepting temporal product states (--suggest-property-goals)\n";
     log.out << "  post-mortems: on deviation " << toString(sessionCfg.dumps.onDeviation) << ", on quiescence "
             << toString(sessionCfg.dumps.onQuiescence) << ", on livelock " << toString(sessionCfg.dumps.onLivelock)
             << "\n";

@@ -5,6 +5,12 @@
 //                  has hunting attempts left (DeepSeek V4.1 Flash, --hunt-rare;
 //                  doku section 30). While such a goal is reachable it wins
 //                  over every other tier.
+//   PropertyGoal   an accepting product state of the temporal properties
+//                  (DeepSeek V4.1 Flash, T28, --suggest-property-goals): a
+//                  marking reachable from the current residual context whose
+//                  residuals accept the property ends.  Computed lazily from
+//                  the explored graph and bounded per query; over the cap the
+//                  suggester falls back to marking-only goals.
 //   Target         a state of a target still being sought (error marking,
 //                  deadlock, terminal cycle; see TargetBoard)
 //   NewTransition  an edge whose transition has never been definitely covered
@@ -125,6 +131,16 @@ struct SuggesterConfig {
     bool huntRare = false;
     std::uint32_t penaltyRare = 0;  // tier penalty, in steps
 
+    // DeepSeek V4.1 Flash (T28): treat accepting temporal product states as
+    // goals (--suggest-property-goals). Off is the historical behaviour; the
+    // marking-only goal distance is untouched. The forward product search
+    // examines at most propertyGoalCap distinct (marking, residual-context)
+    // states per suggestion; if it would exceed the cap, all product goals of
+    // this query are discarded and the ordinary marking-only distance is used.
+    bool suggestPropertyGoals = false;
+    std::size_t propertyGoalCap = 4096;
+    std::uint32_t penaltyPropertyGoal = 0;  // tier penalty, in steps
+
     // GLM-5.3-Flash: 0 breaks exact ties deterministically (more robust input,
     // then lower transition index); a non-zero seed chooses reproducibly at
     // random among exactly equal candidates. Copied from
@@ -140,7 +156,7 @@ enum class SuggestionStatus {
     Stuck     // goals exist but none is reachable from here: end the run, restart
 };
 
-enum class GoalTier : std::uint8_t { Rare, Target, NewTransition, Edge, Frontier, None };
+enum class GoalTier : std::uint8_t { Rare, PropertyGoal, Target, NewTransition, Edge, Frontier, None };
 
 struct Suggestion {
     SuggestionStatus status = SuggestionStatus::Stuck;

@@ -84,10 +84,10 @@
         Hausjärvi, Finland \\
         \texttt{esa.kettunen@gmx.com} \\
         \ \\
-                Version v0.4.4
+                Version v0.4.5
        }
   
-\date{Draft of 30 December 2026}
+\date{Draft of 31 December 2026}
 
 \begin{document}
 
@@ -158,7 +158,7 @@ input-output conformance; ioco; quiescence; AI; artificial intelligence; AI agen
 \subsection{Scope}
 
 Egge's Model-Based Tester, \texttt{eggembt}, tests a system under test
-(SUT) against a Petri-net specification.  Petri nets, introduced by
+(SUT) against a Petri net specification.  Petri nets, introduced by
 Petri \cite{petri1962kommunikation}, are a classical model of
 concurrent and distributed systems \cite{murata1989petri}, and
 deriving tests from a model is the subject of model-based testing
@@ -167,18 +167,19 @@ oracle, so that a step of the system under test (abbr.~SUT), which the
 net cannot explain, is either a bug candidate or a specification
 error, and the part of the net that no run has visited is untested.
 The tool explores the reachability graph (abbr.~RG) of the net---the
-graph of every marking (the vector of petri net places and their
+graph of every marking (the vector of Petri net places and their
 contents) the net can reach, also called its state space---while it
 drives the SUT, records coverage against the RG, and suggests the next
 input.  The suggestion (which can be considered as the selection of
 the next test step) is the place where the ant colony enters: virtual
 ants walk the \emph{model}, never the SUT, and while doing so leave
 traces of pheromone making productive or promising routes more likely
-in later walks.  The heuristic we have adopted is an ant-colony
-optimization \cite{dorigo1996ants,dorigo2004aco} over the reachability
-graph, which can best be explained as a computer analogy of real world
-ants exploring their surroundings and leaving pheromone trails based
-on their findings.
+in later walks.  In particular, the heuristic we have adopted is an
+ant-colony optimization (abbr.~ACO)
+\cite{dorigo1996ants,dorigo2004aco} over the reachability graph, which
+can best be explained as a computer analogy of real world ants
+exploring their surroundings and leaving pheromone trails based on
+their findings.
 
 It should be emphasized that the state space (in our case: the
 reachability graph) is often very large or infinite, which means that
@@ -187,7 +188,7 @@ usually upper bounds for available wall-time, CPU cycles, computer
 memory (RAM, SSD, or hard disk), etc. Most often model based testing
 is not, and should not be, the only testing that needs to be done.
 
-This document is an attempt to formalise exactly that pipeline.  It is
+This document is an attempt to formalise exactly that pipeline.  We will remain
 deliberately close to the code.  Where the implementation makes a
 choice that a textbook definition would leave open---for example what
 happens when a firing would exceed a place bound, or how a target
@@ -227,8 +228,9 @@ a synonym for the reachability graph, and for implementation names such as
 
 \section{Petri nets with tester semantics}\label{sec:nets}
 
-Our nets are Place/Transition nets with weighted ordinary arcs, weighted
-inhibitor arcs, place bounds, and typed transitions, in the classical sense of
+Our nets are Place/Transition nets (abbr.~P/T-nets) with weighted
+ordinary arcs, weighted inhibitor arcs, place bounds, and typed
+transitions, in the classical sense of
 \cite{petri1962kommunikation,murata1989petri}; the annotations of
 Section~\ref{sec:annotations} are specific to the testing tool.
 
@@ -1476,15 +1478,18 @@ belief; they are predictions, while a real run's deposits remain anchored at
 its definitely credited steps.
 
 \begin{sloppypar}
-The monitor is on by default.  \texttt{-{}-no-ant-monitor} turns it off and
-is the ants-without-monitor control; the console guidance line reports
-\texttt{(temporal monitor: V violated, S satisfied)}, and the campaign JSON
-always carries \texttt{ant\_temporal\_monitor},
-\texttt{ant\_temporal\_violations}, \texttt{ant\_temporal\_satisfactions},
-and \texttt{ant\_temporal\_caps}.  The residual is carried but is not yet
-used as a pheromone memory key; the second part of the suggestion, replacing
-the T-suffix by product states $(\text{marking},\text{residual})$, is left
-for a later step.
+
+The monitor is on by default. The flag \texttt{-{}-no-ant-monitor}
+turns it off and is the ants-without-monitor control; the console
+guidance line reports \texttt{(temporal monitor: V violated, S
+  satisfied)}, and the campaign log always carries
+\texttt{ant\_temporal\_monitor}, \texttt{ant\_temporal\_violations},
+\texttt{ant\_temporal\_satisfactions}, and
+\texttt{ant\_temporal\_caps}.  The residual is carried but is not yet
+used as a pheromone memory key; the second part of the suggestion,
+replacing the T-suffix by product states
+$(\text{marking},\text{residual})$, is left for a later step.
+
 \end{sloppypar}
 
 \section{Considering which ACO variants to select}
@@ -1503,10 +1508,10 @@ campaign runs; what the colony pursues is coverage in
 exploration---markings, edges, transitions, and declared targets that
 have not been covered yet.  A reward will lose its value once the
 element is covered, a run is open-ended, the SUT makes its own
-decisions on its transitions, internal and observalble, and the graph
+decisions on its transitions, internal and observable, and the graph
 grows as new states are expanded.  The ``solution'' is not a
 permutation but an accumulation of coverage, including faults the live
-SUT exposed. Moreover, a deposit is a local, transient, lesson about
+SUT exposed. Moreover, a deposit is a local, transient lesson about
 an arrival, not a share of a global route length.
 
 Three lines of work describe a problem similar to ours.  Wagner,
@@ -1607,17 +1612,20 @@ selection.  A coverage campaign has no global best tour to rank ants by:
 the ants are local scouts, each walk ends at an arrival that is itself the
 lesson, and ranking walks by length or by new edges would bias the colony
 toward one kind of lesson.  Our MMAS option is therefore deliberately the
-bounded variant, and this document does not claim a full MMAS.
+bounded variant, and our approach makes no claim of a full MMAS.
 
 \paragraph{PACS and GACS.}
-These transfer as mechanisms.  The population bonus is the part of PACS
-that survives the change of problem: it answers ``which edges do the walks
-that keep paying use?'' without pretending that a walk is a tour.  From
-GACS survive the candidate list, the adaptive deposit weight, and the
-stagnation smoothing, which control how sharply the colony exploits, how
-strongly it reinforces, and when it deliberately blurs its own differences.
+
+These transfer as mechanisms.  The population bonus is the part of
+PACS that survives the change of problem: it answers ``which edges are
+being used by the walks that keep paying?'' without pretending that a
+walk is a tour.  From GACS survive the candidate list, the adaptive
+deposit weight, and the stagnation smoothing, which control how
+sharply the colony exploits, how strongly it reinforces, and when it
+deliberately blurs its own differences.
 
 \paragraph{ACS: Scratch and Persistent.}
+
 The Ant Colony System contributes two mechanisms that fit an open-ended
 walk better than a tour: the pseudo-random-proportional choice, in which
 with probability $q_0$ the ant takes the heaviest candidate, and the local
@@ -1631,6 +1639,7 @@ visits of the current colony iteration.  The repel channel is never touched,
 so a catastrophe lesson is not weakened by the walk.
 
 \paragraph{Soft tabu.}
+
 The Tabu rule borrows the short-term memory and the aspiration criterion
 of tabu search, not its local search: a coverage campaign has no candidate
 solution to perturb.  A hard tabu list would block the routes through
@@ -1639,6 +1648,7 @@ when the edge leads to something sought.  It shortens loops inside one walk
 and has no memory across walks (Section~\ref{sec:softtabu}).
 
 \paragraph{What the experiments say.}
+
 The fork benchmark of Section~\ref{sec:fork} is too small to separate the
 trail arithmetic: classic, MMAS, PACS, and GACS produce the same campaign
 outcome there, because the event deposits dominate the initial values and
@@ -1689,6 +1699,11 @@ scale claim for MMAS is weak, PACS's medium-scale win is not confirmed,
 the GACS translation and forward view cost more than they return, and
 Scratch and Persistent add no material coverage advantage.
 
+All in all, our experiments show surprisingly little differences
+between the ACO variants. So far, MMAS prevails by a small
+margin. Having no ants is most often clearly behind. With a different
+model, though, your mileage may vary.
+
 The experiment also shows why a portfolio needs a protocol.  The variants
 are not mutually exclusive---GACS already contains the MMAS bounds and the
 PACS population, and the forward view composes with any trail rule---but
@@ -1705,19 +1720,22 @@ against MMAS under three guidance settings at equal runs with CPU
 time---and it leaves the combinations untested, so the variants stay
 opt-in and the default stays classic.
 
-The forward view deserves its own comment, because it is the mechanism
-closest to Egge's suggestion.  It does not replace the T-suffix or the
-P-tail: those remember where the ant came from, while the view sees where
-it could go.  On an acyclic or lightly branching model the view is cheap
-and its advice is nearly exact; on a wide model the 256-marking cap makes
-it a heuristic that sees a neighbourhood, not the future.  That is the
-right trade for a tester: a wrong hint costs one choice, while an
-unbounded look-ahead would cost the campaign.  On the pipeline the two-step
-view ended 9.6\% below classic at the fixed budget because its search cut the
-run count by 15\%; at equal runs it was 0.4\% ahead, and the one-step view
-was 3.1\% below GACS at equal runs and 7.5\% below at the budget, so the
-hint did not pay for its search in this sample.  The option is therefore a
-measurable experiment, not a default.
+The forward view deserves its own comment.  It does not replace the
+T-suffix or the P-tail: those remember where the ant came from, while
+the view sees where it could go.  On an acyclic or lightly branching
+model the view is cheap and its advice is nearly exact; on a wide
+model the 256-marking cap makes it a heuristic that sees a
+neighbourhood, not the future.  That is the right trade for a tester:
+a wrong hint costs one choice, while an unbounded look-ahead would
+cost the campaign.  On the pipeline the two-step view ended 9.6\%
+below classic at the fixed budget because its search cut the run count
+by 15\%; at equal runs it was 0.4\% ahead, and the one-step view was
+3.1\% below GACS at equal runs and 7.5\% below at the budget, so the
+hint did not pay for its search in this sample.  The option is
+therefore a measurable experiment, not a default. It is worth
+mentioning, that the forward view just might prove useful in a
+situation, where the SUT is relatively slow, and the cost of the
+forward view becomes acceptable.
 
 The tentative selection rule is: classic for the default, MMAS when the
 trail bounds help on a large graph, PACS when a population of paying walks
@@ -2543,7 +2561,7 @@ the larger model.
 The lesson is not ``ants help''.  It is that one value per state
 cannot carry ``this way in is fatal'' while the target walks keep
 saying ``this state is on the way''.  The second memory gained by
-using T-suffix, keyed on how the state was reached, is able provide
+using T-suffix, keyed on how the state was reached, is able to provide
 this vital piece of information.  This is exactly the role of the
 T-suffix layer in Section~\ref{sec:tsuffix}, and it is why the layer
 is optional: on models where the safe and the bad route do not share
@@ -3372,17 +3390,18 @@ takes a different approach to testing.
 
 \subsection{The oracle and the label contract}
 
-A net $N$ is considered an oracle.  A step of the SUT that the net cannot
-explain is a deviation; a marking the net declares erroneous is a
-finding; the part of the reachability graph that no run has visited
+A net $N$ is considered an oracle.  A step of the SUT that the net
+cannot explain is a deviation; a marking the net declares erroneous is
+a finding; the part of the reachability graph that no run has visited
 remains untested.  The state space, the target phases, and the
-off-target region $\Off$ are all derived from $N$.  If $N$ is
-wrong/faulty/bias/wonked, all of them are wrong in the same way.
-Coverage is a property of the reachability graph, not a proof about
-the SUT: an erroneous specification can be covered completely, and a
-campaign can report a clean verdict, while testing the wrong system.
+off-target region $\Off$ are all derived from $N$.  If $N$ is wrong,
+faulty, biased, or wonked, all of them are wrong in the same way.  We
+should remember, that coverage is a property of the reachability
+graph, not a proof about the SUT; an erroneous specification can be
+covered completely, and a campaign can report a clean verdict, while
+testing the wrong system.
 
-The oracle is closed-world at the label boundary.  An observed label that the
+The oracle is closed world at the label boundary.  An observed label that the
 model does not know, or that is not possible anywhere in the current belief,
 is a deviation.  Silence where every possible state requires an output is a
 deviation, too.  This is a deliberate choice: the tool does not guess that an
@@ -3452,16 +3471,16 @@ choose them deliberately:
 \small
 \begin{tabular}{@{}p{0.22\textwidth}p{0.68\textwidth}@{}}
 \toprule
-criterion & question it answers \\
+Criterion & The question it answers \\
 \midrule
-transition coverage & has every declared action been exercised at least once? \\
-edge coverage & has every allowed successor relation been exercised? \\
-state coverage & has every modelled situation been reached? \\
-place coverage & has every local condition been marked? \\
-target coverage & has every declared good outcome been reached under its policy? \\
-error coverage & has every declared hazard been exposed under its policy? \\
-milestone coverage & has the campaign passed the declared waypoints? \\
-rare coverage & has a move with a declared low probability been seen within its attempt budget? \\
+Transition coverage & Has every declared action been exercised at least once? \\
+Edge coverage & Has every allowed successor relation been exercised? \\
+State coverage & Has every modelled situation been reached? \\
+Place coverage & Has every local condition been marked? \\
+Target coverage & Has every declared good outcome been reached under its policy? \\
+Error coverage & Has every declared hazard been exposed under its policy? \\
+Milestone coverage & Has the campaign passed the declared waypoints? \\
+Rare coverage & Has a move with a declared low probability been seen within its attempt budget? \\
 \bottomrule
 \end{tabular}
 \end{center}

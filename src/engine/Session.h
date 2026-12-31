@@ -150,6 +150,13 @@ struct SessionConfig {
     // enough for direct API callers.
     bool propertyCoverage = false;
 
+    // DeepSeek V4.1 Flash (T28): let the suggester treat accepting temporal
+    // product states as goals (--suggest-property-goals). Off is the
+    // historical behaviour. The resolved switch is copied to
+    // suggester.suggestPropertyGoals; setting either field is enough for
+    // direct API callers.
+    bool suggestPropertyGoals = false;
+
     // GLM-5.3-Flash: seed for the suggester's tie-breaks. 0 (the default)
     // keeps the fully deterministic choice: among equally scored inputs the
     // more robust one wins, then the lower transition index. A non-zero seed

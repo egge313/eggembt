@@ -1722,6 +1722,10 @@ JsonValue campaignJson(const Net &net, const Session &session, const CampaignRep
     // when it is on, so the default report stays byte-identical.
     if (cfg.propertyCoverage)
         o.set("property_coverage", JsonValue::boolean(true));
+    // DeepSeek V4.1 Flash (T28): emit the opt-in property-goal switch only
+    // when it is on, so the default report stays byte-identical.
+    if (cfg.suggester.suggestPropertyGoals)
+        o.set("suggest_property_goals", JsonValue::boolean(true));
     // DeepSeek V4.1 Flash: the ants' deposit on an unexplored marking or an
     // uncovered edge (v0.2.3), always emitted so the report says how strongly
     // the campaign was pushed toward the unresolved coverage frontier.

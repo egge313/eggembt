@@ -38,6 +38,9 @@ date and version.
 S8. Standing order: Do not delete entries from the bibliography. If
 you need to do so, comment them out with an explanation.
 
+S9. Standing order: In the publication, never mention Egge or egge,
+expect in the header or the appendice. Use "we" or "the author".
+
 ## Today's tasks
 
 T6. [Query] Has this been done? In temp/copsandrobbers, there is a
@@ -82,7 +85,21 @@ the publication.
 
 T26. [Done] Do C.b of 'deepseek-temporal-plan.md'.
 
-T27. [New] Do C.c of 'deepseek-temporal-plan.md'.
+T27. [Done] Do C.c of 'deepseek-temporal-plan.md'.
+
+T28. [New] Do D of 'deepseek-temporal-plan.md'.
+
+T29. [New] Question: In the publication, you write "The residual is
+carried but is not yet used as a pheromone memory key". Just checking:
+The residual will eventually be used as a pheromone memory key,
+right?"
+
+T30. [New] Question: Are there situations/circumstances where the ants
+can end up being stuck. I assume that this is not the case. How is
+this resolved? This might be something that belongs in the publication
+and user documentation.
+
+T31. [New] New feature: --evaporation-delay <TIME> which means there will be no evaporation until a certain time limit. Makes sense with a properly set wall clock cap (such as 2*TIME).
 
 ## A longterm tasks
 

@@ -3651,6 +3651,60 @@ static Net makeSlowOutputNet()
     return b.build();
 }
 
+// DeepSeek V4.1 Flash (T28): --suggest-property-goals alone (without the
+// property suffix or coverage switch) builds the live residual context and
+// lets an accepting product state win the one-step tie against an ordinary
+// uncovered transition.
+static void testSuggestPropertyGoalsSteersTheFirstInput()
+{
+    const auto makeNet = [] {
+        NetBuilder b("property-goal");
+        const auto s0 = b.place("s0");
+        const auto s1 = b.place("s1");
+        const auto s2 = b.place("s2");
+        const auto a = b.transition("a", TransitionKind::Controllable, "a");
+        const auto bgo = b.transition("b", TransitionKind::Controllable, "b");
+        const auto oa = b.transition("oa", TransitionKind::Observable, "oa");
+        const auto ob = b.transition("ob", TransitionKind::Observable, "ob");
+        b.input(s0, a).output(a, s1);
+        b.input(s0, bgo).output(bgo, s2);
+        b.input(s1, oa).output(oa, s0);
+        b.input(s2, ob).output(ob, s0);
+        b.initial("start", {{s0, 1}});
+        b.targetMarking("idle", {{s0, 1}});
+        Net net = b.build();
+        net.properties = {{"find-s2", TemporalKind::Seek, "F s2"}};
+        return net;
+    };
+
+    {   // Off: the first uncovered input by deterministic transition order.
+        const Net net = makeNet();
+        SessionConfig cfg = quick();
+        cfg.useAnts = false;
+        cfg.maxRuns = 1;
+        Session session(net, cfg);
+        FakeSut sut(net);
+        const CampaignReport rep = session.runCampaign(sut);
+        CHECK(!rep.runs.empty());
+        const std::string stimuli = stimuliOf(session, rep);
+        CHECK(!stimuli.empty() && stimuli[0] == 'a');
+    }
+    {   // On: the accepting arrival of "b" (F s2) beats "a" at equal cost.
+        const Net net = makeNet();
+        SessionConfig cfg = quick();
+        cfg.useAnts = false;
+        cfg.maxRuns = 1;
+        cfg.suggestPropertyGoals = true;
+        Session session(net, cfg);
+        CHECK(session.config().suggester.suggestPropertyGoals);
+        FakeSut sut(net);
+        const CampaignReport rep = session.runCampaign(sut);
+        CHECK(!rep.runs.empty());
+        const std::string stimuli = stimuliOf(session, rep);
+        CHECK(!stimuli.empty() && stimuli[0] == 'b');
+    }
+}
+
 static void testALocalQuiescenceWaitHoldsAnEarlyReport()
 {
     const auto run = [](std::uint32_t waitMs) {
@@ -3750,6 +3804,7 @@ int main()
         {"aRareDwellSuspendsTheIdleTimeout", testARareDwellSuspendsTheIdleTimeout},  // DeepSeek V4.1 Flash
         {"aControllableRareInputIsSentAfterItsDwell", testAControllableRareInputIsSentAfterItsDwell},  // DeepSeek V4.1 Flash
         {"aRareHuntKeepsTheCampaignAlivePastCoverage", testARareHuntKeepsTheCampaignAlivePastCoverage},  // DeepSeek V4.1 Flash
+        {"suggestPropertyGoalsSteersTheFirstInput", testSuggestPropertyGoalsSteersTheFirstInput},  // DeepSeek V4.1 Flash (T28)
         {"aLocalQuiescenceWaitHoldsAnEarlyReport", testALocalQuiescenceWaitHoldsAnEarlyReport},  // DeepSeek V4.1 Flash
     };
     for (const auto &t : tests) {

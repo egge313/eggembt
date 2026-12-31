@@ -167,6 +167,10 @@
 // v0.4.4 (30 December 2026): task C.c (T27): bounded (edge, residual) pair
 // coverage counts, virtual-only ant pair visits, and the property-coverage
 // pair count in Scratch/Persistent novelty with replay parity (journal §80).
+//
+// v0.4.5 (31 December 2026): task D (T28): the opt-in product-goal suggester
+// (--suggest-property-goals), with a bounded per-query product search and
+// marking-only fallback when the cap is hit (journal §81).
 #pragma once
 
-#define EGGEMBT_VERSION "v0.4.4"
+#define EGGEMBT_VERSION "v0.4.5"

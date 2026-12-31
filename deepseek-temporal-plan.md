@@ -40,12 +40,13 @@ Track per-iteration ant visits as virtual only (never counted as real coverage) 
 
 Hard part: exact semantics for vacuity/antecedent and making coverage survive persist → load → replay. Implemented: credited real-run steps add to the bounded pair map, ant traversals add only to the per-iteration virtual pair map (reset each `iterate()`, never real), an empty normalized tuple falls back to the historical edge counts, `restore()` reconstructs the real pair map from the recorded steps, and both maps cap at 65,536 keys.
 
-## D. Item 4 — product-goal suggester (--suggest-property-goals)
+## D. Item 4 — product-goal suggester (--suggest-property-goals) (done in T28, journal.md §81)
 
 Suggester.{h,cpp}, small wiring in Session.cpp / Commands.cpp.
 Add accepting product states as a goal tier in backward Dijkstra, bounded per query, with marking-only fallback on cap.
 Acceptance: Require/Seek when atEnd() is True, Forbid when False; F s1 accepts only after s1.
 Most self-contained engine lane after A. Good for a helper who wants code rather than docs/tests.
+Implemented: a lazy forward product graph from the live residual context over the explored graph, capped at 4096 distinct (marking, residual) states per suggestion; accepting products seed a property goal tier ahead of ordinary coverage/target ties, while a cap hit or already-accepting current product discards the product tier and leaves marking-only distance untouched. `--suggest-property-goals` is opt-in on `run` and `campaign`, with no default output change.
 
 ## Independent lanes available now
 E. T21 — 10,000-state comparison

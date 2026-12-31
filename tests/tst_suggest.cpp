@@ -1,6 +1,7 @@
 // Tests for the TargetBoard (phases of error/deadlock/livelock targets) and the
 // Suggester (coverage-directed choice of the next input).
 #include "ElevatorModel.h"
+#include "engine/AntColony.h"
 #include "engine/BeliefTracker.h"
 #include "engine/CoverageDb.h"
 #include "engine/LivelockAnalysis.h"
@@ -1121,6 +1122,312 @@ static void testRareHuntGoalsAndBudgets()
     }
 }
 
+
+// ---------------------------------------------------------------------------
+// DeepSeek V4.1 Flash (T28): accepting product states as suggester goals
+// (--suggest-property-goals; Phase 5 of the temporal plan).
+// ---------------------------------------------------------------------------
+
+// s0 -go-> s1 -back-> s0, with both edges covered. No ordinary goal remains,
+// so only the product-goal tier can pull the suggestion toward s1.
+static Net makeSeekPropertyNet()
+{
+    NetBuilder b;
+    const auto s0 = b.place("s0");
+    const auto s1 = b.place("s1");
+    const auto go = b.transition("go", TransitionKind::Controllable, "go");
+    const auto back = b.transition("back", TransitionKind::Observable, "back");
+    b.input(s0, go).output(go, s1);
+    b.input(s1, back).output(back, s0);
+    b.initial("start", {{s0, 1}});
+    return b.build();
+}
+
+static void testPropertyGoalAcceptingProductStates()
+{
+    // A Seek property is a goal after its formula accepts at the end.
+    {
+        Net n = makeSeekPropertyNet();
+        n.properties = {{"find-s1", TemporalKind::Seek, "F s1"}};
+        ReachabilityGraph rg(n);
+        rg.addInitial(0);
+        rg.exploreAll();
+        CoverageDb db(rg);
+        pathRun(db, rg, 0, {"go", "back"});  // every edge/model transition covered
+        const StateId s0 = findState(rg, Marking{1, 0});
+        const StateId s1 = findState(rg, Marking{0, 1});
+        PropertyResidualContext ctx(n);
+        ctx.observeState(rg, s0);  // the current marking is the caller's to observe
+
+        SuggesterConfig on;
+        on.suggestPropertyGoals = true;
+        Suggester sgOn(rg, db, on);
+        sgOn.setPropertyResidualContext(&ctx);
+        BeliefTracker tr(rg, &db);
+        tr.beginRun(0);
+        const Suggestion s = sgOn.suggest(tr);
+        CHECK(s.status == SuggestionStatus::Suggest && s.label == "go");
+        CHECK(s.goal == GoalTier::PropertyGoal);
+        CHECK(s.steps == 1);
+        CHECK(s.reason.find("accepting temporal property state") != std::string::npos);
+        tr.endRun(RunOutcome::Completed);
+
+        // With the flag off the historical suggestion is Done: the product
+        // tier is completely opt-in.
+        Suggester sgOff(rg, db);
+        sgOff.setPropertyResidualContext(&ctx);
+        tr.beginRun(0);
+        const Suggestion d = sgOff.suggest(tr);
+        CHECK(d.status == SuggestionStatus::Done);
+        tr.endRun(RunOutcome::Completed);
+
+        // Once the current residual accepts, no product goal remains.
+        PropertyResidualContext accepted(n);
+        accepted.observeState(rg, s0);
+        accepted.observeState(rg, s1);
+        Suggester sgSatisfied(rg, db, on);
+        sgSatisfied.setPropertyResidualContext(&accepted);
+        tr.beginRun(0);
+        const Suggestion done = sgSatisfied.suggest(tr);
+        CHECK(done.status == SuggestionStatus::Done);
+        tr.endRun(RunOutcome::Completed);
+    }
+
+    // Require/Seek accept when atEnd() is True; Forbid accepts when it is False.
+    // F s1 accepts only after s1 has been observed.
+    {
+        Net n = makeSeekPropertyNet();
+        n.properties = {{"require-s1", TemporalKind::Require, "F s1"}};
+        ReachabilityGraph rg(n);
+        rg.addInitial(0);
+        rg.exploreAll();
+        CoverageDb db(rg);
+        pathRun(db, rg, 0, {"go", "back"});
+        const StateId s0 = findState(rg, Marking{1, 0});
+        PropertyResidualContext ctx(n);
+        ctx.observeState(rg, s0);
+        SuggesterConfig on;
+        on.suggestPropertyGoals = true;
+        Suggester sg(rg, db, on);
+        sg.setPropertyResidualContext(&ctx);
+        BeliefTracker tr(rg, &db);
+        tr.beginRun(0);
+        const Suggestion s = sg.suggest(tr);
+        CHECK(s.status == SuggestionStatus::Suggest && s.label == "go");
+        CHECK(s.goal == GoalTier::PropertyGoal);
+        tr.endRun(RunOutcome::Completed);
+    }
+    {
+        // Forbid G NOT s1: NOT s1 is forbidden eventually, so s1 satisfies
+        // the obligation; when the residual's atEnd() is False it accepts.
+        Net n = makeSeekPropertyNet();
+        n.properties = {{"eventually-s1", TemporalKind::Forbid, "G NOT s1"}};
+        ReachabilityGraph rg(n);
+        rg.addInitial(0);
+        rg.exploreAll();
+        CoverageDb db(rg);
+        pathRun(db, rg, 0, {"go", "back"});
+        const StateId s0 = findState(rg, Marking{1, 0});
+        PropertyResidualContext ctx(n);
+        ctx.observeState(rg, s0);
+        SuggesterConfig on;
+        on.suggestPropertyGoals = true;
+        Suggester sg(rg, db, on);
+        sg.setPropertyResidualContext(&ctx);
+        BeliefTracker tr(rg, &db);
+        tr.beginRun(0);
+        const Suggestion s = sg.suggest(tr);
+        CHECK(s.status == SuggestionStatus::Suggest && s.label == "go");
+        CHECK(s.goal == GoalTier::PropertyGoal);
+        tr.endRun(RunOutcome::Completed);
+    }
+    {
+        // F s1 must not count as accepted merely because the current marking
+        // is s1: the current marking has not been observed by the context yet.
+        // Observing the next stay step is what turns F s1 into True.
+        NetBuilder b;
+        const auto s1 = b.place("s1");
+        const auto stay = b.transition("stay", TransitionKind::Controllable, "stay");
+        b.input(s1, stay).output(stay, s1);
+        b.initial("start", {{s1, 1}});
+        Net n = b.build();
+        n.properties = {{"find-s1", TemporalKind::Seek, "F s1"}};
+        ReachabilityGraph rg(n);
+        rg.addInitial(0);
+        rg.exploreAll();
+        CoverageDb db(rg);
+        pathRun(db, rg, 0, {"stay"});
+
+        SuggesterConfig on;
+        on.suggestPropertyGoals = true;
+        BeliefTracker tr(rg, &db);
+        tr.beginRun(0);
+
+        PropertyResidualContext unobserved(n);  // reset only: s1 not observed
+        Suggester sgUnobserved(rg, db, on);
+        sgUnobserved.setPropertyResidualContext(&unobserved);
+        const Suggestion u = sgUnobserved.suggest(tr);
+        CHECK(u.status == SuggestionStatus::Suggest && u.label == "stay");
+        CHECK(u.goal == GoalTier::PropertyGoal);
+
+        const StateId s1id = findState(rg, Marking{1});
+        PropertyResidualContext observed(n);
+        observed.observeState(rg, s1id);
+        Suggester sgObserved(rg, db, on);
+        sgObserved.setPropertyResidualContext(&observed);
+        const Suggestion o = sgObserved.suggest(tr);
+        CHECK(o.status == SuggestionStatus::Done);
+        tr.endRun(RunOutcome::Completed);
+    }
+}
+
+// A forbidden formula that is already satisfied at the current state must not
+// turn every safe state into a goal; only a real outstanding obligation does.
+static void testPropertyGoalDoesNotSeekPredictedViolations()
+{
+    // s0 -spin-> s0 and s0 -go-> s1 -back-> s0; all edges covered.
+    NetBuilder b;
+    const auto s0 = b.place("s0");
+    const auto s1 = b.place("s1");
+    const auto spin = b.transition("spin", TransitionKind::Controllable, "spin");
+    const auto go = b.transition("go", TransitionKind::Controllable, "go");
+    const auto back = b.transition("back", TransitionKind::Observable, "back");
+    b.input(s0, spin).output(spin, s0);
+    b.input(s0, go).output(go, s1);
+    b.input(s1, back).output(back, s0);
+    b.initial("start", {{s0, 1}});
+    Net net = b.build();
+    // Forbid F s1: reaching s1 is the forbidden violation. While s1 is absent
+    // the property already accepts; it must not become a product goal.
+    net.properties = {{"no-s1", TemporalKind::Forbid, "F s1"}};
+    ReachabilityGraph rg(net);
+    rg.addInitial(0);
+    rg.exploreAll();
+    CoverageDb db(rg);
+    pathRun(db, rg, 0, {"spin", "spin", "go", "back"});
+
+    const StateId s0id = findState(rg, Marking{1, 0});
+    PropertyResidualContext ctx(net);
+    ctx.observeState(rg, s0id);
+
+    SuggesterConfig on;
+    on.suggestPropertyGoals = true;
+    Suggester sg(rg, db, on);
+    sg.setPropertyResidualContext(&ctx);
+    BeliefTracker tr(rg, &db);
+    tr.beginRun(0);
+    const Suggestion s = sg.suggest(tr);
+    CHECK(s.status == SuggestionStatus::Done);
+    tr.endRun(RunOutcome::Completed);
+}
+
+// A response obligation plus a safety requirement: only the path that reaches
+// the seek target without breaking the require accepts.
+static void testPropertyGoalRespectsAllProperties()
+{
+    // s0 -bad-> b, s0 -good-> s1, s1 -back-> s0, b -bback-> s0.
+    NetBuilder b;
+    const auto s0 = b.place("s0");
+    const auto b1 = b.place("b");
+    const auto s1 = b.place("s1");
+    const auto bad = b.transition("bad", TransitionKind::Controllable, "bad");
+    const auto good = b.transition("good", TransitionKind::Controllable, "good");
+    const auto back = b.transition("back", TransitionKind::Observable, "back");
+    const auto bback = b.transition("bback", TransitionKind::Observable, "bback");
+    b.input(s0, bad).output(bad, b1);
+    b.input(s0, good).output(good, s1);
+    b.input(s1, back).output(back, s0);
+    b.input(b1, bback).output(bback, s0);
+    b.initial("start", {{s0, 1}});
+    Net net = b.build();
+    net.properties = {
+        {"safe", TemporalKind::Require, "G NOT b"},
+        {"find-s1", TemporalKind::Seek, "F s1"},
+    };
+    ReachabilityGraph rg(net);
+    rg.addInitial(0);
+    rg.exploreAll();
+    CoverageDb db(rg);
+    pathRun(db, rg, 0, {"bad", "bback", "good", "back"});
+
+    const StateId s0id = findState(rg, Marking{1, 0, 0});
+    PropertyResidualContext ctx(net);
+    ctx.observeState(rg, s0id);
+    SuggesterConfig on;
+    on.suggestPropertyGoals = true;
+    Suggester sg(rg, db, on);
+    sg.setPropertyResidualContext(&ctx);
+    BeliefTracker tr(rg, &db);
+    tr.beginRun(0);
+    const Suggestion s = sg.suggest(tr);
+    CHECK(s.status == SuggestionStatus::Suggest && s.label == "good");
+    CHECK(s.goal == GoalTier::PropertyGoal);
+    tr.endRun(RunOutcome::Completed);
+}
+
+// The bounded product search falls back to marking-only distance when the cap
+// is hit, discarding any accepting states found before the cap.
+static void testPropertyGoalCapFallsBackToMarkingOnly()
+{
+    // s0 has a covered path to the accept target s1, an uncovered branch
+    // "other" to d1, and d1 returns through "dback". All product states:
+    // (s0, F s1), (s1, True), (d1, F s1) = 3.
+    NetBuilder b;
+    const auto s0 = b.place("s0");
+    const auto s1 = b.place("s1");
+    const auto d1 = b.place("d1");
+    const auto seek = b.transition("seek", TransitionKind::Controllable, "seek");
+    const auto back = b.transition("back", TransitionKind::Observable, "back");
+    const auto other = b.transition("other", TransitionKind::Controllable, "other");
+    const auto dback = b.transition("dback", TransitionKind::Observable, "dback");
+    b.input(s0, seek).output(seek, s1);
+    b.input(s1, back).output(back, s0);
+    b.input(s0, other).output(other, d1);
+    b.input(d1, dback).output(dback, s0);
+    b.initial("start", {{s0, 1}});
+    Net net = b.build();
+    net.properties = {{"find-s1", TemporalKind::Seek, "F s1"}};
+    ReachabilityGraph rg(net);
+    rg.addInitial(0);
+    rg.exploreAll();
+    CoverageDb db(rg);
+    pathRun(db, rg, 0, {"seek", "back"});  // other/dback stay uncovered
+
+    const StateId s0id = findState(rg, Marking{1, 0, 0});
+    PropertyResidualContext ctx(net);
+    ctx.observeState(rg, s0id);
+    BeliefTracker tr(rg, &db);
+
+    // Ample cap: the accepting state s1 is a product goal and wins the tie
+    // against the one-step uncovered "other" edge.
+    {
+        SuggesterConfig on;
+        on.suggestPropertyGoals = true;
+        on.propertyGoalCap = 3;
+        Suggester sg(rg, db, on);
+        sg.setPropertyResidualContext(&ctx);
+        tr.beginRun(0);
+        const Suggestion s = sg.suggest(tr);
+        CHECK(s.status == SuggestionStatus::Suggest && s.label == "seek");
+        CHECK(s.goal == GoalTier::PropertyGoal);
+        tr.endRun(RunOutcome::Completed);
+    }
+    // Cap hit (even after s1 was seen): product goals are discarded and the
+    // ordinary marking-only distance chooses the uncovered edge.
+    for (std::size_t cap : {std::size_t(0), std::size_t(1), std::size_t(2)}) {
+        SuggesterConfig on;
+        on.suggestPropertyGoals = true;
+        on.propertyGoalCap = cap;
+        Suggester sg(rg, db, on);
+        sg.setPropertyResidualContext(&ctx);
+        tr.beginRun(0);
+        const Suggestion s = sg.suggest(tr);
+        CHECK(s.status == SuggestionStatus::Suggest && s.label == "other");
+        CHECK(s.goal == GoalTier::NewTransition);
+        tr.endRun(RunOutcome::Completed);
+    }
+}
+
 // ---------------------------------------------------------------------------
 
 int main()
@@ -1147,6 +1454,10 @@ int main()
         {"robustnessWeightsTheEnvironmentByTakeRate", testTheRobustnessWeightsTheEnvironmentByTakeRate},  // GLM-5.3-Flash
         {"goalPriorityFlipsTheChoice", testGoalPriorityFlipsTheChoice},  // DeepSeek V4.1 Flash
         {"rareHuntGoalsAndBudgets", testRareHuntGoalsAndBudgets},  // DeepSeek V4.1 Flash
+        {"propertyGoalAcceptingProductStates", testPropertyGoalAcceptingProductStates},  // DeepSeek V4.1 Flash (T28)
+        {"propertyGoalDoesNotSeekPredictedViolations", testPropertyGoalDoesNotSeekPredictedViolations},  // DeepSeek V4.1 Flash (T28)
+        {"propertyGoalRespectsAllProperties", testPropertyGoalRespectsAllProperties},  // DeepSeek V4.1 Flash (T28)
+        {"propertyGoalCapFallsBackToMarkingOnly", testPropertyGoalCapFallsBackToMarkingOnly},  // DeepSeek V4.1 Flash (T28)
     };
     for (const auto &t : tests) {
         const int before = g_failures;
