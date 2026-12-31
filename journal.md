@@ -8096,3 +8096,84 @@ documentation, version references, the publication, and the daily long-run
 logs.  `TODO.md`, `TODO-done.md`, backups, lock files, and untracked
 artifacts were not edited or staged; the rows that `cli_test` appended to the
 tracked `contrib/file-server.campaign.jsonl` were reverted.
+
+## 83. Update: 31 December 2026 (DeepSeek V4.1 Flash)
+
+The task in `TODO.md` for this round was:
+
+> T33. [New]  Do task F of 'deepseek-temporal-plan.md'. "The test matrix".
+
+### T33: F the T20 test matrix
+
+The temporal test matrix now has explicit new checks for its previously
+implicit items, while the existing tests keep covering the rest across the
+six named files.
+
+`tests/tst_temporal.cpp` gained
+`residualStableIdsSurviveAFreshProcess`.  The parent builds a small net and
+checks the exact canonical id `r1:F(ATOM(1:q:1))` for `F q`, the shared
+`r1:` prefix of a response residual, and the distinct `r1:capped:` identity
+of a capped residual.  It then forks: the child builds a fresh net and fresh
+residuals, writes the three stable ids through a pipe, and the parent asserts
+they match its own byte for byte.  The existing capped-equality, vacuity,
+antecedent, monitor-coverage and stable-identity tests are unchanged.
+
+`tests/tst_session.cpp` gained `antTemporalPredictionStaysVirtual`.  A
+three-place model has a safe branch to the intentional good-target marking
+and a risky branch to `q`; the `require` property is `G NOT q`.  With ant
+seed 2 the first ant explores the risky branch and records temporal
+violations, while the real `FakeSut` takes the safe branch.  The test
+asserts the ant prediction counter is non-zero and that the real run still
+ends `Completed` with no errors or dumps, a `Satisfied` property result with
+coverage recorded, no violation wording in detail or notes, and a clean
+completed coverage row.  Existing fork, pair-store restore, cap and coverage
+tests remain.
+
+`cli_test.sh` gained three blocks.  `temporal-stable-ids-across-processes`
+runs two independent `eggembt run --property-coverage --seed 7 --ant-seed 7`
+processes on the coverage model, extracts the sorted residual arrays from
+both reports, the run log and a `report` replay, asserts the canonical
+`r1:F(ATOM(1:q:1))` id is present, and compares all four arrays.  It also
+checks the log carries the same ids as the live report.  The second block,
+`temporal-prediction-separation`, runs the fork model with `--ant-seed 2`
+and checks that the ants record predicted violations while the command
+exits 0, the outcome is `completed`, `never-q` is `satisfied` with no
+`violated` property entry, and the campaign log reports `verdict: pass` and
+`faults: 0`.  The third block, `temporal-default-off`, runs a default `run`
+(with a pheromone dump) and a default `campaign` on the coverage model and
+asserts the historical console shape (temporal table and monitor line, no
+coverage columns or property-goal line) while the report JSON, run log,
+campaign log and pheromone dump carry none of the opt-in coverage, suffix or
+suggester fields or property-kind pair rows.  The version pins in the same
+script now expect `v0.4.7`.
+
+The rest of the matrix remains covered by the existing tests:
+`tst_temporal` (capped equality, vacuity/antecedent),
+`tst_ants` (fork obligations, capped pairs, monitor caps),
+`tst_suggest` (property-goal cap fallback), `tst_session` (fork replay,
+pair restore parity) and `tst_runlogio` (additive coverage round-trip).
+
+`deepseek-temporal-plan.md` marks F done with the test list and
+`docs/eggembt_temporal_logic_plan.md` records the matrix coverage.
+`src/Version.h` is now `v0.4.7` with the historical comments kept, and the
+version references in `README.md`, `INSTALL.md`, `userdoc.md`,
+`cli_test.sh`, and the publication title block (`Version v0.4.7`, `Draft of
+31 December 2026`) were updated while keeping Egge's publication edits.  No
+engine or CLI implementation code changed, so default behaviour outside the
+version string is unchanged.  No new dependencies were added.
+
+### Verification
+
+Full CTest passed 23 of 23 tests in 72.37 seconds, including `tst_temporal`,
+`tst_session`, `tst_ants`, `tst_suggest`, `tst_runlogio`, `cli_test`,
+`publication_build`, and `mariadb_backend`; the standalone
+`sh cli_test.sh` with the built agent environment reported 86 tests,
+0 failures.  The publication built as `v0.4.7` and `publication/build.sh
+--check` passed (77 pages).  The changed files are
+`tests/tst_temporal.cpp`, `tests/tst_session.cpp`, `cli_test.sh`,
+`src/Version.h`, `README.md`, `INSTALL.md`, `userdoc.md`,
+`deepseek-temporal-plan.md`, `docs/eggembt_temporal_logic_plan.md`,
+`publication/kettunen2026.tex/.pdf`, and `journal.md`.  `TODO.md`,
+`TODO-done.md`, backups, lock files, and untracked artifacts were not edited
+or staged; the rows that `cli_test` appended to the tracked
+`contrib/file-server.campaign.jsonl` were reverted.

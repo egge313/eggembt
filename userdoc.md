@@ -1832,7 +1832,7 @@ install it — prerequisites, `cmake --install`, platform notes, troubleshooting
 ### 8.1 The commands
 
 ```
-eggembt v0.4.6 - model-based testing with Petri-net specifications
+eggembt v0.4.7 - model-based testing with Petri-net specifications
 
 Usage: eggembt <command> [options]
 

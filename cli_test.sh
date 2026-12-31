@@ -58,7 +58,7 @@ hasnt() { ! grep -q -- "$1" "$TMP/out" || fail "output unexpectedly has \"$1\"";
 
 begin version
 # DeepSeek V4.1 Flash: the version follows the git branch (doku section 20).
-run 0 "$EGGEMBT" version && has "^eggembt v0[.]4[.]6$"
+run 0 "$EGGEMBT" version && has "^eggembt v0[.]4[.]7$"
 
 # GLM-5.3-Flash: the credits, byte for byte as Egge asked for them.
 begin credits
@@ -974,11 +974,11 @@ run 0 "$EGGEMBT" compare "$ELEVATOR" "$TMP/cmp-a.jsonl" "$TMP/cmp-b.jsonl" --no-
     --json "$TMP/cmp.json" \
     && has "Overlap" && has "run against run" && has "transition overlap" \
     && has "Timing split" && has "in-out" && has "e2e" \
-    && has "tool v0.4.6" && has "command eggembt campaign"
+    && has "tool v0.4.7" && has "command eggembt campaign"
 grep -q '^group,i,j,transitions,states,edges' "$TMP/ov.csv" || fail "csv lacks its header"
 grep -q '^cross,0,0,' "$TMP/ov.csv" || fail "csv lacks cross rows"
 grep -q '^within-a,0,1,' "$TMP/ov.csv" || fail "csv lacks within rows"
-grep -q '"tool":"v0.4.6","command":"eggembt campaign' "$TMP/cmp.json" \
+grep -q '"tool":"v0.4.7","command":"eggembt campaign' "$TMP/cmp.json" \
     || fail "compare json lacks the session metadata"
 grep -q '"timing":{"upper":{"measured":[1-9]' "$TMP/cmp.json" \
     || fail "compare json lacks the timing split"
@@ -2508,6 +2508,110 @@ run 0 "$EGGEMBT" campaign "$TMP/specs/property-goals.json" --simulate --quiescen
     && has "property goals: accepting temporal product states"
 grep -qF '"suggest_property_goals":true' "$TMP/specs/pgoal-campaign.json" \
     || fail "the campaign report does not echo suggest_property_goals"
+
+begin temporal-stable-ids-across-processes
+# DeepSeek V4.1 Flash (T33, task F): stable residual ids are content-derived,
+# so two independent eggembt processes on the same model and seed record the
+# exact same residual arrays; replay rebuilds them unchanged. The plain id
+# below is an exact golden value, not an in-process index.
+rm -f "$TMP/specs/xproc-a.json" "$TMP/specs/xproc-b.json" \
+    "$TMP/specs/xproc-a.log" "$TMP/specs/xproc-b.log" \
+    "$TMP/specs/xproc-a.ids" "$TMP/specs/xproc-b.ids" \
+    "$TMP/specs/xproc-log.ids" "$TMP/specs/xproc-replay.json" \
+    "$TMP/specs/xproc-replay.ids"
+run 0 "$EGGEMBT" run "$TMP/specs/property-coverage.json" --simulate --quiescence 40 \
+    --seed 7 --ant-seed 7 --no-color --property-coverage \
+    --log "$TMP/specs/xproc-a.log" --json "$TMP/specs/xproc-a.json"
+run 0 "$EGGEMBT" run "$TMP/specs/property-coverage.json" --simulate --quiescence 40 \
+    --seed 7 --ant-seed 7 --no-color --property-coverage \
+    --log "$TMP/specs/xproc-b.log" --json "$TMP/specs/xproc-b.json"
+grep -o '"residuals_reached":\[[^]]*\]' "$TMP/specs/xproc-a.json" | sort -u >"$TMP/specs/xproc-a.ids"
+grep -o '"residuals_reached":\[[^]]*\]' "$TMP/specs/xproc-b.json" | sort -u >"$TMP/specs/xproc-b.ids"
+grep -o '"residuals_reached":\[[^]]*\]' "$TMP/specs/xproc-a.log" | sort -u >"$TMP/specs/xproc-log.ids"
+[ -s "$TMP/specs/xproc-a.ids" ] || fail "the property-coverage run recorded no residual ids"
+grep -qF '"r1:F(ATOM(1:q:1))"' "$TMP/specs/xproc-a.ids" \
+    || fail "the stable residual id is not the canonical content id"
+cmp -s "$TMP/specs/xproc-a.ids" "$TMP/specs/xproc-b.ids" \
+    || fail "two fresh processes recorded different residual ids"
+cmp -s "$TMP/specs/xproc-a.ids" "$TMP/specs/xproc-log.ids" \
+    || fail "the run log residual ids differ from the live report"
+run 0 "$EGGEMBT" report "$TMP/specs/property-coverage.json" \
+    --log "$TMP/specs/xproc-a.log" --no-color --json "$TMP/specs/xproc-replay.json"
+grep -o '"residuals_reached":\[[^]]*\]' "$TMP/specs/xproc-replay.json" | sort -u >"$TMP/specs/xproc-replay.ids"
+cmp -s "$TMP/specs/xproc-a.ids" "$TMP/specs/xproc-replay.ids" \
+    || fail "the replayed residual ids differ from the live run"
+
+begin temporal-prediction-separation
+# DeepSeek V4.1 Flash (T33, task F): a predicted ant violation is a separate
+# counter, never a real verdict. The first ant (ant-seed 2) walks the risky
+# branch to q and predicts a violation of G NOT q; the real SUT takes the safe
+# branch to the target, so the command exits 0, has no faults, and reports
+# the property satisfied. The campaign-log fault count and verdict stay clean.
+cat >"$TMP/specs/predicted-vs-real.json" <<'EOF'
+{"version":1,"name":"predicted-vs-real","spec_version":"1.0","sut_version":"sut-t",
+ "places":[{"id":"s0"},{"id":"s1"},{"id":"q"}],
+ "transitions":[{"id":"safe","kind":"controllable","label":"safe"},
+                {"id":"risk","kind":"controllable","label":"risk"}],
+ "arcs":[{"from":"s0","to":"safe"},{"from":"safe","to":"s1"},
+         {"from":"s0","to":"risk"},{"from":"risk","to":"q"}],
+ "markings":{"initial":[{"name":"start","tokens":{"s0":1}}],
+             "target":[{"name":"done","tokens":{"s1":1},"intentional":true}]},
+ "properties":[{"name":"never-q","kind":"require","formula":"G NOT q"}]}
+EOF
+rm -f "$TMP/specs/pred-real.json" "$TMP/specs/pred-real.log"
+run 0 "$EGGEMBT" run "$TMP/specs/predicted-vs-real.json" --simulate --quiescence 40 \
+    --seed 0 --ant-seed 2 --no-color --json "$TMP/specs/pred-real.json" \
+    --log-file "$TMP/specs/pred-real.log"
+grep -qF '"outcome":"completed"' "$TMP/specs/pred-real.json" \
+    || fail "an ant prediction changed the real run outcome"
+grep -qE '"ant_temporal_violations":[1-9]' "$TMP/specs/pred-real.json" \
+    || fail "the ants did not record their predicted violation"
+grep -qF '"ant_temporal_monitor":true' "$TMP/specs/pred-real.json" \
+    || fail "the default ant temporal monitor is not on"
+grep -qE '"name":"never-q"[^}]*"status":"satisfied"' "$TMP/specs/pred-real.json" \
+    || fail "an ant prediction changed the real property verdict"
+if grep -qF '"status":"violated"' "$TMP/specs/pred-real.json"; then
+    fail "the real properties carry the ants' predicted violation"
+fi
+grep -qF '"verdict":"pass"' "$TMP/specs/pred-real.log" \
+    || fail "an ant prediction changed the campaign-log verdict"
+grep -qF '"faults":0' "$TMP/specs/pred-real.log" \
+    || fail "an ant prediction was counted as a real fault"
+
+begin temporal-default-off
+# DeepSeek V4.1 Flash (T33, task F): with all three new opt-in flags off,
+# the run, run log and pheromone dump keep the historical output shape:
+# no coverage facts, no property suffix key, no property-goal guidance and
+# no property pair rows, while the model's temporal verdicts still appear.
+rm -f "$TMP/specs/def-off.json" "$TMP/specs/def-off.log" \
+    "$TMP/specs/def-off.pher.json" "$TMP/specs/def-off-campaign.json" \
+    "$TMP/specs/def-off-campaign.log"
+run 0 "$EGGEMBT" run "$TMP/specs/property-coverage.json" --simulate --quiescence 40 \
+    --seed 7 --ant-seed 7 --no-color --log "$TMP/specs/def-off.log" \
+    --json "$TMP/specs/def-off.json" \
+    --dump-pheromone "$TMP/specs/def-off.pher.json" \
+    && has "Temporal properties" && has "temporal monitor:" \
+    && hasnt "distinct  vacuous  antecedent" && hasnt "property goals:"
+if grep -qE '"property_coverage"|"suffix_kind"|"suggest_property_goals"|"residuals_reached"|"distinct_residuals"|"vacuous"|"antecedent_applicable"|"antecedent_triggered"' \
+    "$TMP/specs/def-off.json"; then
+    fail "the default run JSON carries opt-in fields"
+fi
+if grep -qE '"residuals_reached"|"distinct_residuals"|"vacuous"|"antecedent_applicable"|"antecedent_triggered"' \
+    "$TMP/specs/def-off.log"; then
+    fail "the default run log carries coverage fields"
+fi
+if grep -qE '"property_coverage"|"suffix_kind"|"suggest_property_goals"|"kind":"property"' \
+    "$TMP/specs/def-off.pher.json"; then
+    fail "the default pheromone dump carries opt-in fields or property pairs"
+fi
+run 0 "$EGGEMBT" campaign "$TMP/specs/property-coverage.json" --simulate --quiescence 40 \
+    --max-runs 1 --no-color --log-file "$TMP/specs/def-off-campaign.log" \
+    --json "$TMP/specs/def-off-campaign.json" \
+    && has "Temporal properties" && hasnt "distinct  vacuous  antecedent"
+if grep -qE '"property_coverage"|"suffix_kind"|"suggest_property_goals"|"residuals_reached"|"distinct_residuals"|"vacuous"|"antecedent_applicable"|"antecedent_triggered"' \
+    "$TMP/specs/def-off-campaign.json" "$TMP/specs/def-off-campaign.log"; then
+    fail "the default campaign output carries opt-in fields"
+fi
 
 begin livelock-detection-at-run-time
 # the SUT can only tick and tock; with a short livelock timeout the run must end as a livelock

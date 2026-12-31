@@ -175,6 +175,12 @@
 // v0.4.6 (31 December 2026): task E (T32): deterministic fixed-seed temporal
 // comparison of non-temporal and temporal ants on the 10,000-state
 // communicating-machines model (journal §82).
+//
+// v0.4.7 (31 December 2026): task F (T33): the T20 temporal test matrix,
+// covering capped residual equality, stable residual ids across processes,
+// fork obligations, replay pair-store parity, vacuity/antecedent, cap
+// fallback, predicted-vs-real separation, and default-off output
+// (journal §83).
 #pragma once
 
-#define EGGEMBT_VERSION "v0.4.6"
+#define EGGEMBT_VERSION "v0.4.7"

@@ -3705,6 +3705,55 @@ static void testSuggestPropertyGoalsSteersTheFirstInput()
     }
 }
 
+// DeepSeek V4.1 Flash (T33, task F): an ant's predicted temporal violation is
+// a separate counter, never a verdict of the real run. The real SUT takes the
+// safe branch to the target; an ant that explores the risk branch reaches q
+// and predicts a violation of G NOT q. The real run still completes without a
+// fault, and its temporal result stays satisfied.
+static void testAntTemporalPredictionStaysVirtual()
+{
+    NetBuilder b("predicted-vs-real");
+    const auto s0 = b.place("s0");
+    const auto s1 = b.place("s1");
+    const auto q = b.place("q");
+    const auto safe = b.transition("safe", TransitionKind::Controllable, "safe");
+    const auto risk = b.transition("risk", TransitionKind::Controllable, "risk");
+    b.input(s0, safe).output(safe, s1);
+    b.input(s0, risk).output(risk, q);
+    b.initial("start", {{s0, 1}});
+    b.targetMarking("done", {{s1, 1}}, MatchMode::Exact, /*intentional=*/true);
+    Net net = b.build();
+    net.properties = {{"never-q", TemporalKind::Require, "G NOT q"}};
+
+    SessionConfig cfg = quick();
+    cfg.maxRuns = 1;
+    cfg.maxEventsPerRun = 10;
+    cfg.ants.seed = 2;  // the first ant explores the risky branch
+    cfg.ants.antsPerIteration = 20;
+    cfg.ants.maxSteps = 5;
+    cfg.propertyCoverage = true;
+    Session session(net, cfg);
+    FakeSut sut(net);
+    const RunReport rep = session.runOnce(sut);
+
+    CHECK(session.ants().stats().temporalViolated > 0);
+    CHECK(rep.outcome == RunOutcome::Completed);
+    CHECK(rep.errorsReached.empty());
+    CHECK(rep.dumps == 0);
+    CHECK(rep.temporal.size() == 1);
+    if (rep.temporal.size() == 1) {
+        CHECK(rep.temporal[0].name == "never-q");
+        CHECK(rep.temporal[0].status == TemporalStatus::Satisfied);
+        CHECK(rep.temporal[0].coverageRecorded);
+        CHECK(!rep.temporal[0].residualsReached.empty());
+    }
+    CHECK(!contains(rep.detail, "property"));
+    CHECK(!contains(rep.detail, "violated"));
+    for (const std::string &note : rep.notes)
+        CHECK(!contains(note, "violated"));
+    CHECK(session.coverage().run(rep.id).outcome == RunOutcome::Completed);
+}
+
 static void testALocalQuiescenceWaitHoldsAnEarlyReport()
 {
     const auto run = [](std::uint32_t waitMs) {
@@ -3805,6 +3854,7 @@ int main()
         {"aControllableRareInputIsSentAfterItsDwell", testAControllableRareInputIsSentAfterItsDwell},  // DeepSeek V4.1 Flash
         {"aRareHuntKeepsTheCampaignAlivePastCoverage", testARareHuntKeepsTheCampaignAlivePastCoverage},  // DeepSeek V4.1 Flash
         {"suggestPropertyGoalsSteersTheFirstInput", testSuggestPropertyGoalsSteersTheFirstInput},  // DeepSeek V4.1 Flash (T28)
+        {"antTemporalPredictionStaysVirtual", testAntTemporalPredictionStaysVirtual},  // DeepSeek V4.1 Flash (T33)
         {"aLocalQuiescenceWaitHoldsAnEarlyReport", testALocalQuiescenceWaitHoldsAnEarlyReport},  // DeepSeek V4.1 Flash
     };
     for (const auto &t : tests) {

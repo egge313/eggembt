@@ -56,17 +56,21 @@ tst_comm10k.cpp already models 10,000 states / 64,000 edges; it currently lacks 
 Open question: what should “compares seriously” assert? I’d assert deterministic state/edge/residual/verdict counts and correctness, and print wall-clock comparison without making a flaky timing ratio the only failure condition. This is a good handoff lane.
 Implemented: `testTemporalAntComparison()` adds four properties to a copy of the 10,000-state/64,000-edge model (two `seek` goals, a `require` safety property, and a `forbid`) and runs fixed-seed `--no-ant-monitor` and temporal-monitor campaigns with `--property-coverage`. It pins the deterministic run, event, state, edge, residual, verdict and ant-prediction counts, checks verdict consistency and fixed-seed replay, and prints both wall times without asserting a timing ratio. The original run-length benchmark model is unchanged.
 
-F. T20 test matrix
+## Test matrix
+F. T20 test matrix (done in T33, journal.md §83)
 
 tst_temporal.cpp, tst_ants.cpp, tst_suggest.cpp, tst_session.cpp, tst_runlogio.cpp, cli_test.sh.
 Covers: capped equality, stable IDs across processes, fork model where two paths reach the same marking with different obligations, replay pair-store parity, vacuity/antecedent, cap fallback, predicted-vs-real separation, and default-off regression.
 Best started once A/B/C/D interfaces exist; parts can be written from the requirements earlier.
+Implemented: the matrix is covered across the six test files. `tst_temporal` adds a fork-based fresh-process check of stable residual ids (including the exact canonical id and the distinct `capped:` identity), alongside capped equality and vacuity/antecedent tests; `tst_ants` and `tst_session` cover fork obligations, pair-key separation, replay restore parity, the capped pair/tuple boundary and the bounded ant counter caps; `tst_suggest` covers the property-goal cap fallback; `tst_runlogio` round-trips additive coverage facts; `tst_session` adds an explicit predicted-vs-real test where an ant predicts a violation but the real run completes cleanly and satisfies the property; and `cli_test.sh` adds cross-process residual-id equality (live, log and replay), a CLI prediction-separation check (exit code, fault count, verdict and properties stay clean), and a consolidated default-off guard over console, JSON, run log, campaign log and pheromone dump.
 
+## Docs, version, and publication
 G. Docs, version, and publication
 
 README.md, INSTALL.md, src/Version.h, userdoc.md, cli_test.sh version pins, docs/temporal-logic-and-aco.md, docs/eggembt_temporal_logic_plan.md, publication/kettunen2026.tex, journal §76.
 Mostly mechanical and can run in parallel. Flag descriptions should be finalized after CLI wiring, but version bumps, journal text, and publication structure can start now. This is a strong handoff lane for someone who wants low-conflict work.
 
+## Final integration
 H. Final integration
 
 Byte-for-byte comparison against /tmp/opencode/t20-baseline/eggembt with new flags off, full CTest, standalone cli_test.sh, publication/build.sh, staging tracked files only, commit and push.

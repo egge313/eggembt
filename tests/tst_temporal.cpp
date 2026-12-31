@@ -12,9 +12,12 @@
 #include "model/Temporal.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <string>
 #include <vector>
+#include <sys/wait.h>
+#include <unistd.h>
 
 using namespace pn;
 using testsut::FakeSut;
@@ -1529,6 +1532,65 @@ struct TstTemporal {
         T_VERIFY(invalid.stableId(net) != capped.stableId(net));
     }
 
+    // DeepSeek V4.1 Flash (T33, task F): stable residual ids are computed from
+    // the canonical formula and place names, never from in-process interning,
+    // so a freshly forked process reconstructs the same ids, including the
+    // distinct capped identity.
+    void residualStableIdsSurviveAFreshProcess()
+    {
+        const Net net = formulaNet({"p", "q"});
+        const std::string plain = makeResidual(net, "F q").stableId(net);
+        const std::string response = makeResidual(net, "G (p IMPLIES F q)").stableId(net);
+        const std::string capped = makeCappedResidual(net).stableId(net);
+        T_COMPARE(plain, std::string("r1:F(ATOM(1:q:1))"));
+        T_VERIFY(response.rfind("r1:", 0) == 0);
+        T_VERIFY(capped.rfind("r1:capped:", 0) == 0);
+        T_VERIFY(capped != plain && capped != response);
+
+        int fds[2] = {-1, -1};
+        T_VERIFY(pipe(fds) == 0);
+        if (fds[0] < 0 || fds[1] < 0)
+            return;
+        const pid_t pid = fork();
+        T_VERIFY(pid >= 0);
+        if (pid == 0) {
+            close(fds[0]);
+            const Net childNet = formulaNet({"p", "q"});
+            const std::string out =
+                makeResidual(childNet, "F q").stableId(childNet) + "\n"
+                + makeResidual(childNet, "G (p IMPLIES F q)").stableId(childNet) + "\n"
+                + makeCappedResidual(childNet).stableId(childNet) + "\n";
+            const char *cursor = out.data();
+            std::size_t left = out.size();
+            while (left > 0) {
+                const ssize_t written = write(fds[1], cursor, left);
+                if (written <= 0)
+                    _exit(1);
+                cursor += written;
+                left -= static_cast<std::size_t>(written);
+            }
+            close(fds[1]);
+            _exit(0);
+        }
+        close(fds[1]);
+        std::string received;
+        char buffer[4096];
+        for (;;) {
+            const ssize_t got = read(fds[0], buffer, sizeof buffer);
+            if (got > 0)
+                received.append(buffer, static_cast<std::size_t>(got));
+            else if (got == 0)
+                break;
+            else if (errno != EINTR)
+                break;
+        }
+        close(fds[0]);
+        int status = 0;
+        T_VERIFY(waitpid(pid, &status, 0) == pid);
+        T_VERIFY(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+        T_COMPARE(received, plain + "\n" + response + "\n" + capped + "\n");
+    }
+
     void residualConstantsMemorylessAndTupleNormalization()
     {
         const Net net = formulaNet({"p", "q", "r"});
@@ -1804,6 +1866,7 @@ int main()
     T_RUN(TstTemporal, residualKeysAreCanonicalAndIndependentOfSyntax);
     T_RUN(TstTemporal, residualCapsGrowthConservatively);
     T_RUN(TstTemporal, residualStableIdentityIncludesCapAndAvoidsPoolIndices);
+    T_RUN(TstTemporal, residualStableIdsSurviveAFreshProcess);  // DeepSeek V4.1 Flash (T33)
     T_RUN(TstTemporal, residualConstantsMemorylessAndTupleNormalization);
     T_RUN(TstTemporal, residualAcceptingPredicateAndProduct);
     T_RUN(TstTemporal, vacuityAndAntecedentHelpers);

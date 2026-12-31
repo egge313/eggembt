@@ -101,7 +101,9 @@ and user documentation.
 
 T31. [New] New feature: --evaporation-delay <TIME> which means there will be no evaporation until a certain time limit. Makes sense with a properly set wall clock cap (such as 2*TIME).
 
-T32. [New] Do task E of 'deepseek-temporal-plan.md'.
+T32. [Done] Do task E of 'deepseek-temporal-plan.md'.
+
+T33. [New]  Do task F of 'deepseek-temporal-plan.md'. "The test matrix".
 
 ## A longterm tasks
 

@@ -119,6 +119,8 @@ One seed is a sample, not a ranking. Use several seeds and report the spread.
 
 The deterministic 10,000-state/64,000-edge comparison is in `tests/tst_comm10k.cpp` (`testTemporalAntComparison`, T32, journal §82): it adds two `seek`, one `require`, and one `forbid` property to a copy of the communicating-machines model, runs fixed-seed non-temporal (`--no-ant-monitor`) and temporal ants with `--property-coverage`, asserts the deterministic state, edge, residual and verdict counts plus replay, and prints the wall-clock times without making their ratio a failure condition.
 
+The T20 test matrix is covered by T33 (journal §83) across `tests/tst_temporal.cpp`, `tests/tst_ants.cpp`, `tests/tst_suggest.cpp`, `tests/tst_session.cpp`, `tests/tst_runlogio.cpp`, and `cli_test.sh`: capped equality, stable ids across processes (including a fork-based check and independent CLI processes), fork obligations that separate pair keys, replay pair-store parity, vacuity/antecedent facts, property-goal cap fallback, predicted-vs-real separation (ant predictions never change a real run's exit code, faults or property verdicts), and default-off output regression.
+
 ## 10. Risks and open points
 
 - Residual growth for nested formulas: bounded by the cap; report how often the cap is hit.
