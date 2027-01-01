@@ -103,7 +103,10 @@ T31. [New] New feature: --evaporation-delay <TIME> which means there will be no 
 
 T32. [Done] Do task E of 'deepseek-temporal-plan.md'.
 
-T33. [New]  Do task F of 'deepseek-temporal-plan.md'. "The test matrix".
+T33. [Done] Do task F of 'deepseek-temporal-plan.md'. "The test matrix".
+
+T34. [New] Do task G of 'deepseek-temporal-plan.md'. "Docs, version,
+and publication".
 
 ## A longterm tasks
 

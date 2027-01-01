@@ -72,8 +72,14 @@ coverage; `eggembt help` lists them.
   and `report --attempt N` can replay one attempt alone.
 - **The ant colony** guides the choice of the next input.  It deposits
   attract and repel pheromone from targets, milestones, and catastrophes and
-  can key its memory by the recent trace (the T-suffix).  `--no-ants` turns
-  the guidance off.
+  can key its memory by the recent trace (the T-suffix/P-tail) or by the
+  normalized tuple of stable temporal residual ids (`--suffix-kind
+  property`).  It also predicts definite temporal-property verdicts along
+  its virtual walks (`--no-ant-monitor` turns that off), optionally counts
+  per-property residual coverage and `(edge, residual)` pair novelty
+  (`--property-coverage`), and can treat accepting temporal product states
+  as goals (`--suggest-property-goals`).  `--no-ants` turns the guidance
+  off.
 - **Evidence**: the campaign log, run log, JSON report, Graphviz drawings,
   transition statistics, and pheromone dump make a result reproducible and
   reviewable without re-running the system.
@@ -85,9 +91,10 @@ coverage; `eggembt help` lists them.
 - `src/model/` — the Petri net, its programmatic builder, its fingerprint,
   and the comparison of two specification versions.
 - `src/engine/` — semantics and reachability, coverage database, belief
-  tracker, target board, suggester, ant colony and T-suffix memory, crash
-  credibility, event queue, session, run log, plugin protocol, agent server,
-  simulated SUT, and the overlap and livelock analyses.
+  tracker, target board, suggester, ant colony, temporal monitor, T-suffix
+  and property-residual memory, crash credibility, event queue, session, run
+  log, plugin protocol, agent server, simulated SUT, and the overlap and
+  livelock analyses.
 - `src/io/` — the JSON and PNML loaders and writers, the JSON-lines run log
   and its optional MariaDB backend, the campaign log, and the line
   transports (standard streams, pipes, child processes, TCP).
@@ -129,6 +136,9 @@ coverage; `eggembt help` lists them.
   an agent.
 - `docs/long-running-history.md` — the day-by-day tables and analysis for
   the long-term campaigns on the pipeline model.
+- `docs/temporal-logic-and-aco.md` and `docs/eggembt_temporal_logic_plan.md`
+  — the original temporal-ACO question and reply with the shipped state, and
+  the implementation plan with its phase status and limits.
 - `publication/` — the LaTeX article, its bibliography and figures, the
   built PDF, and notes on rebuilding it.
 - `journal.md` — the append-only engineering record: decisions, experiments,
@@ -147,7 +157,7 @@ The three commands under Quick start are enough for a working build.
 `cmake --install build --prefix "$HOME/.local"` installs `eggembt`,
 `ref-agent`, and, on POSIX, `gdb-agent`; `INSTALL.md` has the details,
 including the optional MariaDB and gdb dependencies.  The product version is
-`v0.4.7`.
+`v0.4.8`.
 
 ## Documentation map
 

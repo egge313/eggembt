@@ -181,6 +181,9 @@
 // fork obligations, replay pair-store parity, vacuity/antecedent, cap
 // fallback, predicted-vs-real separation, and default-off output
 // (journal §83).
+//
+// v0.4.8 (1 January 2027): task G (T34): documentation, version and
+// publication pass for the completed temporal-ACO features (journal §84).
 #pragma once
 
-#define EGGEMBT_VERSION "v0.4.7"
+#define EGGEMBT_VERSION "v0.4.8"

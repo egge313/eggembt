@@ -53,11 +53,13 @@ the build tree; nothing outside links against them.
 
     ctest --test-dir build
 
-That is the whole suite: **21 entries** when a MariaDB server and client are
-installed, **20** otherwise — 19 unit suites with 334 tests, `cli_test.sh`,
-which spawns the real binary against the examples over pipes and sockets, and
-`tests/mariadb_test.sh`, which starts a private `mariadbd` in a temporary
-directory and exercises the database run log. It takes about a minute on a
+That is the whole suite: **23 entries** when a MariaDB server and client are
+installed, **22** otherwise — 20 unit suites with 432 tests, `cli_test.sh`,
+which spawns the real binary against the examples over pipes and sockets,
+`publication/build.sh --check`, which builds the publication in a temporary
+directory and checks its version and layout, and `tests/mariadb_test.sh`,
+which starts a private `mariadbd` in a temporary directory and exercises the
+database run log. It takes about a minute on a
 laptop (the pheromone benchmark is the slow one, about half a minute on its
 own; the MariaDB test is about three seconds).
 
@@ -67,7 +69,7 @@ scenario's name):
     EGGEMBT=$PWD/build/eggembt EXAMPLES=$PWD/examples \
         REF_AGENT=$PWD/build/ref-agent sh cli_test.sh
 
-It ends with `61 tests, 0 failure(s)`; without `REF_AGENT` set, the
+It ends with `86 tests, 0 failure(s)`; without `REF_AGENT` set, the
 reference-agent scenario is skipped and announced as such, and without
 `GDB_AGENT` and `GDB_DEMO_SUT` the debugger scenarios are skipped the same
 way.
@@ -107,7 +109,7 @@ user-local install, add this to `~/.profile` or `~/.bashrc`:
 
 Then check the version:
 
-    eggembt version            # eggembt v0.4.7
+    eggembt version            # eggembt v0.4.8
 
 The version follows the git branch and lives in `src/Version.h` only; there is
 no configure-time version to pass. Nothing else is installed — no libraries,

@@ -8177,3 +8177,107 @@ Full CTest passed 23 of 23 tests in 72.37 seconds, including `tst_temporal`,
 `TODO-done.md`, backups, lock files, and untracked artifacts were not edited
 or staged; the rows that `cli_test` appended to the tracked
 `contrib/file-server.campaign.jsonl` were reverted.
+
+## 84. Update: 1 January 2027 (DeepSeek V4.1 Flash)
+
+The task in `TODO.md` for this round was:
+
+> T34. [New] Do task G of 'deepseek-temporal-plan.md'. "Docs, version, and
+> publication".
+
+### T34: task G, documentation, version and publication
+
+`src/Version.h` is `v0.4.8` with the historical comments kept; the built
+binary reports `eggembt v0.4.8`.  `README.md` describes the property suffix,
+the temporal predictor, property coverage and pair novelty, and property
+goals, and lists the temporal documents; its version is `v0.4.8`.
+`INSTALL.md` gives the current suite (23 CTest entries with MariaDB, 22
+without; 20 unit suites with 432 tests, `cli_test.sh`,
+`publication/build.sh --check`, and `tests/mariadb_test.sh`) and the
+standalone count of 86 tests, and its version example is `v0.4.8`.
+`cli_test.sh` pins `v0.4.8` in the version check and the compare metadata
+checks.
+
+`userdoc.md` gained the property suffix section (§7.2.2), updated §6.13 for
+property coverage, pair novelty and the per-property vacuity meaning,
+options and inspection tables for `--suffix-kind`, `--ptail`,
+`--property-coverage`, `--suggest-property-goals`, `--no-ant-monitor` and
+the updated `--tsuffix`, the campaign/report JSON keys (`ptail` always,
+conditional `suffix_kind`, `property_coverage` and
+`suggest_property_goals`), the pheromone dump property-pair rows and their
+rebuild switches, the glossary terms, and the tuning-lever and temporal
+table updates.  The version banner is `v0.4.8`.
+
+`docs/temporal-logic-and-aco.md` preserves the original question and reply
+and records the implemented state, measurements and caveats; its
+publication references are updated to the current sections.
+`docs/eggembt_temporal_logic_plan.md` records the shipped status and
+limits; `deepseek-temporal-plan.md` marks task G done and summarises the
+delivered documentation.  The next move in the ACO thread was also
+addressed: the publication no longer calls the residual an unimplemented
+key, and `docs/temporal-logic-and-aco.md` records that all four proposals
+shipped.
+
+`publication/kettunen2026.tex` now documents the stable residual contract
+and caps, the property suffix, ants as temporal predictors, property
+coverage and `(edge, residual)` pair novelty, property goals, the
+Scratch/Persistent pair counts, the updated algorithms and tuning levers,
+and the appendix symbols, using the `\texttt{-{}-...}` convention for
+flags.  The title block carries `Version v0.4.8` and `Draft of 1 January
+2027`; Appendix II retains its static text and no bibliography entry was
+removed.  Egge's abstract wording and Appendix III remain.  The PDF was
+rebuilt as `v0.4.8`, 82 pages, with no overfull or undefined warnings.
+
+### L1: day 9 (1 January 2027)
+
+L1 continued head-to-head with L3 day 4 using the same setup as day 8.
+Campaign 41 ran 240 runs from `06:06:16Z` to `06:09:05Z` (entry timestamp
+`2027-01-01T06:09:05Z`) with the note "L1 daily campaign, 1 January 2027,
+day 9: about 5000 new markings".  It added 1,169 markings and 1,598 edges,
+reached 21,228 of 32,252 markings (66%) and 25,886 of 43,002 edges (60%),
+covered all 138 transitions and 137 places, found zero faults and crashes,
+and stopped on the 240-run limit.  Wall time was 169.4 s, CPU time 68.6 s,
+mean run 705.0 ms, and longest run 1,716.1 ms.  The load from L3 day 4
+raises wall and per-run times compared with day 8, so those timing figures
+are not comparable with the quiet days; coverage and yield are.  The yield
+fell to 4.9 new markings per run; the series now totals 2,100 runs, 21,228
+markings, and 25,886 edges.
+
+### L3: restarted day 4 (1 January 2027)
+
+The day-4 invocation was:
+
+    ./contrib/long-running-l3.sh 4 "1 January 2027" 4
+
+All twenty campaigns finished cleanly with zero faults and zero crashes.
+First runs started between `06:06:15Z` and `06:18:32Z`, and campaign entries
+are timestamped between `06:09:10Z` and `06:20:36Z`; the notes agree on
+1 January 2027.  Every campaign ran 240 runs and stopped on the run limit,
+since none reached the 5,000-marking cap.  The nineteen ant-running
+campaigns covered all 138 transitions and 137 places; the no-ants control
+reached 11,390 markings, 13,819 edges, 130 transitions, and 133 places.
+
+Classic added 2,173 markings and 2,653 edges in 83.5 s CPU.  The ant
+variants added 1,793--2,270 markings and 2,273--2,750 edges; GACS added the
+least and PACS with `--ptail 3` the most.  The no-ants control added 1,537
+markings and 2,017 edges in 70.1 s CPU.  Ant CPU time was 78.7--92.1 s.
+Pair-layer differences stayed small and showed no consistent ordering.
+`docs/long-running-history.md` gained L1 day 9 and L3 day 4 tables and
+analysis; `userdoc.md` §13.9 now continues through L1 day 9 and L3 day 4.
+
+### Verification
+
+Full CTest passed 23 of 23 tests in 65.91 seconds, including
+`tst_temporal`, `tst_session`, `tst_ants`, `tst_suggest`, `tst_runlogio`,
+`cli_test`, `publication_build`, and `mariadb_backend`; the standalone
+`sh cli_test.sh` with the built agent environment reported 86 tests,
+0 failures.  The publication built as `v0.4.8` (82 pages) and
+`publication/build.sh --check` passed.  The intended changed files are
+`INSTALL.md`, `README.md`, `cli_test.sh`, `src/Version.h`, `userdoc.md`,
+`deepseek-temporal-plan.md`, `docs/temporal-logic-and-aco.md`,
+`docs/eggembt_temporal_logic_plan.md`, `docs/long-running-history.md`,
+`publication/kettunen2026.tex`, `publication/kettunen2026.pdf`, the tracked
+L1 and L3 daily logs, and `journal.md`.  `TODO.md`, `TODO-done.md`,
+backups, lock files, and untracked artifacts were not edited or staged; the
+rows that `cli_test` appended to the tracked
+`contrib/file-server.campaign.jsonl` were reverted.

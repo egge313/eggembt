@@ -1160,8 +1160,14 @@ unknown and never deposits. The console guidance line adds
 and the monitor is on (with `, caps C` when a cap was hit); the campaign
 JSON always carries `ant_temporal_monitor`, `ant_temporal_violations`,
 `ant_temporal_satisfactions`, and `ant_temporal_caps`, and the pheromone
-dump carries `ant_temporal_monitor`. The residual is not yet a pheromone
-memory key; that is the next step of the suggestion.
+dump carries `ant_temporal_monitor`. The residual is also a pheromone
+memory key: `--suffix-kind property` keys the pair store on the normalized
+tuple of stable residual ids (§7.2.2). `--property-coverage` records the
+real-run residual coverage, vacuity, response antecedents and `(edge,
+residual)` pair counts described below; `--suggest-property-goals` lets the
+suggester treat accepting product states as goals. `--no-ant-monitor` only
+switches off the ants' predictive deposits; the property suffix, property
+coverage and suggester keep their own residual contexts.
 
 **Where to see it.** The run line shows `property_violated` in the outcome
 slot; the console report prints a **Temporal properties** table of counts
@@ -1177,8 +1183,8 @@ is a fault, not an infrastructure error; `unfinished` is not a fault.
 **Residual coverage (`--property-coverage`).** With this opt-in switch on
 `run` or `campaign`, each real run also records, per property, the bounded
 set of stable residual ids it reached from the initial residual through
-every consumed trace position, whether the run was vacuous (never left the
-initial residual), and for a response shape `G (A -> B)` or
+every consumed trace position, whether that property was vacuous (its
+residual never left the initial one), and for a response shape `G (A -> B)` or
 `G (NOT A OR B)` with propositional `A` whether the antecedent applied and
 was definitely true at some position. Ants are never counted as real
 coverage; `report` replays the recorded facts regardless and accepts the
@@ -1230,7 +1236,7 @@ used, and the existing error-marking and satisfied-target policies still
 decide whether a forbidden state may be entered or planned through.  With
 the switch off, suggestions, output and JSON are unchanged.  When on, the
 console guidance adds `property goals: accepting temporal product states
-(--suggest-property-goals)` and the campaign/report JSON carries
+(--suggest-property-goals)` and the campaign JSON carries
 `"suggest_property_goals":true`.
 
 ---
@@ -1335,8 +1341,10 @@ channels start, how deposits and evaporation update them, whether bounds
 apply, and any population, candidate-list, novelty, local-update, or memory
 layer the variant adds to the choice. It names the policy under which all
 ants of a campaign walk, not a single walk or edge; the T-suffix, the
-P-tail, and the forward view are orthogonal layers that compose with every
-trail rule. The default is `classic`.
+P-tail, the property suffix, and the forward view are orthogonal layers
+that compose with every trail rule. The property suffix replaces the trace
+key rather than composing with `--tsuffix`/`--ptail`; the T-suffix and
+P-tail remain mutually exclusive with each other. The default is `classic`.
 
 **Classic, MMAS, PACS, GACS, Scratch, Persistent, and Tabu trails.** The
 default colony is the *classic* rule: both channels start at zero, only
@@ -1620,7 +1628,61 @@ only at step six, `--ptail 3` cannot separate them, while `--tsuffix 6`
 (or a P-tail of at least six) can. The fork benchmark does not separate
 them: `--tsuffix 4`, `--ptail 3` and `--ptail 4` each give 201 covered
 edges for ten seeds, with the same two runs at 200 edges. The choice is
-therefore a modelling decision, not a measured win on that model.
+therefore a modelling decision, not a measured win on that model. A third
+pair-store key, unrelated to the trace history, is the property suffix of
+§7.2.2.
+
+### 7.2.2 The property suffix — residual tuples as the pair key
+
+A temporal residual is a canonical formula, not a trace. `--suffix-kind
+trace|property` (default `trace`) therefore chooses what the pair store is
+keyed on. `trace` is the historical T-suffix/P-tail layer above. `property`
+keeps a separate property-pair store, keyed on
+
+    (marking, normalized tuple of (property_index, stable residual id))
+
+and ignores the trace suffix lengths. The property index keeps each
+property's declared slot even when another slot is dropped, so two residuals
+with the same id in different properties cannot collide. A stable id is the
+canonical, process-independent serialization of the residual (for example
+`r1:F(ATOM(1:q:1))`, or `r1:capped:` for a capped residual); it never uses
+an intern-table pointer or a process-local pool index, so a live run and a
+rebuilt report agree across processes.
+
+**Normalization.** The tuple is rebuilt from the live residual vector by
+`normalizeResidualTuple()`. Invalid residuals, definite constants (`TRUE`,
+`FALSE`), and memoryless safety residuals (`G` with a propositional body)
+are dropped; genuine pending residuals and both the ordinary and the capped
+unknown stay (with distinct stable ids). An empty tuple is valid: a model
+whose only property is `G NOT q` collapses its property-suffix key to the
+marking alone and gains nothing from this layer. The property store is
+independent of `--no-ant-monitor`: the suffix still carries its residual
+context when the ants' predictive deposits are switched off.
+
+**Use and caps.** `--suffix-kind property` cannot be combined with
+`--tsuffix` or `--ptail`; giving both is a usage error. The layer is off by
+default (`trace`), and with `--suffix-kind trace` the trace layer behaves
+exactly as before, byte for byte. Under `property`, a real-run milestone,
+catastrophe or sought-crash attract deposit also lands in the
+property-pair store at the arrival marking and tuple, flat and capped at
+`tauMax` like a trace pair. The property pair entries evaporate with the
+same rates, are pruned when both channels fall below `10^{-4}`, and respect
+the matured-target exception.
+`--erase-pheromone TRANSITION` still wipes the transition's edge channels;
+a property pair has no last-step component to match, so its entries are
+left to evaporate. Ant walks and the suggester carry the same aligned
+residual context, looking up the pair of the tuple the candidate arrival
+would create. In a continued campaign or a `report` rebuild, the recorded
+steps are walked again from the initial marking (including prelude and
+interlude steps) so the rebuilt tuple keys match the live ones.
+
+**Observing it.** The JSON report of `run` or `campaign` carries
+`suffix_kind` (`"property"`) only when the property kind is selected; it is
+absent for the default trace kind. The pheromone dump carries `suffix_kind` and the property pair rows in
+its `pairs` array as `{"state": ..., "kind": "property",
+"residuals": [{"property_index": I, "id": "..."}], "attract": ...,
+"repel": ...}` (§10.5). A report rebuild gives it `report --suffix-kind
+property` alongside the recorded log.
 
 ### 7.3 The carry-over — several rounds saved, merged, toned down, optionally aged
 
@@ -1832,7 +1894,7 @@ install it — prerequisites, `cmake --install`, platform notes, troubleshooting
 ### 8.1 The commands
 
 ```
-eggembt v0.4.7 - model-based testing with Petri-net specifications
+eggembt v0.4.8 - model-based testing with Petri-net specifications
 
 Usage: eggembt <command> [options]
 
@@ -2044,9 +2106,10 @@ Guidance (the ant colony, §7):
 | option | default | meaning |
 |--------|---------|---------|
 | `--no-ants` | off | switch the colony off |
-| `--no-ant-monitor` | off | let the ants ignore temporal properties; the default carries the residuals and deposits definite predictions (§6.13) |
-| `--property-coverage` | off | record and aggregate per-property real-run residual coverage, vacuity and response antecedents (§6.13) |
+| `--no-ant-monitor` | off | let the ants ignore temporal properties; the default carries the residuals and deposits definite predictions; independent of the property suffix, coverage and suggester switches (§6.13) |
+| `--property-coverage` | off | record and aggregate per-property real-run residual coverage, vacuity and response antecedents, and count `(edge, residual)` real and virtual pairs for Scratch/Persistent novelty (§6.13) |
 | `--suggest-property-goals` | off | let the suggester treat accepting temporal product states as goals; lazy and bounded per query at 4096 product states, falling back to marking-only distance on cap (§6.13) |
+| `--suffix-kind K` | trace | pair-store key kind: `trace` (the T-suffix/P-tail history) or `property` (normalized stable temporal residual ids); `property` needs no `--tsuffix`/`--ptail` and is incompatible with them (§7.2.2) |
 | `--ant-seed N` | 1 | seed of the colony's walks |
 | `--ant-algorithm A` | classic | `classic` \| `mmas` \| `pacs` \| `gacs` \| `scratch` \| `persistent` \| `tabu`; MMAS starts the attractive channel at `tauMax` and keeps it above the floor, PACS adds a population of elite walks, GACS adds a candidate list, adaptive deposits and stagnation smoothing, Scratch/Persistent use count-based novelty and a local update, Tabu adds a recent-edge memory and aspiration to input choices (§7.1) |
 | `--mmas-tau-min-ratio R` | 0.05 | the MMAS/GACS floor as a fraction of `tauMax`, 0–1 (§7.1) |
@@ -2065,8 +2128,8 @@ Guidance (the ant colony, §7):
 | `--unexplored-attraction N` | 1, or the model's `strategy.frontier_deposit` | the ants' deposit on an unexplored marking or an uncovered edge; 0–1000, higher values push the campaign toward the unresolved frontier (§7.1) |
 | `--target-attraction N` | 2.0 | the ants' deposit when they reach a still-sought target; 0–1000, capped at `tauMax` like every deposit (§7.1, §12.1) |
 | `--flat-catastrophe` | off | catastrophe deposits stay flat instead of growing with the way in |
-| `--tsuffix N` | 0 (off) | the (marking, T-suffix) pair layer; list length 0..8 (§7.2) |
-| `--ptail N` | 3 when given | the (marking, P-tail) pair layer: learn under every suffix length 1..N; 1..8, mutually exclusive with `--tsuffix`; the layer is off until either is given (§7.2.1) |
+| `--tsuffix N` | 0 (off) | the (marking, T-suffix) pair layer; list length 0..8; mutually exclusive with `--ptail` and `--suffix-kind property` (§7.2) |
+| `--ptail N` | 3 when given | the (marking, P-tail) pair layer: learn under every suffix length 1..N; 1..8, mutually exclusive with `--tsuffix` and `--suffix-kind property`; the layer is off until either trace flag is given (§7.2.1) |
 | `--restored-pheromones N` | 50 | percent of the earlier rounds' pheromone strength a continued campaign starts with (§7.3) |
 | `--evaporate-restored-pheromones` | off | age the rebuilt teaching once between restored runs; deposits into matured targets and errors are spared (§7.3) |
 | `--goal-priority P` | the model's `strategy.goals`, else balanced | `balanced` \| `targets` \| `coverage` — whether targets and milestones or fresh coverage should win (§8.5) |
@@ -2100,7 +2163,7 @@ Output:
 | `--json FILE` | write a machine-readable report |
 | `--edge-channel-saturation-detection T...` | watch the incoming edges of the named transitions and report how many reached the attract cap, the repel cap, or both (§12.1) |
 | `--coverage-elements` | add every known state and edge with its hit counts to `--json` (§10.5) |
-| `--dump-pheromone FILE` | write the colony's pheromone — per edge and per (marking, T-suffix) pair — as JSON (§10.5) |
+| `--dump-pheromone FILE` | write the colony's pheromone — per edge and per pair (T-suffix/P-tail, or property residual tuple) — as JSON (§10.5) |
 | `--require-complete` | exit 4 if coverage is not complete |
 | `--quiet` | only the final report |
 | `--no-color` | plain text |
@@ -2240,10 +2303,12 @@ Inspection (`report` only; §10.5):
 | `--dot FILE` | write the reachability graph for Graphviz, coloured by the coverage reached |
 | `--net-dot FILE` | write the Petri net itself for Graphviz, coloured by which places and transitions the campaign reached |
 | `--net-coverage FILE` | write the same counts as JSON: every place with its visits and every transition with its hits (§10.5) |
-| `--tsuffix N` | rebuild the pair store at the campaign's `--tsuffix`, so `--dump-pheromone` can show it |
+| `--tsuffix N` | rebuild the trace pair store at the campaign's `--tsuffix`, so `--dump-pheromone` can show it |
+| `--ptail N` | rebuild the trace pair store at the campaign's `--ptail` (default 3 when given) |
+| `--suffix-kind K` | rebuild `property` pair rows instead of `trace` pairs; give the campaign's choice (§7.2.2) |
 | `--ant-algorithm A` | rebuild the edge channels with the campaign's trail rule (`classic`, `mmas`, `pacs`, `gacs`, `scratch`, `persistent` or `tabu`) |
 | `--mmas-tau-min-ratio R` | the MMAS floor used by that rebuild, 0–1 |
-| `--property-coverage` | rebuild the colony with the campaign's residual-coverage switch; recorded per-run coverage replays regardless (§6.13) |
+| `--property-coverage` | rebuild the colony with the campaign's residual-coverage switch (including `(edge, residual)` pair counts); recorded per-run coverage replays regardless (§6.13) |
 
 `report` also accepts `--coverage-elements` and `--dump-pheromone` from the
 output table above — the same switches, applied to the rebuilt campaign.
@@ -2992,8 +3057,9 @@ Time  campaign 25.5 ms, mean run 25.4 ms (longest 25.4 ms), 313.7 events/s
   With temporal properties and the ant monitor on, the colony line ends with
   `(temporal monitor: V violated, S satisfied)` and `, caps C` when a
   residual hit its growth cap (§6.13). With `--suggest-property-goals` on,
-  a `property goals: accepting temporal product states` line names the
-  opt-in tier; it is omitted when the switch is off.
+  a `property goals: accepting temporal product states
+  (--suggest-property-goals)` line names the opt-in tier; it is omitted
+  when the switch is off.
 - **Rare transitions** — when the model marks any, a `rare:` line follows
   the other guidance lines: how many there are, how many have been seen, how
   many attempts the dwells have used, and whether `--hunt-rare` is on. It is
@@ -3045,7 +3111,7 @@ Time  campaign 25.5 ms, mean run 25.4 ms (longest 25.4 ms), 313.7 events/s
 `max_markings`,
 `catastrophe_time_pricing`, `coverage_threshold`, `deadlock_policy`,
 `livelock_policy`, `satisfied_target_policy`, `dump_on_deviation`, `dump_on_quiescence`,
-`dump_on_livelock`, `tsuffix`, `unexplored_attraction`, `restored_pheromones`,
+`dump_on_livelock`, `tsuffix`, `ptail`, `unexplored_attraction`, `restored_pheromones`,
 `merge_channels`, `crash_level`, `crash_attempts`, `crash_predictions`,
 `crash_kinds`, `coverage_curve`, `temporal_properties`,
 `specification_findings`, `hook_timeout`,
@@ -3083,8 +3149,11 @@ knobs (§7.1), and `population_replacements`, `smoothing_events`,
 `ant_temporal_monitor` is the boolean switch of the ants' temporal predictor
 and `ant_temporal_violations`, `ant_temporal_satisfactions`, and
 `ant_temporal_caps` count its definite verdicts and residual caps (§6.13).
-`suggest_property_goals` is present (`true`) only when
-`--suggest-property-goals` is on; it is absent otherwise (§6.13).
+`suffix_kind` is present (`"property"`) only when `--suffix-kind property`
+is on; it is absent for the default trace kind (§7.2.2).
+`property_coverage` is present (`true`) only when `--property-coverage` is
+on, and `suggest_property_goals` is present (`true`) only when
+`--suggest-property-goals` is on; both are absent otherwise (§6.13).
 The `time` object carries `wall_ms`, `mean_run_ms`, `events_per_s`, and
 `cpu_ms`, the process's user plus system CPU time (§14.3). `hunt_rare` is
 the boolean campaign switch and
@@ -3100,12 +3169,13 @@ spontaneous crash refuted, each `{transition, label?, fixed, references}`
 observed kind: `{kind, runs, first_run, last_run}`, with `unclassified` for
 a death the agent did not classify. `coverage_curve` is always present too:
 `{run, states, edges, transitions}` at the fixed checkpoints and at the
-final run, with cumulative first visits. `reuse` is the one conditional
-key: when `--reuse-log` ran, it carries `{log, replayed, skipped, total}`,
-the same counts as the console summary (§8.9), so a CI job needs neither
-the console nor the campaign note.
+final run, with cumulative first visits. `reuse` is conditional: when
+`--reuse-log` ran, it carries `{log, replayed, skipped, total}`, the same
+counts as the console summary (§8.9), so a CI job needs neither the console
+nor the campaign note.
 The two guidance switches of the 17 November batch are always present,
-e.g. `"tsuffix": 0, "restored_pheromones": 50`; `unexplored_attraction` is
+e.g. `"tsuffix": 0, "ptail": 0, "restored_pheromones": 50`;
+`unexplored_attraction` is
 the ants' frontier deposit (§7.1); and so are the three crash keys
 (§6.11): the credibility level, the implicit give-up budget, and per entry
 its site, prediction, status, attempts, crashes, and dumps. The hooks keys (§9) are
@@ -3282,30 +3352,38 @@ transition's definite steps, the same number the drawing colours by.
 what steered the ants:
 
 ```
-{"model": "atm", "algorithm": "classic", "tsuffix": 4, "tau_max": 10,
- "tau_min": 0, "iterations": 37, "ant_walks": 740,
+{"model": "atm", "algorithm": "classic", "tsuffix": 4, "ptail": 0,
+ "tau_max": 10, "tau_min": 0, "iterations": 37, "ant_walks": 740,
  "edges": [{"from": "...", "transition": "insert_card", "label": "card.insert",
             "to": "...", "attract": 0, "repel": 0.5007, "region": 0}],
- "pairs": [{"state": "confiscated:1, cassette:1, tries:2",
-            "tsuffix": [2597307718, 78764499, ...], "attract": 0, "repel": 2.6599}]}
+ "pairs": [{"state": "confiscated:1, cassette:1, tries:2", "length": 4,
+            "tsuffix": [2597307718, 78764499, ...],
+            "attract": 0, "repel": 2.6599}]}
 ```
 
-`edges[]` is the per-edge layer (§7), `pairs[]` the (marking, T-suffix) store
-with the key in full (§7.2), empty when the layer is off. Names replace ids on
+`edges[]` is the per-edge layer (§7); `pairs[]` is the pair store, empty when
+the pair layer is off. Under the trace layer a row carries `length` and the
+T-suffix `tsuffix` list in full (§7.2, §7.2.1); under `--suffix-kind
+property` a row instead carries `"kind": "property"` and `"residuals":
+[{"property_index": I, "id": "..."}, ...]`, the normalized stable residual
+tuple (§7.2.2). Rows are sorted by marking and key. Names replace ids on
 purpose: edge ids only mean something inside the session that made them.
 `algorithm` and `tau_min` name the trail rule; `tau_min` is 0 under the
 classic rule and the MMAS floor otherwise (§7.1). The dump also carries the
-Scratch/Persistent knobs, `tabu_tenure` and `tabu_penalty`, and
-`ant_temporal_monitor` (§6.13).
+Scratch/Persistent knobs, `tabu_tenure` and `tabu_penalty`,
+`ant_temporal_monitor` (§6.13), `suffix_kind` only when it is `property`, and
+`property_coverage` only when that switch is on.
 
 `report` rebuilds the colony from the log, which records steps but not its
-settings — so give it the campaign's `--tsuffix N`, or the pair store comes out
-empty, and for an MMAS campaign also its `--ant-algorithm mmas` and
-`--mmas-tau-min-ratio R`. The rebuild is the documented approximation of §7.3:
-the milestone and catastrophe deposits, toned down by `--restored-pheromones`
-(default 50). Its `iterations` and `ant_walks` are 0 because the log does not
-record how many rounds ran; the channels show what was learned, not how long
-it took.
+settings — so give it the campaign's `--tsuffix N` or `--ptail N`, or
+`--suffix-kind property` for the property pair store, or the pair store comes
+out empty. Give it `--property-coverage` to rebuild the real `(edge, residual)`
+pair counts (§6.13), and for an MMAS campaign also its `--ant-algorithm mmas`
+and `--mmas-tau-min-ratio R`. The rebuild is the documented approximation of
+§7.3: the milestone and catastrophe deposits, toned down by
+`--restored-pheromones` (default 50). Its `iterations` and `ant_walks` are 0
+because the log does not record how many rounds ran; the channels show what
+was learned, not how long it took.
 
 ### 10.6 The overlap index, Jaccard's, verbatim
 
@@ -3432,8 +3510,9 @@ the log can be replayed and the colony rebuilt. From it:
 - `report --dot FILE` and `--net-dot FILE` draw the reachability graph and
   the Petri net itself, coloured by what the campaign covered;
   `--net-coverage FILE` writes those per-element counts as JSON.
-- `report --dump-pheromone FILE --tsuffix N [--ant-algorithm A]` writes the
-  rebuilt colony: the per-edge values and the (marking, T-suffix) pairs.
+- `report --dump-pheromone FILE [--tsuffix N | --ptail N | --suffix-kind
+  property] [--ant-algorithm A]` writes the rebuilt colony: the per-edge
+  values and the pairs.
 - `compare MODEL --log A --log B` gives the Jaccard overlap (§10.6).
 - `--log FILE` on a new campaign continues from the recorded runs, and
   `--reuse-log OLD` replays old runs against a new specification.
@@ -3478,13 +3557,19 @@ reuses their pheromone only (§8.9). Storing every marking and edge would
 duplicate the graph and would age as soon as the model changes; rebuilding
 from the steps keeps the log portable.
 
-**T-suffix logs as baselines.** The pair store is not written as such; the
-recorded steps are. A log recorded with `--tsuffix N` replays into a vanilla
-campaign (`--tsuffix 0`): the steps restore the coverage, and the pairs are
-simply not rebuilt. The reverse also works: a vanilla log replayed with
-`--tsuffix N` rebuilds the pairs from its steps. The pairs follow the current
-campaign's setting, so the two kinds of log are interchangeable as baselines;
-the setting only decides how finely the restored pheromone is consulted.
+**Pair-layer logs as baselines.** The pair store is not written as such; the
+recorded steps are. A log recorded with `--tsuffix N`, `--ptail N`, or
+`--suffix-kind property` replays into a vanilla campaign (`--tsuffix 0`):
+the steps restore the coverage, and the pairs are simply not rebuilt. The
+reverse also works: a vanilla log replayed with any of those settings
+rebuilds the pairs from its steps — trace pairs from the step hashes, or
+property pairs from the aligned residual context of the recorded steps. The
+pairs follow the current campaign's setting, so the kinds of log are
+interchangeable as baselines; the setting only decides how finely the
+restored pheromone is consulted. With `--property-coverage`, the recorded
+per-run residual coverage, vacuity and antecedent facts replay with the log
+regardless; giving the campaign or `report` `--property-coverage` also
+rebuilds the `(edge, residual)` pair counts from the same steps (§6.13).
 
 Use the run log when you need the steps, the timing, or a continuation; use
 the campaign log when you need the verdict and the revisions that produced
@@ -3529,7 +3614,7 @@ any time; a campaign-log entry cannot, because the diary also carries
 | **structural compatibility** | equal graph fingerprints: every place, arc, bound and initial marking is the same, so old pheromone is structurally reusable; labels and annotations may still differ, and replay decides whether a run fits (§8.9) |
 | **coverage** | what has been tested so far, counted per transition/place/state/edge; complete after `--threshold` visits |
 | **coverage overlap (Jaccard)** | how much two coverages coincide: `|A ∩ B| / |A ∪ B|` per transition, state, and edge set, presence only (§10.6) |
-| **novelty** | the colony's "unexplored smells interesting": each edge's weight carries `1/(1 + hits)`, and an ant at a state with an uncovered way out deposits 1.0 and ends its walk (§7.1) |
+| **novelty** | the colony's "unexplored smells interesting": each edge's weight normally carries `1/(1 + hits)`, Scratch/Persistent replace it with `(1 + n_cov + eta*n_ant)^(-kappa)` and, with `--property-coverage` on and a non-empty residual tuple, use `(edge, residual)` pair counts; an ant at a state with an uncovered way out deposits 1.0 and ends its walk (§7.1, §6.13) |
 | **target marking** | a situation the campaign seeks; **intentional** ones end the campaign successfully (§5) |
 | **target phase** | `seeking` while a target is still a goal; `satisfied` (matured, meaning its "visited N times" criterion is reached) once its policy count is reached, after which its states are forbidden (§8.5) |
 | **phase veto** | the suggester's default refusal to move into a satisfied target; `--satisfied-target-policy` relaxes it (§8.5) |
@@ -3542,17 +3627,21 @@ any time; a campaign-log entry cannot, because the diary also carries
 | **aborted** | a run ended by infrastructure trouble, not by the SUT (§6.8) |
 | **ant colony** | the steering heuristic: virtual ants walk the graph and lay pheromone (§7.1) |
 | **pheromone** | attract/repel deposits on edges that steer later choices; evaporate; capped at `tauMax` |
-| **pheromone dump** | the colony written as JSON (`--dump-pheromone`), keyed by markings, transition ids, and T-suffix elements — never by session-local edge ids (§10.5) |
+| **pheromone dump** | the colony written as JSON (`--dump-pheromone`), keyed by markings, transition ids, and either T-suffix/P-tail elements or property residual tuples — never by session-local edge ids (§10.5) |
 | **milestone** | a transition worth stepping on: deposits 1.5 × rank, never ends a run, does not legitimize a terminal cycle (§6.12) |
 | **catastrophe** | the pheromone lesson of a found fault, priced by the way in (§6.10) |
 | **T-suffix** | the list of truncated traces (mini-hashes of the recent trace) an arrival carries; the (marking, T-suffix) pairs are a finer pheromone basis (§7.2) |
+| **P-tail** | the nested shortening of the T-suffix: deposit under every suffix length 1..N and look up the strongest match, so a partly different trace can still meet the lesson (§7.2.1) |
 | **suffix cascade** | the recurrence the T-suffix elements follow — element k hashes the trace's last k steps (§7.2) |
+| **property suffix** | the pair-store key `(marking, normalized tuple of (property_index, stable residual id))` selected by `--suffix-kind property` instead of the trace history; incompatible with `--tsuffix`/`--ptail`, and empty tuples collapse to marking-only keys (§7.2.2) |
+| **property coverage** | the opt-in `--property-coverage` facts: per real run and aggregate, per property, the bounded set of stable residual ids reached, vacuity, response antecedent applicability/triggering, and the `(edge, residual tuple)` pair counts used by Scratch/Persistent novelty; ant visits stay virtual (§6.13) |
+| **property goal** | an accepting temporal product state `(marking, residual)` that `--suggest-property-goals` lets the suggester target; bounded per query and ahead of ordinary coverage ties, never a predicted violation (§6.13) |
 | **carry-over** | the pheromone teaching of earlier rounds, rebuilt merged and toned down into a continued campaign, optionally aged between the restored runs with matured findings spared (§7.3) |
 | **merge channels** | the two independent halves of a rebuild: the good channel (attract: milestones and sought targets) and the bad channel (repel: catastrophe lessons); `--merge-good-only` and `--merge-bad-only` choose one (§7.3, §8.9) |
 | **prelude / interlude** | a transition marked as setup before the actual work / as a passage inside it; it still covers, but it teaches no pheromone and does not price a catastrophe's way in (§2.3, §13.7) |
 | **crash prediction** | a nondeterministic SUT crash declared in the model with its probable class; the campaign reproduces it until it is certain (§6.11) |
 | **temporal property** | a finite-trace LTL formula over places with kind `require`, `forbid`, or `seek`; a satisfied property is a target bonus, a violated obligation ends the run `property_violated`, and an undecided formula is reported `unfinished` (§6.13) |
-| **temporal residual** | what a temporal formula still owes after the markings observed so far; each ant carries one per property and deposits only definite verdicts (§6.13) |
+| **temporal residual** | what a temporal formula still owes after the markings observed so far, as a canonical bounded derivative with a process-independent stable id; each ant carries one per property and deposits only definite verdicts (§6.13, §7.2.2) |
 | **fixed claim** | the model's `"fixed"` annotation that a known bug at a transition is repaired, optionally with bug-tracker references; metadata, not a target (§2.3) |
 | **fixed disproved** | a spontaneous crash attributed to a transition whose `"fixed"` claim it refutes; reported per run and per report (§6.7) |
 | **crash/fixed swap** | a transition that had `"crash"` in OLD and `"fixed"` in NEW (or the reverse); `diff` reports it and `--reuse-log` refuses the merge (§8.9, §13.6) |
@@ -4330,7 +4419,7 @@ markings, and 2,058 edges in 82.5 seconds and 73.2 seconds of CPU, reaching
 695.7 ms). The marginal yield fell from 7.7 to 6.6 new markings per run;
 the daily additions are now 5,032, 3,864, 2,718, 2,265, 1,859, and 1,578
 over 1,380 runs. The series is reported in `journal.md` §69--72, §74,
-§80, and §82 and continued daily.
+§80, §82, and §84 and continued daily.
 
 Day 7 used the same command with the day 7 note:
 
@@ -4372,6 +4461,28 @@ markings, and 1,775 edges in 62.7 seconds and 55.6 seconds of CPU, reaching
 the daily additions are now 5,032, 3,864, 2,718, 2,265, 1,859, 1,578, 1,448,
 and 1,295 over 1,860 runs.
 
+Day 9 used the same command with the day 9 note:
+
+    ./build/eggembt campaign contrib/long-running.json \
+      --agent "./build/long-running-agent both-fixed" \
+      --quiescence 40 --goal-priority coverage \
+      --budget 300s --max-runs 240 --max-markings 5000 \
+      --log contrib/long-running.runs.jsonl \
+      --log-file contrib/long-running.campaign.jsonl \
+      --log-note "L1 daily campaign, 1 January 2027, day 9: about 5000 new markings"
+
+Campaign entry 41 is timestamped 2027-01-01T06:09:05Z with runs from
+06:06:16Z to 06:09:05Z, and the note date agrees. It added 240 runs, 1,169
+markings, and 1,598 edges, reaching 21,228 of 32,252 markings (66%) and
+25,886 of 43,002 edges (60%), with all 138 transitions and 137 places
+again. The run limit stopped it, not the 5,000-marking cap or the
+300-second budget. The marginal yield fell from 5.4 to 4.9 new markings
+per run. Wall time was 169.4 seconds and mean run 705.0 ms (longest
+1,716.1 ms; CPU 68.6 seconds) because L3 day 4 ran alongside, so the timing
+is not comparable with the quiet days; the machine record still gives both.
+The daily additions are now 5,032, 3,864, 2,718, 2,265, 1,859, 1,578, 1,448,
+1,295, and 1,169 over 2,100 runs.
+
 **The L3 daily suite.** A second daily series was restarted on 21 December
 2026 alongside L1. It runs all five alternative trail rules plus Tabu
 (`--ant-algorithm mmas`, `pacs`, `gacs`, `scratch`, `persistent`, `tabu`),
@@ -4383,7 +4494,7 @@ and untracked replay run log under `contrib/long-running-l3/`, named
 `mmas-ptail3`, `mmas-tsuffix4`, `mmas-nopair`, `classic`, `no-ants`). The
 wrapper is:
 
-    ./contrib/long-running-l3.sh 3 "31 December 2026" 4
+    ./contrib/long-running-l3.sh 4 "1 January 2027" 4
 
 The arguments are the day number, the date text used in `--log-note`,
 and the number of concurrent campaigns (default 4). The suite uses the
@@ -4407,7 +4518,7 @@ and GACS with P-tail 3 found 11 more markings and 11 more edges than the
 other two modes. An earlier twelve-campaign L3 pilot on 20 December 2026
 was superseded by this restart; its record is kept in
 `docs/long-running-history.md` together with the day-by-day tables and
-short analysis for L1 days 1--7 and restarted L3. On day 2 (30 December
+short analysis for L1 days 1--9 and restarted L3. On day 2 (30 December
 2026) all twenty campaigns stopped on the 240-run limit, covering all 138
 transitions and 137 places except no-ants (126 transitions, 131 places).
 Classic added 3,860 markings and 4,580 edges in 114.9 s CPU; the ant
@@ -4417,7 +4528,12 @@ CPU was 98.9--117.9 s. On day 3 (31 December 2026) all twenty stopped on the
 the ant variants added 2,439--2,759 markings (GACS least, Tabu with P-tail 3
 most), and the no-ants control added 2,463 markings and 2,976 edges in 76.9 s
 CPU and covered 130 transitions and 133 places. Ant CPU was 94.5--106.2 s.
-The pair-layer differences remain small and show no consistent ordering. The
+On day 4 (1 January 2027) all twenty again stopped on the 240-run limit;
+classic added 2,173 markings and 2,653 edges in 83.5 s CPU, the ant variants
+added 1,793--2,270 markings (GACS least, PACS with P-tail 3 most), ant CPU
+was 78.7--92.1 s, and the no-ants control added 1,537 markings and 2,017
+edges in 70.1 s CPU, still with 130 transitions and 133 places. The
+pair-layer differences remain small and show no consistent ordering. The
 question of whether P-tail and T-suffix diverge later stays open and both
 series continue daily.
 
@@ -4450,16 +4566,20 @@ whether the comparison means anything.
 ### 14.1 The levers, and what they are coupled to
 
 The parameters are not independent. The evaporation rate and the aging
-schedule decide how long a lesson survives; the T-suffix and the
-prelude/interlude markers decide what counts as the context of a lesson;
-the goal and error priorities decide which lesson is worth laying; and the
-run budget decides how often any of it is used. The main levers:
+schedule decide how long a lesson survives; the T-suffix, P-tail, property
+suffix and prelude/interlude markers decide what counts as the context of a
+lesson; the goal and error priorities decide which lesson is worth laying;
+and the run budget decides how often any of it is used. The main levers:
 
 | lever | what it changes | the risk |
 |-------|-----------------|----------|
 | `--evaporation-attract R`, `--evaporation-repel R` | how much of each channel is lost per aging step (§7.4) | a low rate keeps a stale or wrong lesson as faithfully as a good one |
 | `--evaporate-between-runs` | when the aging happens, not whether the ants walk (§7.4) | a wrong lesson laid early steers a whole long run |
-| `--tsuffix N` | the (marking, T-suffix) pair context (§7.2) | a longer suffix is more exact, so it repeats less; more memory |
+| `--tsuffix N`, `--ptail N` | the trace pair context, exact T-suffix or nested P-tail (§7.2, §7.2.1) | a longer suffix is more exact, so it repeats less; more memory; the two are mutually exclusive |
+| `--suffix-kind property` | key the pair store on the normalized stable residual tuple instead of the trace (§7.2.2) | no gain when every residual is constant or memoryless (e.g. `G NOT q`); incompatible with `--tsuffix`/`--ptail` |
+| `--property-coverage` | record residual coverage, vacuity, antecedents and `(edge, residual)` pair counts (§6.13) | more per-run data and two 65,536-entry pair maps; ant visits still are not real coverage |
+| `--suggest-property-goals` | let the suggester target accepting temporal product states (§6.13) | bounded at 4096 product states per query and falls back to marking-only; accepting is not the same as tested |
+| `--no-ant-monitor` | switch off the ants' predictive deposits (the control) (§6.13) | loses the ants' early lessons; independent of the suffix and coverage switches |
 | `--unexplored-attraction N` | the ants' deposit on the unresolved frontier; the model's `strategy.frontier_deposit` is the default (§7.1, §8.5) | too high a value starves targets and errors |
 | `--goal-priority P`, `--error-priority P` | which goal wins, and how much risk is accepted (§8.5) | coverage bought with crashes, or targets bought with coverage |
 | `--crash-level L`, `--crash-attempts N` | when a crash prediction is settled (§6.11) | certainties cost runs; an early verdict can be wrong |

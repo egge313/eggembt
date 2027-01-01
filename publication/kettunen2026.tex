@@ -84,10 +84,10 @@
         Hausjärvi, Finland \\
         \texttt{esa.kettunen@gmx.com} \\
         \ \\
-                Version v0.4.7
+                Version v0.4.8
        }
   
-\date{Draft of 31 December 2026}
+\date{Draft of 1 January 2027}
 
 \begin{document}
 
@@ -97,7 +97,7 @@
 
 We give a mathematical account of the modelling language and
 exploration heuristic used by Egge's Model-Based Tester
-(abbr.~\texttt{eggembt}), a Petri net based tool, which can be best
+(abbr.~\texttt{eggembt}), a Petri net based tool, which can best be
 characterised as performing swarm-guided, crash-tolerant exploratory
 testing. The tool is optimised to pursue model coverage.  We define
 the class of nets the tool accepts (basically places with bounds,
@@ -576,6 +576,24 @@ walks: a definite violation becomes a repellent lesson and a definite
 satisfaction an attractive one before the SUT meets them
 (Section~\ref{sec:temporal-ants}).
 
+A residual is the canonical derivative of the formula under the observed
+valuation, reduced with Boolean and constant simplification.  It has a stable
+identity, a canonical serialization independent of the process or intern
+table (a capped residual has its own distinct identity), so live runs, logs
+and rebuilt reports compare and persist the same state.  A residual tree is
+capped at $512$ nodes, raised to twice an initial tree larger than that and
+hard-limited at $16384$ nodes; a residual over the cap is the conservative
+unknown and never yields a definite verdict.  For the property suffix, a
+tuple of residuals over the declared properties is normalized to pairs of
+property index and stable residual id: invalid residuals, definite constants
+and memoryless safety residuals (a $G$ whose body is propositional) are
+dropped, while pending and unknown residuals remain; the empty tuple is
+valid.  The property suffix uses this tuple as a memory key
+(Section~\ref{sec:property-suffix}), property coverage records the bounded
+set of reached residual ids, vacuity and response antecedents
+(Section~\ref{sec:property-coverage}), and the suggester may seed goals from
+accepting product states (Section~\ref{sec:property-goals}).
+
 \section{Reachability graph (state space), coverage, and targets}\label{sec:rg}
 
 \subsection{The full reachability graph}
@@ -990,7 +1008,14 @@ $n_{\mathrm{ant}}(e)$ is its number of virtual ant traversals during the
 current colony iteration.  The virtual counts reset at the start of every
 iteration; the defaults are $\eta=0.5$ (\texttt{-{}-eta R}, $0\le\eta\le100$)
 and $\kappa_{\mathrm{n}}=1.0$ (\texttt{-{}-kappa R},
-$0\le\kappa_{\mathrm{n}}\le100$).  This novelty does not saturate at a fixed
+$0\le\kappa_{\mathrm{n}}\le100$).  With \texttt{-{}-property-coverage} on
+and a non-empty normalized arrival residual tuple
+(Section~\ref{sec:property-coverage}), both counts are instead the counts of
+the $(e,\text{tuple})$ pair: credited real-run steps under the arrival tuple
+and virtual input traversals under it in the current iteration.  An empty
+tuple keeps the historical edge counts, and with the switch off the pair
+maps are inert; each map is capped at $65{,}536$ distinct pairs.  This
+novelty does not saturate at a fixed
 $0.01$: a heavily covered edge loses weight smoothly.  After an ant
 traverses a controllable input edge, $n_{\mathrm{ant}}(e)$ increments once
 and the \texttt{local\_updates} counter advances; environment moves receive
@@ -1125,14 +1150,14 @@ does not apply to environment moves.
 \subsection{The choice rule}\label{sec:choice}
 
 \begin{definition}[Edge weight]\label{def:weight}
-For an input edge $e=(s,t,s')$, let $\TS$ be the ant's current T-suffix
-(Section~\ref{sec:tsuffix}) and let
-\[
-  \TS'=\TS\cdot h(t)
-\]
-be the suffix extended by the edge's step.  Write
-$a^{+}(e)=\Pair_a(s',\TS')$ and $r^{+}(e)=\Pair_r(s',\TS')$ for the pair
-channels (both zero when the T-suffix layer is off).  The \emph{weight} of the
+For an input edge $e=(s,t,s')$, let $C$ be the ant's current pair context:
+the T-suffix under the trace layer (Section~\ref{sec:tsuffix}) or the
+normalized tuple of stable residual ids under the property suffix
+(Section~\ref{sec:property-suffix}).  Let $C'$ be the context the edge's
+arrival would create---$\TS\cdot h(t)$ for a T-suffix, and the tuple after
+observing $s'$ for a property suffix.  Write
+$a^{+}(e)=\Pair_a(s',C')$ and $r^{+}(e)=\Pair_r(s',C')$ for the pair
+channels (both zero when the pair layer is off).  The \emph{weight} of the
 input edge is
 \[
   \wgt(e)=\bigl(a(e)+a^{+}(e)+b(e)+0.1\bigr)^{\alpha}\,
@@ -1403,6 +1428,53 @@ indistinguishable: \texttt{-{}-tsuffix 4}, \texttt{-{}-ptail 3}, and
 seeds at 200.  The default P-tail is thus a modelling decision, not a
 measured win on that model.
 
+\subsection{The property suffix}\label{sec:property-suffix}
+
+The trace layers above remember the recent transitions.  A property suffix
+instead remembers what the temporal properties still require.  The option
+\texttt{-{}-suffix-kind K} selects \texttt{trace} (the default, meaning the
+T-suffix/P-tail layer) or \texttt{property}.  Under \texttt{property} the
+colony keeps a separate pair store
+\[
+  \Pair_a,\Pair_r\colon S\times\mathcal{U}\to[0,\Tau],
+\]
+where a key in $\mathcal{U}$ is the normalized tuple
+$((i_1,\mathrm{id}_1),\dots,(i_k,\mathrm{id}_k))$ of property indices and
+stable residual identities (Section~\ref{sec:temporal}).  The residual
+identity is the canonical, process-independent serialization of the residual
+tree, never a pointer or an intern index, so a live run and a rebuilt report
+agree across processes; a capped residual carries its own distinct identity.
+Normalization keeps the declared property index with each identifying pair
+and drops invalid residuals, definite constants and memoryless safety
+residuals (a $G$ whose body is propositional).  Pending residuals and both
+ordinary and capped unknowns remain.  An empty tuple is valid: a model whose
+only property is $G\neg q$ collapses every key to the marking alone and gains
+nothing from this layer.
+
+\texttt{-{}-suffix-kind property} needs neither \texttt{-{}-tsuffix} nor
+\texttt{-{}-ptail}, and combining it with either is a usage error; the trace
+pair store is unused and its suffix lengths are zero.  The property layer
+does not depend on \texttt{-{}-no-ant-monitor}: it still carries its residual
+context when the ants' predictive deposits are switched off.  A real-run
+milestone, sought-crash or catastrophe deposit lands in the property-pair
+store at the arrival marking and tuple, flat and capped at $\Tau$, with the
+same amounts as its edge deposit.  The entries evaporate with the same rates,
+are pruned when both channels fall below $10^{-4}$, and respect the
+matured-target exception.  Ant walks and the suggester consult the property
+pair channels under the tuple a candidate arrival would create; the edge
+channels remain in place beside the pairs.  Erasing a transition wipes its
+edge channels; a property-pair key has no last-step component, so its entries
+are left to evaporate.  A continued campaign or a \texttt{report} rebuild
+walks the recorded steps again from the initial marking (including prelude
+and interlude steps), so the rebuilt tuples match the live ones.  The
+run/campaign JSON and the pheromone dump carry \texttt{suffix\_kind} only
+when it is \texttt{property}; a dump pair row then carries \texttt{"kind":"property"}
+and a \texttt{residuals} array of \{\texttt{property\_index}, \texttt{id}\}
+objects instead of the trace suffix.  A report rebuild takes
+\texttt{report -{}-suffix-kind property} with the recorded log
+(\texttt{-{}-property-coverage} and \texttt{-{}-ptail N} are the analogous
+report switches for their layers).
+
 \subsection{One iteration}\label{sec:iteration}
 
 \begin{algorithm}[H]
@@ -1485,12 +1557,59 @@ guidance line reports \texttt{(temporal monitor: V violated, S
   satisfied)}, and the campaign log always carries
 \texttt{ant\_temporal\_monitor}, \texttt{ant\_temporal\_violations},
 \texttt{ant\_temporal\_satisfactions}, and
-\texttt{ant\_temporal\_caps}.  The residual is carried but is not yet
-used as a pheromone memory key; the second part of the suggestion,
-replacing the T-suffix by product states
-$(\text{marking},\text{residual})$, is left for a later step.
+\texttt{ant\_temporal\_caps}.  The residual is also a pheromone memory key:
+the property suffix of Section~\ref{sec:property-suffix} replaces the trace
+key with the normalized stable residual tuple, the coverage layer below
+records per-run and aggregate residual facts, and the opt-in product-goal
+suggester of Section~\ref{sec:property-goals} can treat accepting product
+states as goals.
 
 \end{sloppypar}
+
+\subsection{Property coverage and pair novelty}\label{sec:property-coverage}
+
+With \texttt{-{}-property-coverage} on \texttt{run} or \texttt{campaign}, each
+real run records per property a bounded set of stable residual identities
+reached from the initial residual through every consumed trace position (at
+most $4096$ distinct identities per property), whether that property was
+vacuous (its residual never moved away from the initial one), and for a response
+shape $G(A\to B)$ or $G(\neg A\lor B)$ with propositional $A$ whether the
+antecedent applied and was definitely true at some position (an unknown
+belief valuation does not trigger it).  Ants are never counted as real
+coverage: the facts come from the real belief trace only.  A run's
+\texttt{properties} entries gain \texttt{residuals\_reached},
+\texttt{distinct\_residuals}, \texttt{vacuous},
+\texttt{antecedent\_applicable}, and \texttt{antecedent\_triggered} when the
+switch is on; the fields are additive, travel through the run log, campaign
+log, restore and replay, and are absent otherwise.
+
+A campaign aggregates the recorded facts per property: the sorted union of
+reached identities, its distinct count, \texttt{vacuous} true only when every
+recorded run was vacuous, and the disjunction of the applicability and trigger
+flags.  When at least one recorded run carries coverage facts, the console
+\emph{Temporal properties} table adds \texttt{distinct}, \texttt{vacuous},
+and \texttt{antecedent} columns and the JSON \texttt{temporal\_properties}
+entries carry the same five fields; with no recorded coverage both remain
+unchanged and omit them.  A replayed report shows the recorded facts
+regardless of the switch; \texttt{report -{}-property-coverage} accepts the
+switch to rebuild the colony's pair counts, as described next.
+
+While the switch is on, the colony also counts
+$(e,\text{residual tuple})$ pairs, where the tuple is the normalized stable
+tuple at the side of the edge the step arrives on.  Every credited real-run
+step increments the pair of its edge and arrival tuple; each colony iteration
+separately counts the virtual traversals of controllable input edges under
+their arrival tuple and resets those virtual counts at the next iteration.
+The virtual counts never enter the real coverage counts.  Both maps hold at
+most $65{,}536$ distinct pairs, and a new key beyond the cap is ignored.  An
+empty tuple carries no non-trivial obligation (every property has collapsed
+to a constant or memoryless residual) and keeps the historical edge counts;
+with a non-empty tuple, the Scratch and Persistent rule uses these pair
+counts in place of the edge's definite and virtual counts in its novelty
+$\nu_{\mathrm{c}}(e)$ of Section~\ref{sec:aco} (other trail rules still
+record the counts but do not use them in the choice weight).  A restore or
+continuation reconstructs the real pair map from the recorded steps, so the
+replayed counts match the live campaign for a fixed seed.
 
 \section{Considering which ACO variants to select}
 \label{sec:aco-variants}
@@ -1769,8 +1888,9 @@ the explored graph gives the cost
 \]
 with a tier penalty added for the goal's tier, so a slightly longer route to a
 rare goal outranks a shorter route to an ordinary edge.  Goals are ranked in
-tiers: rare transition, target, uncovered transition, uncovered edge,
-frontier; $\dist(s)=\infty$ when no goal is reachable.  For a candidate $t$, let
+tiers: rare transition, accepting property goal (when enabled), target,
+uncovered transition, uncovered edge, frontier;
+$\dist(s)=\infty$ when no goal is reachable.  For a candidate $t$, let
 $E_{\mathrm{C}}(t)$ be the set of edges in the current belief that fire $t$.
 The best score over those edges is
 \[
@@ -1852,6 +1972,37 @@ off-target region is as unattractive as one that leads into a catastrophe.  The
 phase veto of Section~\ref{sec:targets} can still refuse a candidate whose
 every effect is forbidden; the phase policy \texttt{veto} is the default.
 \end{remark}
+
+\subsection{Property goals}\label{sec:property-goals}
+
+With \texttt{-{}-suggest-property-goals} on \texttt{run} or \texttt{campaign},
+the suggester may treat an accepting temporal product state as a goal.  It
+keeps the live run's aligned residual context (parsing it for this switch
+alone when neither the property suffix nor property coverage asked for it)
+and advances it on every consumed trace position.  Starting from the current
+belief and residual, a lazy forward search over the explored graph visits at
+most $4096$ distinct $(\text{marking},\text{residual})$ product states per
+suggestion.  A product state accepts when every declared property accepts
+under the finite-trace rules: \texttt{require} and \texttt{seek} when their
+residual is true at the end, and \texttt{forbid} when it is false.  In
+particular $Fs$ accepts only after the residual has observed $s$, not merely
+because the current marking satisfies $s$.
+
+Accepting product states seed the backward distance at the
+\texttt{PropertyGoal} tier, after rare transitions and ahead of the ordinary
+target and coverage tiers for equal-cost ties; the tier penalty is zero.  If
+the query would exceed the cap, all product goals of the query are discarded
+and the ordinary marking-only distance is used, as if the switch were off.
+If the current product state already accepts, the product search is skipped
+and the marking-only distance is left untouched (an accepting current state
+adds no new pull and does not stall the suggester).  Predicted violations
+are never invented as goals: only accepting states are used, and the
+existing error-marking and satisfied-target policies still decide whether a
+forbidden state may be entered or planned through.  The console guidance
+prints \texttt{property goals: accepting temporal product states
+(-{}-suggest-property-goals)}, and the campaign JSON carries
+\texttt{"suggest\_property\_goals":true} only when the switch is on; with
+the switch off, suggestions, output and JSON are unchanged.
 
 \section{Abstract algorithms}\label{sec:algorithms}
 % DeepSeek V4.1 Flash: abstract algorithms requested by Egge.
@@ -2043,6 +2194,18 @@ is deposited as unexplored.  A marking with an uncovered outgoing edge is
 also a reason to stop.  The static off-target region does not kill the ant:
 behaviour inside it may still be worth covering.
 
+Under \texttt{-{}-suffix-kind property} the pair context is not the trace
+suffix but the normalized tuple of stable property residuals
+(Section~\ref{sec:property-suffix}): the ant starts from the initial
+residuals observed at its start marking, observes every arrival marking
+(including prelude and interlude steps), and looks up the pair channels
+under the tuple each candidate arrival would create.  With
+\texttt{-{}-property-coverage} on, that arrival tuple also keys the virtual
+$(\text{edge},\text{tuple})$ counts of the current iteration; the separate
+real-run map of the same pair shape is built only from credited run steps
+(Section~\ref{sec:property-coverage}).  Neither changes the edge-only
+\textproc{Deposit} of Algorithm~\ref{alg:pheromone}.
+
 \subsection{Pheromone setting}\label{sec:alg-pheromone}
 
 Two operations write the learned channels; the static off-target channel is
@@ -2108,6 +2271,21 @@ than a success.  Real-run milestones and catastrophes use the same
 also write the pair store.  The off-target value
 $\rho$ is set by \textproc{RefreshRegion} whenever the graph grew; it is never
 accumulated and never evaporated.
+
+The pair store in \textproc{PairDeposit}, the pair loops of
+\textproc{Evaporate}, and the pair lookup of the choice rule are the same
+whether the key is a trace suffix or a property residual tuple: under
+\texttt{-{}-suffix-kind property} the key $\TS$ is replaced by the normalized
+stable residual tuple and the trace store is unused
+(Section~\ref{sec:property-suffix}).  \textproc{PairDeposit} remains flat and
+capped at $\Tau$; evaporation, pruning below $10^{-4}$, and the matured
+target exception are unchanged.  Property-pair keys have no last-step
+component, so erasing a transition's edge channels leaves them to evaporate.
+With \texttt{-{}-property-coverage}, the real and per-iteration virtual
+$(\text{edge},\text{tuple})$ maps of Section~\ref{sec:property-coverage} are
+updated from credited steps and ant input traversals; their values replace
+the edge's definite and virtual counts in the Scratch/Persistent novelty
+when the tuple is non-empty, and both maps are capped at $65{,}536$ keys.
 
 \subsection{Event selection in the tracker}\label{sec:alg-event}
 
@@ -2187,13 +2365,21 @@ rare input is handled by the ordinary score and sent after its dwell.
 A frontier marking is seeded at $\tierpen(\mathsf{Frontier})$, a seeking
 marking at $\tierpen(\mathsf{Target})$, and every source of an uncovered edge
 at $1+\tierpen(\operatorname{tier}(e))$.  The backward Dijkstra over the
-predecessor index then fills $\dist$ for the remaining markings.
+predecessor index then fills $\dist$ for the remaining markings.  With
+\texttt{-{}-suggest-property-goals}, a lazy forward search from the live
+product state seeds accepting $(\text{marking},\text{residual})$ states at
+tier $\mathsf{PropertyGoal}$ (after $\mathsf{Rare}$ and ahead of the ordinary
+target and coverage tiers for equal-cost ties, with zero tier penalty); the
+search is capped at $4096$ product states and is skipped on a cap hit or when
+the current product state already accepts, leaving the marking-only seeds
+unchanged (Section~\ref{sec:property-goals}).
 
 \paragraph{With and without pheromones.}
 When the campaign runs with the colony (the default), the session performs
 \texttt{antIterationsPerSuggestion} iterations (default one) on the current
 belief before Algorithm~\ref{alg:event}, and the attached colony contributes
-$A(t),R(t),G(t)$ and, with the T-suffix layer on, $A^+(t),R^+(t)$.  With
+$A(t),R(t),G(t)$ and, with the pair layer on (T-suffix/P-tail or property
+suffix), $A^+(t),R^+(t)$.  With
 \texttt{-{}-no-ants}, no ants walk and no colony is attached: the conditional
 line in Algorithm~\ref{alg:event} is omitted and the ranking is the baseline
 \[
@@ -3897,11 +4083,11 @@ campaigns can be compared at all.
 \subsection{The levers and their coupling}
 
 The parameters are not independent.  The evaporation rate and the aging
-schedule decide how long a lesson survives; the T-suffix and the
-prelude/interlude markers decide what counts as the context of a lesson; the
-goal and error priorities decide which lesson is worth laying; and the run
-budget decides how often any of it is used.  Table~\ref{tab:levers} lists
-the main levers and the risk each one carries.
+schedule decide how long a lesson survives; the T-suffix/P-tail, property
+suffix and prelude/interlude markers decide what counts as the context of a
+lesson; the goal and error priorities decide which lesson is worth laying;
+and the run budget decides how often any of it is used.
+Table~\ref{tab:levers} lists the main levers and the risk each one carries.
 
 \begin{table}[htbp]
 \centering
@@ -3918,9 +4104,33 @@ A low rate keeps a stale or wrong lesson as faithfully as a good one. \\
 The aging happens between runs, not after the ants' walk. &
 A wrong lesson laid early steers a whole long run. \\
 \addlinespace
-\texttt{-{}-tsuffix} &
-The (marking, T-suffix) pair context, adding trace information. &
-A longer suffix is more exact, so it repeats less; costs more memory. \\
+\texttt{-{}-tsuffix}, \texttt{-{}-ptail} &
+The (marking, T-suffix) or nested P-tail pair context, adding trace
+information. &
+A longer suffix is more exact, so it repeats less; costs more memory; the
+two are mutually exclusive. \\
+\addlinespace
+\texttt{-{}-suffix-kind} &
+Key the pair store on the normalized stable temporal residual tuple
+instead of the trace history. &
+No gain when every residual is constant or memoryless (e.g.\ $G\neg q$);
+incompatible with \texttt{-{}-tsuffix}/\texttt{-{}-ptail}. \\
+\addlinespace
+\texttt{-{}-property-coverage} &
+Record residual coverage, vacuity, response antecedents and
+$(\text{edge},\text{tuple})$ pair counts. &
+More per-run data and two $65{,}536$-entry pair maps; ant visits are
+virtual, not real coverage. \\
+\addlinespace
+\texttt{-{}-suggest-property-goals} &
+Let the suggester treat accepting temporal product states as goals. &
+Bounded at $4096$ product states per query and falls back to marking-only;
+acceptance is not proof. \\
+\addlinespace
+\texttt{-{}-no-ant-monitor} &
+Switch off the ants' predictive temporal deposits (the control). &
+Loses the early predicted lessons; independent of the suffix and coverage
+switches. \\
 \addlinespace
 \texttt{-{}-unexplored-attraction} &
 The deposit on the unresolved frontier; the model's
@@ -4582,9 +4792,8 @@ A migration never drops a run.
 The document defines the model and the exploration heuristic, not the
 testing theory around them.  The plug-in wire protocol, the details of
 the run-log format, the post-mortem machinery, the crash-credibility
-experiment, the temporal-logic open item and the command hooks are
-described in the project's engineering record and plug-in protocol
-documentation.  This report is intentionally implementation-faithful:
+experiment and the command hooks are described in the project's
+engineering record and plug-in protocol documentation.  This report is intentionally implementation-faithful:
 the defaults and the edge cases quoted here are the ones in the
 current implementation.  If a definition here and the code ever
 disagree, the code is the ground truth and this document should be
@@ -4829,7 +5038,9 @@ make \texttt{eggembt} more than a random walk: (1) a typed, weighted,
 bounded Petri net with target annotations, and a lazily explored
 reachability graph; and (2) an ant colony whose edge weights combine
 (3) attractive pheromone, (4) repellent pheromone, (5) detection of off-target
-regions, (5) novelty, and an (6) optional trace-suffix memory.  (7) The suggester
+regions, (5) novelty, and an (6) optional pair memory keyed by the trace
+suffix or by normalized temporal-property residuals, including optional
+temporal coverage and product-goal suggestions.  (7) The suggester
 calculates the colony's learned, i.e. traversed, channels into a one-step
 score for the live system under test, and will be able to propose the
 next test step or wait for an event from the system under test.  The
@@ -4845,7 +5056,9 @@ the rate of achieving acceptable specification coverage in model-based
 testing. (To be exact, we are naturally talking about the coverage of
 the reachability graph of the Petri net specification.) Attaching
 truncated trace information, i.e. memory, to each marking further
-sharpens the pheromone effect. Our semantical attributes, such as
+sharpens the pheromone effect; the memory can also be keyed by a temporal
+property's residual obligations, and the ants can predict definite property
+verdicts along their virtual walks. Our semantical attributes, such as
 target markings, milestones, etc.~also give a definite edge. With our
 approach, error markings, and detected SUT problems, even crashes, do
 not necessarily prevent the testing of the rest of the
@@ -4881,6 +5094,13 @@ $B_{\mathrm{exp}}$ & markings expanded per iteration & 200 \\
 $D$ & back-propagation depth & 5 \\
 $\gamma$ & depth decay & 0.7 \\
 $B_{\mathrm{res}}$ & temporal residual node cap & 512 (max 16384) \\
+$B_{\mathrm{cov}}$ & reached residual ids per property
+  (\texttt{-{}-property-coverage}) & 4096 \\
+$B_{\mathrm{pair}}$ & distinct $(\text{edge},\text{residual tuple})$ pair
+  keys & 65536 \\
+$B_{\mathrm{goal}}$ & product states per suggester query
+  (\texttt{-{}-suggest-property-goals}) & 4096 \\
+$\pi_{\mathsf{PropertyGoal}}$ & property-goal tier penalty & 0 \\
 $\alpha,\beta,\lambda$ & attract, novelty, repel exponents & 1, 1, 1 \\
 $\xi$ & Scratch/Persistent local-update rate
   (\texttt{-{}-xi}) & 0.1 \\
@@ -4909,6 +5129,7 @@ $\rho$ & off-target repel & 1.0 \\
 $\Tau$ & pheromone cap & 10.0 \\
 $p_{\mathrm{env}}$ & environment-move probability & 0.5 \\
 $N$ & T-suffix length & 0 (off), max 8 \\
+$N_{\mathrm{p}}$ & P-tail length (when given) & 3, max 8 \\
 $\theta$ & coverage threshold & 1 \\
 $\rho_{\mathrm{risk}}$ & suggester risk weight & 2.0 \\
 $h_{\mathrm{haz}}$ & suggester hazard weight & 20.0 \\
@@ -4940,8 +5161,15 @@ $\Off$, $g(e)$ & ant colony: off-target region \\
 $a(e),r(e)$ & ant colony: attract and repel pheromone \\
 $\wgt(e)$, the two-step draw & ant colony: weight and choice \\
 deposits and back-propagation & ant colony: deposit and reverse walk \\
-T-suffix, $\mix$, pair store & trace-suffix memory and pair store \\
-temporal residual & model: canonical LTLf residual monitor \\
+T-suffix/P-tail, $\mix$, pair store & trace-suffix memory and pair store \\
+normalized residual tuple, property suffix & property pair store
+(separate from the trace store) \\
+temporal residual & model: canonical LTLf residual monitor, stable id and
+normalization \\
+property coverage, vacuity, antecedent & residual monitor and report
+aggregation, with pair-count novelty \\
+$\mathsf{PropertyGoal}$ tier & suggester: accepting product states and
+bounded product search \\
 $\mathrm{eff}(t)$ & suggester: score and suggestion \\
 the two drawings & command layer: graph and net drawings \\
 \bottomrule
@@ -5038,5 +5266,64 @@ Only then would the above "gpp --verify" work.
 \end{lstlisting}
 } %% end small
 } %% end tt
+
+\newpage
+
+\section{APPENDIX III: Artificial intelligence employed in this project}
+
+This was my first serious AI project.
+
+The original idea was mine: using ACO in the context of model-based
+testing to improve model coverage. I was amazed at the level of
+programming, including the smoothness of adopting (and already
+knowing) the concepts of net theory. I was not happy with the level of
+documentation, though. I spent a lot of time clarifying language and
+its semantics.
+
+AI proved particularly useful in the search of an optimal (or even
+improved) ACO, since in ACO theory, undue emphasis is on the
+Travelling Salesman Problem.
+
+The transition of adopting temporal logic was interesting. As a
+response to one of my queries ({\em ``Could ACO benefit from the use
+  of temporal logic?''}), Claude provided an affirmative answer and
+was soon able to give me an outline of the implementation
+architecture. However, DeepSeek ran later into problems because the
+size of the task did not quite fit within the token limit constraints
+available. Breaking the tasks into subtasks solved the problem. The
+temporal logic solution is at the upper limits of my understanding,
+and I had to learn quite a bit to catch up with this street car, with
+the help of AI, of course.
+
+Even a mediocre, open-model LLM could act as (at least) a test
+engineer's assistant, performing the repetitive tasks and analyses
+with a keen eye.
+
+All of the AIs used were free of charge.
+
+No AIs were harmed during the \texttt{eggembt} project.
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{0.30\linewidth}p{0.13\linewidth}p{0.45\linewidth}@{}}
+\toprule
+AI & Tool platform & Usage \\
+\midrule
+Claude Sonnet 5.5 Medium & & Initial project planning and early programming. Later, some expert advice, e.g. regarding temporal logic. The idea to use the ACO variants Crash and Persistent. \\
+\addlinespace
+GLM-5.3-Flash    & OpenCode & Early stages of programming. \\
+\addlinespace
+DeepSeek V4.1 Flash & OpenCode & Most of the programming. Most of the documentation. Debugged and fixed the long-running example. \\
+\addlinespace
+Google Gemini & & Some figures. Lots of help with data acquisition. \\
+\addlinespace
+Kimi & & The long-running example. \\
+\addlinespace
+Microsoft CoPilot & & The SUT/agent implementation for the long-running example. \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+
 
 \end{document}
