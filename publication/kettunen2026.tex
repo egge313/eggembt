@@ -84,10 +84,10 @@
         Hausjärvi, Finland \\
         \texttt{esa.kettunen@gmx.com} \\
         \ \\
-                Version v0.4.8
+                Version v0.4.9
        }
   
-\date{Draft of 1 January 2027}
+\date{Draft of 2 January 2027}
 
 \begin{document}
 
@@ -1864,7 +1864,7 @@ orthogonal experiment.  Scratch and Persistent remain experiments: pure
 sampling ($q_0=0$) was the better measured setting on this seed, while the
 default greedy draw $q_0=0.3$ lost 1.2--2.1\% at equal runs, the persistent
 pull added no consistent gain over Scratch, and the T-suffix was not
-exercised in those short rows.  The Tabu rule is likewise opt-in: in the
+exercised in those short rows.  The Tabu rule is likewise an opt-in: in the
 restarted L3 day 1 it reached 5{,}009 markings and 5{,}542 edges in 179 runs
 and 74.8--75.5 CPU seconds, against classic's 77.0 seconds for the same
 counts, but every campaign stopped on the marking cap, so the equal-CPU
@@ -1875,7 +1875,7 @@ experiment supports it.
 \section{The suggester}\label{sec:suggester}
 
 The colony explores the model; the suggester chooses the next input for the
-live SUT.  It scores each candidate controllable transition by a shortest
+live SUT.  It scores each candidate for a controllable transition by a shortest
 distance to a goal, corrected for risk, hazards, and pheromone.  The two share
 the graph, the coverage database, and the target board.
 

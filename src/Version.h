@@ -184,6 +184,10 @@
 //
 // v0.4.8 (1 January 2027): task G (T34): documentation, version and
 // publication pass for the completed temporal-ACO features (journal §84).
+//
+// v0.4.9 (2 January 2027): task H (T35): final integration of the
+// temporal-ACO work: default-off comparison, full test suite and publication
+// check (journal §85).
 #pragma once
 
-#define EGGEMBT_VERSION "v0.4.8"
+#define EGGEMBT_VERSION "v0.4.9"

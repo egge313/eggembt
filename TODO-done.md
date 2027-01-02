@@ -76,3 +76,14 @@ T22. [Done] Continue T20 with task A of deepseek-temporal-plan-md.
 
 T23. [New] Continue T20 with task B of deepseek-temporal-plan-md.
 
+## 2027-01-02:
+
+T16. [Is this done?] A new feature: You can label a transition as quiescent. You
+can set its wait-for time (which can differ from the default). If the
+transition fires, then it is an error. However, you can set the
+transition as an error to begin with. Understandably, this would ruin
+the test run wall-clockwise, but this is a necessity to cover the
+semantical ground. [Answer:] T16 — No, not as specified. Per-transition waits ("quiescence_ms" / --transition-quiescence) and "error": true transitions exist separately, but there is no quiescent transition marker tying a firing quiescent transition to error-by-default. [Decision:] Cancelled.
+
+
+

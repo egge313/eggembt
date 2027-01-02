@@ -19,7 +19,8 @@ pheromone, starts a new attempt, and appends to the same files.
 ### L1: classic trail rule
 
 Day 1 used 180 runs, because its run cap was chosen to land near 5,000 new
-markings.  From day 2 onward the cap is 240 runs.  The exact day 9 command is:
+markings.  From day 2 onward the cap is 240 runs.  The exact day 10 command
+is:
 
 ```sh
 ./build/eggembt campaign contrib/long-running.json \
@@ -28,13 +29,12 @@ markings.  From day 2 onward the cap is 240 runs.  The exact day 9 command is:
   --budget 300s --max-runs 240 --max-markings 5000 \
   --log contrib/long-running.runs.jsonl \
   --log-file contrib/long-running.campaign.jsonl \
-  --log-note "L1 daily campaign, 1 January 2027, day 9: \
+  --log-note "L1 daily campaign, 2 January 2027, day 10: \
 about 5000 new markings"
 ```
 
 The tracked campaign diary is `contrib/long-running.campaign.jsonl`; the
-replayable run log `contrib/long-running.runs.jsonl` is untracked because of
-its size.
+replayable run log `contrib/long-running.runs.jsonl` is tracked alongside it.
 
 ### L3: alternative trail rules with and without pair layers
 
@@ -52,13 +52,13 @@ is launched with:
 
 The script runs the twenty campaigns with `--ant-algorithm` where applicable
 (or `--no-ants` for the control) and otherwise the same setup as L1.  The `4`
-is the number of concurrent campaigns.  The campaign diaries are tracked; the
-`.runs.jsonl` files and the console outputs under `temp/long-running-l3/` are
-local working records.
+is the number of concurrent campaigns.  The campaign diaries and `.runs.jsonl`
+files are tracked; the console outputs under `temp/long-running-l3/` are local
+working records.
 
 ## L1: classic trail rule
 
-All nine L1 days stopped on the run limit, not on the 5,000-marking cap or
+All ten L1 days stopped on the run limit, not on the 5,000-marking cap or
 the 300-second budget, and covered all 138 transitions and 137 places.
 
 | Day | Date (UTC) | Runs | New markings | Total markings |
@@ -72,6 +72,7 @@ the 300-second budget, and covered all 138 transitions and 137 places.
 | 7   | 2026-12-30 | 240  | 1,448        | 18,764 (58%)   |
 | 8   | 2026-12-31 | 240  | 1,295        | 20,059 (62%)   |
 | 9   | 2027-01-01 | 240  | 1,169        | 21,228 (66%)   |
+| 10  | 2027-01-02 | 240  | 786          | 22,014 (68%)   |
 
 | Day | New edges | Total edges | Wall (s) | CPU (s) | Mean run (ms) |
 |----:|----------:|------------:|---------:|--------:|--------------:|
@@ -83,6 +84,8 @@ the 300-second budget, and covered all 138 transitions and 137 places.
 | 6   | 2,058     | 20,585 (48%) | 82.5    | 73.2    | 343.1         |
 | 7   | 1,928     | 22,513 (52%) | 72.5    | 65.1    | 301.8         |
 | 8   | 1,775     | 24,288 (56%) | 62.7    | 55.6    | 261.1         |
+| 9   | 1,598     | 25,886 (60%) | 169.4   | 68.6    | 705.0         |
+| 10  | 1,026     | 26,912 (63%) | 89.5    | 31.6    | 372.2         |
 
 The campaign log does not carry CPU for days 1--2; day 2's console value is
 the 103.5 seconds reported in `journal.md` §70.
@@ -185,6 +188,19 @@ than day 8's 62.7 s and 261.1 ms, because L3 day 4 ran alongside it; CPU
 time was 68.6 s.  Wall and per-run timing are therefore not comparable with
 the earlier quiet days, while the coverage and yield figures are.
 
+### Day 10: 2 January 2027
+
+Campaign 42 added 786 markings, 1,026 edges, and all 138 transitions and
+137 places in 240 runs, reaching 22,014 markings (68%) and 26,912 edges
+(63%).  The yield fell to 3.3 markings per run, and the longest run was
+989.9 ms.  Campaign entry 42 is timestamped `2027-01-02T06:52:37Z` with
+runs from `06:51:08Z` to `06:52:37Z`; the note and timestamp agree on
+2 January 2027.  The run limit stopped it, and the 5,000-marking cap is
+still headroom.  After day 10 the series totals 2,340 runs, 22,014 markings,
+and 26,912 edges.  Wall time was 89.5 s and CPU time 31.6 s (mean run
+372.2 ms); L3 day 5 ran alongside it, so wall and per-run timing are not
+comparable with the quiet days.
+
 ## L3: alternative trail rules
 
 The restarted L3 series starts twenty separate campaigns from empty coverage
@@ -192,11 +208,11 @@ and empty pheromone: the five alternative trail rules (MMAS, PACS, GACS,
 Scratch, Persistent) and Tabu, each with `--ptail 3`, with `--tsuffix 4`,
 and without a pair layer, plus classic and a no-ants control.  Each variant
 has its own tracked diary under `contrib/long-running-l3/`, named
-`<variant>.campaign.jsonl`, and its own untracked replay log
+`<variant>.campaign.jsonl`, and its own tracked replay log
 `<variant>.runs.jsonl`.  The daily script and its arguments are:
 
 ```sh
-./contrib/long-running-l3.sh 4 "1 January 2027" 4
+./contrib/long-running-l3.sh 5 "2 January 2027" 4
 ```
 
 The suite uses the same model, agent, `--quiescence 40`,
@@ -507,6 +523,82 @@ pair layer, MMAS found 2,241 markings, P-tail 3 found 2,241 and T-suffix 4
 found 2,227; PACS gave 2,249 / 2,270 / 2,219; GACS gave 1,828 / 1,793 /
 1,810; Scratch gave 2,197 / 2,202 / 2,193; Persistent gave 2,215 / 2,200 /
 2,205; and Tabu gave 2,173 / 2,207 / 2,257.  The spreads are small and do
+not establish an ordering between the pair layers; both series continue
+daily.
+
+### Day 5: 2 January 2027
+
+All twenty campaigns ran on 2 January 2027, alongside L1 day 10.  Their
+first runs started between `06:51:07Z` and `07:01:29Z`, and their campaign
+entries are timestamped between `06:53:41Z` and `07:03:41Z`; the entry dates
+and notes agree.  Every campaign finished cleanly with zero faults and zero
+crashes.  All twenty stopped on the 240-run limit, since none reached the
+5,000-marking cap on this day.  The nineteen ant-running campaigns covered
+all 138 transitions and 137 places; the no-ants control reached 13,691
+markings and 16,600 edges, with 134 transitions and 135 places.
+
+| Variant | Runs | New markings | Total markings | New edges | Total edges | Wall (s) | CPU (s) |
+|---------|-----:|-------------:|---------------:|----------:|------------:|---------:|--------:|
+| classic | 240 | 1,861 | 15,646 | 2,341 | 18,433 | 172.7 | 88.5 |
+| no-ants | 240 | 2,301 | 13,691 | 2,781 | 16,600 | 154.5 | 76.1 |
+| mmas-ptail3 | 240 | 1,870 | 15,702 | 2,350 | 18,489 | 184.4 | 96.8 |
+| mmas-tsuffix4 | 240 | 1,889 | 15,698 | 2,369 | 18,485 | 180.7 | 94.2 |
+| mmas-nopair | 240 | 1,834 | 15,681 | 2,314 | 18,476 | 142.2 | 89.5 |
+| pacs-ptail3 | 240 | 1,822 | 15,698 | 2,302 | 18,485 | 144.9 | 94.4 |
+| pacs-tsuffix4 | 240 | 1,885 | 15,695 | 2,365 | 18,482 | 141.8 | 91.6 |
+| pacs-nopair | 240 | 1,879 | 15,689 | 2,359 | 18,476 | 137.8 | 87.7 |
+| gacs-ptail3 | 240 | 1,995 | 14,470 | 2,475 | 17,371 | 148.8 | 97.1 |
+| gacs-tsuffix4 | 240 | 2,011 | 14,480 | 2,491 | 17,381 | 142.0 | 93.6 |
+| gacs-nopair | 240 | 2,014 | 14,527 | 2,494 | 17,428 | 142.6 | 89.0 |
+| scratch-ptail3 | 240 | 1,869 | 15,532 | 2,349 | 18,331 | 149.3 | 95.0 |
+| scratch-tsuffix4 | 240 | 1,846 | 15,578 | 2,326 | 18,377 | 143.3 | 92.0 |
+| scratch-nopair | 240 | 1,807 | 15,536 | 2,287 | 18,335 | 137.9 | 87.5 |
+| persistent-ptail3 | 240 | 1,878 | 15,561 | 2,358 | 18,364 | 148.0 | 96.0 |
+| persistent-tsuffix4 | 240 | 1,865 | 15,531 | 2,345 | 18,336 | 142.2 | 92.0 |
+| persistent-nopair | 240 | 1,822 | 15,494 | 2,302 | 18,299 | 137.2 | 87.6 |
+| tabu-ptail3 | 240 | 1,860 | 15,694 | 2,340 | 18,481 | 145.1 | 94.1 |
+| tabu-tsuffix4 | 240 | 1,871 | 15,722 | 2,351 | 18,509 | 133.1 | 89.8 |
+| tabu-nopair | 240 | 1,861 | 15,646 | 2,341 | 18,433 | 130.1 | 86.9 |
+
+| Variant | Mean run (ms) | Longest run (ms) |
+|---------|--------------:|-----------------:|
+| classic | 718.3 | 2,291.3 |
+| no-ants | 642.2 | 1,897.1 |
+| mmas-ptail3 | 767.6 | 2,252.1 |
+| mmas-tsuffix4 | 751.2 | 2,733.6 |
+| mmas-nopair | 591.9 | 912.1 |
+| pacs-ptail3 | 602.9 | 881.4 |
+| pacs-tsuffix4 | 590.1 | 896.9 |
+| pacs-nopair | 573.3 | 965.3 |
+| gacs-ptail3 | 619.1 | 1,066.0 |
+| gacs-tsuffix4 | 591.1 | 962.4 |
+| gacs-nopair | 593.1 | 854.3 |
+| scratch-ptail3 | 621.2 | 923.4 |
+| scratch-tsuffix4 | 596.3 | 1,084.5 |
+| scratch-nopair | 573.6 | 958.2 |
+| persistent-ptail3 | 616.0 | 904.1 |
+| persistent-tsuffix4 | 591.6 | 1,003.1 |
+| persistent-nopair | 571.0 | 812.4 |
+| tabu-ptail3 | 603.5 | 1,045.8 |
+| tabu-tsuffix4 | 553.6 | 900.4 |
+| tabu-nopair | 541.3 | 903.9 |
+
+Classic added 1,861 markings and 2,341 edges, reaching 15,646 markings
+(49%) and 18,433 edges (43%), in 88.5 CPU seconds.  The eighteen
+alternative-rule variants added 1,807--2,014 markings and 2,287--2,494
+edges; Scratch added the least and GACS the most, across all three pair
+modes.  The no-ants control added 2,301 markings and 2,781 edges in
+76.1 CPU seconds, more than any ant variant on this day because its
+unexplored frontier was still larger; it now covers 134 transitions and
+135 places.  Ant CPU time was 86.9--97.1 seconds.  L1 day 10 and four
+concurrent L3 campaigns shared the machine, so wall time and mean run time
+are not a clean comparison.
+
+The pair-layer ordering again showed no consistent direction.  Without a
+pair layer, MMAS found 1,834 markings, P-tail 3 found 1,870 and T-suffix 4
+found 1,889; PACS gave 1,879 / 1,822 / 1,885; GACS gave 2,014 / 1,995 /
+2,011; Scratch gave 1,807 / 1,869 / 1,846; Persistent gave 1,822 / 1,878 /
+1,865; and Tabu gave 1,861 / 1,860 / 1,871.  The spreads are small and do
 not establish an ordering between the pair layers; both series continue
 daily.
 

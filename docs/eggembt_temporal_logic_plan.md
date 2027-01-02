@@ -4,13 +4,14 @@ Audience: a coding assistant (DeepSeek) working on the eggembt C++17 code base.
 Reference: the eggembt design report (kettunen2026), Sections 2.4, 2.5, 4.5, 4.9, 4.11, 4.12, 4.13, 6.1, 7.2, 7.3, 13.9.
 Rule of the project: the code is the ground truth. Where the report and the code disagree, follow the code and tell the maintainer (Egge).
 
-## Status (1 January 2027, v0.4.8)
+## Status (2 January 2027, v0.4.9)
 
 All phases and lanes A–F are implemented and tested; task G (T34, journal.md
-§84) completed the documentation, version and publication pass.  The
-shipped implementation is the ground truth where a proposed name or detail
-below differs; the implementation notes in each phase record the actual
-names and limits.
+§84) completed the documentation, version and publication pass, and task H
+(T35, journal.md §85) completed the final integration.  The shipped
+implementation is the ground truth where a proposed name or detail below
+differs; the implementation notes in each phase record the actual names and
+limits.
 
 | plan item | shipped as | task and record |
 |-----------|------------|-----------------|
@@ -22,6 +23,7 @@ names and limits.
 | evaluation | first predictor experiment; deterministic 10,000-state comparison | T19 §75, T32 §82 |
 | test matrix | T20 matrix across six test files | T33, journal.md §83 |
 | documentation and release | docs, version, publication | T34, journal.md §84 |
+| final integration | default-off comparison, full tests, publication check | T35, journal.md §85 |
 
 ## 1. Goal
 

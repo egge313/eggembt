@@ -43,11 +43,11 @@ expect in the header or the appendice. Use "we" or "the author".
 
 ## Today's tasks
 
-T6. [Query] Has this been done? In temp/copsandrobbers, there is a
+T6. [Queuing] In temp/copsandrobbers, there is a
 PNML definition of the Heawood (14, 2) problem, described in the pdf
 file.  An agent is needed. Include in our tests.
 
-T10. [Query] Has this been done? There are other research papers for
+T10. [Queuing] Has this been done? There are other research papers for
 "Similar research" in the directory docs. -- The thing is they seem to
 be more about test sequences more than an exploratory run against the
 SUT. Our approach does have goals ("targets") and a means to get to
@@ -59,21 +59,15 @@ with a stated probability. It's continued presence can tested and,
 once verified, it can be avoided. Later the event (transition) can be
 relabelled as "fixed", with a similar process of verification. (The
 above is a defensive statement, perhaps can be used at some point.)
+[Answer:] T10 — Partially done. The publication’s exploration-vs-tour-construction section exists, but the specified defensive paragraph and some of the papers in docs/ are still not integrated.
 
 T15. [Postponed] Second, the frontier signal itself is the candidate for a
 new feature: an expansionist mode that spends the first part of a
 day’s effort on the unresolved frontier and only then returns to the
 normal order.
 
-T16. [Is this done?] A new feature: You can label a transition as quiescent. You
-can set its wait-for time (which can differ from the default). If the
-transition fires, then it is an error. However, you can set the
-transition as an error to begin with. Understandably, this would ruin
-the test run wall-clockwise, but this is a necessity to cover the
-semantical ground.
-
-T21. [Is this done?] Need a test which compares non-temporal and temporal
-seriously. (Like 10000 states.)
+T21. [Done] Need a test which compares non-temporal and temporal
+seriously. (Like 10000 states.) [Answer:] T21 — Yes. Done by T32 in journal §82: tests/tst_comm10k.cpp deterministically compares non-temporal and temporal ants on the 10,000-state model.
 
 T24: [Done] Subdivide task C of 'deepseek-temporal-plan.md' into at
 least three manageable parts: a, b, and c, etc. Do C.a.
@@ -105,8 +99,20 @@ T32. [Done] Do task E of 'deepseek-temporal-plan.md'.
 
 T33. [Done] Do task F of 'deepseek-temporal-plan.md'. "The test matrix".
 
-T34. [New] Do task G of 'deepseek-temporal-plan.md'. "Docs, version,
+T34. [Done] Do task G of 'deepseek-temporal-plan.md'. "Docs, version,
 and publication".
+
+T35. [Done] Do task H of 'deepseek-temporal-plan.md'. "H. Final integration".
+
+T36. [New] Read 'docs/claude-residuals-and-hashing.md' and communicate your
+own opinion and an implementation plan.
+
+T37. [New] Publication: "The objectives of [9] are surprisingly different from
+ours even if both are graph based approaches to testing." -- This needs an explanation what is different.
+
+T38. [New] Read 'docs/claud-scc-within-trace.pdf', communicate you
+opinion, and whip up an implementation plan.
+
 
 ## A longterm tasks
 

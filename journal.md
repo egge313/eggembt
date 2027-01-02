@@ -8281,3 +8281,98 @@ L1 and L3 daily logs, and `journal.md`.  `TODO.md`, `TODO-done.md`,
 backups, lock files, and untracked artifacts were not edited or staged; the
 rows that `cli_test` appended to the tracked
 `contrib/file-server.campaign.jsonl` were reverted.
+
+## 85. Update: 2 January 2027 (DeepSeek V4.1 Flash)
+
+The task in `TODO.md` for this round was:
+
+> T35. [New] Do task H of 'deepseek-temporal-plan.md'. "H. Final
+> integration".
+
+### T35: task H, final integration
+
+The reference binary `/tmp/opencode/t20-baseline/eggembt` reports `v0.3.8`
+and was rebuilt from commit `1d8f4a1` ("Ants as predictors.") in
+`/tmp/opencode/t20-baseline-src` and `-build`; the current `build/eggembt`
+reports `v0.4.9`.  The comparison script `/tmp/opencode/final_compare_t20.py`
+ran 19 cases over the seven models `elevator-door`, `drink-machine`, `pots`,
+`temporal-predictor`, `t-suffix-fork`, `rw-readers-writers`, and
+`long-running`.  All seven `check` cases and both `explore` cases matched
+byte for byte on stdout, stderr, DOT graph, and net DOT.  Two single runs
+and seven default-off campaigns matched on exit codes and, after masking
+only wall-clock durations, timestamps, and the tool version string, on
+console output, JSON reports, and run/campaign logs; every pheromone dump
+was byte-identical, and the `report` replay matched likewise.  `ALL_OK` was
+reproduced twice.  No default-off output contained the new keys
+`property_coverage`, `suggest_property_goals`, `suffix_kind`,
+`property_pairs`, or `property_goals`.
+
+An initial comparison at `--quiescence 40` made the `rw-readers-writers`
+and `long-running` simulator campaigns differ even between two baseline
+runs, because simulated events raced the wall-clock quiescence timer.  The
+final comparison uses `--quiescence 1000 --sim-step-delay 50`, where
+baseline repeats are identical; the timing sensitivity is pre-existing and
+not a T20 difference.  `--simulate` runs, `--tsuffix 4`, and `--ptail 3`
+were also compared with the new flags off and matched after timing masking.
+
+### L1: day 10 (2 January 2027)
+
+L1 continued head-to-head with L3 day 5 using the same setup as day 9.
+Campaign 42 ran 240 runs from `06:51:08Z` to `06:52:37Z` (entry timestamp
+`2027-01-02T06:52:37Z`) with the note "L1 daily campaign, 2 January 2027,
+day 10: about 5000 new markings".  It added 786 markings and 1,026 edges,
+reached 22,014 of 32,252 markings (68%) and 26,912 of 43,002 edges (63%),
+covered all 138 transitions and 137 places, found zero faults and crashes,
+and stopped on the 240-run limit.  Wall time was 89.5 s, CPU time 31.6 s,
+mean run 372.2 ms, and longest run 989.9 ms.  The yield fell from 4.9 to
+3.3 new markings per run; the series now totals 2,340 runs, 22,014
+markings, and 26,912 edges.
+
+### L3: restarted day 5 (2 January 2027)
+
+The day-5 invocation was:
+
+    ./contrib/long-running-l3.sh 5 "2 January 2027" 4
+
+All twenty campaigns finished cleanly with zero faults and zero crashes.
+First runs started between `06:51:07Z` and `07:01:29Z`, and campaign entries
+are timestamped between `06:53:41Z` and `07:03:41Z`; the notes agree on
+2 January 2027.  Every campaign ran 240 runs and stopped on the run limit,
+since none reached the 5,000-marking cap.  The nineteen ant-running
+campaigns covered all 138 transitions and 137 places; the no-ants control
+reached 13,691 markings, 16,600 edges, 134 transitions, and 135 places.
+
+Classic added 1,861 markings and 2,341 edges in 88.5 s CPU.  The eighteen
+alternative-rule variants added 1,807--2,014 markings and 2,287--2,494
+edges; Scratch added the least and GACS the most across the pair modes.
+The no-ants control added 2,301 markings and 2,781 edges in 76.1 s CPU,
+more than any ant variant on this day because its frontier was still
+larger.  Ant CPU time was 86.9--97.1 s.  Pair-layer differences stayed
+small and showed no consistent ordering.  `docs/long-running-history.md`
+gained L1 day 10 and L3 day 5 tables and analysis (and the missing day 9
+timing row); `userdoc.md` §13.9 now continues through L1 day 10 and L3
+day 5.  The two active manual/history statements that called the replay run
+logs untracked were corrected to tracked.
+
+### Verification and publication
+
+Full CTest passed 23 of 23 tests in 69.97 seconds, including
+`tst_temporal`, `tst_session`, `tst_ants`, `tst_suggest`, `tst_runlogio`,
+`cli_test`, `publication_build`, and `mariadb_backend`.  The standalone
+`sh cli_test.sh` with the built agent environment reported 86 tests,
+0 failures.  A first standalone invocation had one timing-sensitive
+readers-writers agent campaign return exit 1; eight direct repeats of that
+command returned 0, and the complete standalone rerun passed.  The
+publication built as `v0.4.9` (82 pages) with title-block version `v0.4.9`
+and date `Draft of 2 January 2027`, and `publication/build.sh --check`
+passed.  Appendix II and the bibliography were not changed.
+
+The intended changed files are `INSTALL.md`, `README.md`, `cli_test.sh`,
+`src/Version.h`, `userdoc.md`, `deepseek-temporal-plan.md`,
+`docs/temporal-logic-and-aco.md`, `docs/eggembt_temporal_logic_plan.md`,
+`docs/long-running-history.md`, `publication/kettunen2026.tex`,
+`publication/kettunen2026.pdf`, `journal.md`, and the tracked L1 and L3
+campaign and run logs.  `TODO.md`, `TODO-done.md`, backups, lock files, and
+untracked artifacts were not edited or staged; the rows that `cli_test`
+appended to the tracked `contrib/file-server.campaign.jsonl` were reverted.
+Egge's commit and push remain.

@@ -1,6 +1,6 @@
 # Temporal logic and ACO: question, proposal, and implemented state
 
-> **Status (1 January 2027, v0.4.8).** The question and Claude's reply
+> **Status (2 January 2027, v0.4.9).** The question and Claude's reply
 > below are preserved verbatim as the historical starting point from before
 > the temporal-ACO features existed.  Statements there about what the colony
 > "gets today", and the suggested first experiment, describe the earlier
@@ -69,8 +69,9 @@ dependencies, deterministic fixed-seed behaviour, and stable persisted
 identifiers.  The engineering record is in `journal.md`: §75 (T19, item 2),
 §76 (T22, the stable residual contract), §77 (T23, item 1), §§78–80
 (T24/T26/T27, item 3 in three parts), §81 (T28, item 4), §82 (T32, the
-10,000-state comparison), §83 (T33, the test matrix), and §84 (T34, these
-docs and the v0.4.8 release).  The implementation plan and its phase status
+10,000-state comparison), §83 (T33, the test matrix), §84 (T34, these docs
+and the v0.4.8 release), and §85 (T35, final integration and the v0.4.9
+release).  The implementation plan and its phase status
 are in `docs/eggembt_temporal_logic_plan.md`; the user manual is §6.13 and
 §7.2.2, and the publication is §2.5 (temporal properties), §4.13 (property
 suffix), §4.15 (ants as temporal predictors), §4.16 (property coverage and

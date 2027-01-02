@@ -72,7 +72,7 @@ Mostly mechanical and can run in parallel. Flag descriptions should be finalized
 Implemented: `src/Version.h` is `v0.4.8`; `README.md`, `INSTALL.md` and `userdoc.md` describe the property suffix, property coverage and pair novelty, the product-goal suggester, the new JSON/dump fields and options, and the updated test counts; `userdoc.md` has §7.2.2 for the property suffix and updated §6.13, §10.2, §10.5, glossary, tuning levers and §13.9 daily results. `docs/temporal-logic-and-aco.md` and `docs/eggembt_temporal_logic_plan.md` record the shipped semantics, measurements and caveats; `docs/long-running-history.md` has L1 day 9 and L3 day 4. `publication/kettunen2026.tex` gained the residual contract, property-suffix, property-coverage and property-goal sections, updated algorithms, tuning levers and appendix symbols, and the PDF was rebuilt as `Version v0.4.8`, `Draft of 1 January 2027` (Egge's edits preserved). `cli_test.sh` version pins expect `v0.4.8`.
 
 ## Final integration
-H. Final integration
+H. Final integration (done in T35, journal.md §85)
 
 Byte-for-byte comparison against /tmp/opencode/t20-baseline/eggembt with new flags off, full CTest, standalone cli_test.sh, publication/build.sh, staging tracked files only, commit and push.
 I should own this.

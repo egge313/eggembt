@@ -1894,7 +1894,7 @@ install it — prerequisites, `cmake --install`, platform notes, troubleshooting
 ### 8.1 The commands
 
 ```
-eggembt v0.4.8 - model-based testing with Petri-net specifications
+eggembt v0.4.9 - model-based testing with Petri-net specifications
 
 Usage: eggembt <command> [options]
 
@@ -4481,7 +4481,29 @@ per run. Wall time was 169.4 seconds and mean run 705.0 ms (longest
 1,716.1 ms; CPU 68.6 seconds) because L3 day 4 ran alongside, so the timing
 is not comparable with the quiet days; the machine record still gives both.
 The daily additions are now 5,032, 3,864, 2,718, 2,265, 1,859, 1,578, 1,448,
-1,295, and 1,169 over 2,100 runs.
+1,295, 1,169, and 786 over 2,340 runs.
+
+Day 10 used the same command with the day 10 note:
+
+    ./build/eggembt campaign contrib/long-running.json \
+      --agent "./build/long-running-agent both-fixed" \
+      --quiescence 40 --goal-priority coverage \
+      --budget 300s --max-runs 240 --max-markings 5000 \
+      --log contrib/long-running.runs.jsonl \
+      --log-file contrib/long-running.campaign.jsonl \
+      --log-note "L1 daily campaign, 2 January 2027, day 10: about 5000 new markings"
+
+Campaign entry 42 is timestamped 2027-01-02T06:52:37Z with runs from
+06:51:08Z to 06:52:37Z, and the note date agrees. It added 240 runs, 786
+markings, and 1,026 edges, reaching 22,014 of 32,252 markings (68%) and
+26,912 of 43,002 edges (63%), with all 138 transitions and 137 places
+again. The run limit stopped it, not the 5,000-marking cap or the
+300-second budget. The marginal yield fell from 4.9 to 3.3 new markings
+per run. Wall time was 89.5 seconds and mean run 372.2 ms (longest
+989.9 ms; CPU 31.6 seconds) while L3 day 5 ran alongside, so timing is not
+comparable with the quiet days; the machine record still gives both. The
+daily additions are now 5,032, 3,864, 2,718, 2,265, 1,859, 1,578, 1,448,
+1,295, 1,169, and 786 over 2,340 runs.
 
 **The L3 daily suite.** A second daily series was restarted on 21 December
 2026 alongside L1. It runs all five alternative trail rules plus Tabu
@@ -4489,12 +4511,12 @@ The daily additions are now 5,032, 3,864, 2,718, 2,265, 1,859, 1,578, 1,448,
 each with `--ptail 3`, with `--tsuffix 4`, and without a pair layer, plus
 classic (`--ant-algorithm classic`) and a no-ants control (`--no-ants`):
 twenty campaigns in all. Each variant has its own tracked campaign diary
-and untracked replay run log under `contrib/long-running-l3/`, named
+and replay run log under `contrib/long-running-l3/`, named
 `<variant>.campaign.jsonl` and `<variant>.runs.jsonl` (for example
 `mmas-ptail3`, `mmas-tsuffix4`, `mmas-nopair`, `classic`, `no-ants`). The
 wrapper is:
 
-    ./contrib/long-running-l3.sh 4 "1 January 2027" 4
+    ./contrib/long-running-l3.sh 5 "2 January 2027" 4
 
 The arguments are the day number, the date text used in `--log-note`,
 and the number of concurrent campaigns (default 4). The suite uses the
@@ -4518,7 +4540,7 @@ and GACS with P-tail 3 found 11 more markings and 11 more edges than the
 other two modes. An earlier twelve-campaign L3 pilot on 20 December 2026
 was superseded by this restart; its record is kept in
 `docs/long-running-history.md` together with the day-by-day tables and
-short analysis for L1 days 1--9 and restarted L3. On day 2 (30 December
+short analysis for L1 days 1--10 and restarted L3. On day 2 (30 December
 2026) all twenty campaigns stopped on the 240-run limit, covering all 138
 transitions and 137 places except no-ants (126 transitions, 131 places).
 Classic added 3,860 markings and 4,580 edges in 114.9 s CPU; the ant
@@ -4532,10 +4554,15 @@ On day 4 (1 January 2027) all twenty again stopped on the 240-run limit;
 classic added 2,173 markings and 2,653 edges in 83.5 s CPU, the ant variants
 added 1,793--2,270 markings (GACS least, PACS with P-tail 3 most), ant CPU
 was 78.7--92.1 s, and the no-ants control added 1,537 markings and 2,017
-edges in 70.1 s CPU, still with 130 transitions and 133 places. The
-pair-layer differences remain small and show no consistent ordering. The
-question of whether P-tail and T-suffix diverge later stays open and both
-series continue daily.
+edges in 70.1 s CPU, still with 130 transitions and 133 places. On day 5
+(2 January 2027) all twenty again stopped on the 240-run limit; classic
+added 1,861 markings and 2,341 edges in 88.5 s CPU, the eighteen
+alternative-rule variants added 1,807--2,014 markings (Scratch least, GACS
+most), ant CPU was 86.9--97.1 s, and the no-ants control added 2,301
+markings and 2,781 edges in 76.1 s CPU, reaching 134 transitions and
+135 places. The pair-layer differences remain small and show no consistent
+ordering. The question of whether P-tail and T-suffix diverge later stays
+open and both series continue daily.
 
 ### 13.10 A checklist
 
